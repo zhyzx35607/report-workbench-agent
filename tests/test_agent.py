@@ -76,7 +76,7 @@ def test_multiround_agent_inspects_compares_and_finishes(client, owner, monkeypa
         assert [v['value'] for v in values] == ['90','150']
         assert values[1]['delta_from_first']=='60'
         assert 'private-reasoning-marker' not in json.dumps(body)
-        assert len(body['tools'])==3 and body['tool_choice']=='auto'
+        assert len(body['tools'])==4 and body['tool_choice']=='auto'
         return {'content':'week1.csv 共 90 分钟，week2.csv 共 150 分钟，相差 60 分钟。', 'reasoning_content':'private-reasoning-marker'}
     seen=gateway(monkeypatch,[
         {'tool_calls':[call('list_sources',{})], 'content':'private-reasoning-marker'},

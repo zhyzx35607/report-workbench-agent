@@ -1,6 +1,7 @@
 """Bounded, deterministic evidence extraction and optional model narration."""
 from __future__ import annotations
 
+import base64
 import csv
 import hashlib
 import io
@@ -8,7 +9,7 @@ import json
 import os
 import re
 from collections import Counter
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 from typing import Literal
 
 import httpx
@@ -20,24 +21,14 @@ MAX_ROWS = 50_000
 MAX_COLUMNS = 100
 csv.field_size_limit(MAX_SOURCE_BYTES)
 
-TEMPLATES = {
-    'study': {'name': '学习复盘', 'goal': '核对学习投入、资料覆盖和记录缺口，提出需要本人补充的复盘问题。',
-              'section': '投入与资料证据', 'next': '复盘问题',
-              'questions': ['哪些记录对应已完成的练习或产出？请结合原文补充。', '投入变化是否有记录范围或单位变化？', '下次计划如何验证学习结果？规则模式不代替本人评价效果。']},
-    'comparison': {'name': '数据对比', 'goal': '比较同名数值列的确定性统计，保留资料来源；不假设单位和样本可比。',
-                   'section': '逐份统计与对比依据', 'next': '可比性核验',
-                   'questions': ['同名列的单位、采样时间与口径是否一致？', '缺失行、记录数变化是否影响总量比较？', '差值仅反映所提交数据，不证明趋势或因果。']},
-    'overview': {'name': '资料综述', 'goal': '整理资料目录、标题和有限摘录，列出覆盖范围与未核验信息。',
-                 'section': '资料索引与原文依据', 'next': '资料缺口',
-                 'questions': ['哪些结论只出现在未摘录的后文？请回看原文件。', '不同资料是否存在互相矛盾的定义或记录？规则模式不自动判断。', '继续分析前需补充哪些日期、背景或来源说明？']},
-}
-TemplateId = Literal['study', 'comparison', 'overview']
+from .templates import TEMPLATES, TemplateId, template_sections
+from .connectors import load_tables
 
 
 class Source(BaseModel):
     name: str = Field(min_length=1, max_length=160)
-    kind: Literal["csv", "md", "txt"]
-    content: str = Field(min_length=1, max_length=MAX_SOURCE_BYTES)
+    kind: Literal["csv", "md", "txt", "json", "jsonl", "csv_collection", "sheets", "sqlite"]
+    content: str = Field(min_length=1, max_length=(MAX_SOURCE_BYTES + 2) // 3 * 4)
 
     @field_validator("name")
     @classmethod
@@ -47,14 +38,21 @@ class Source(BaseModel):
             raise ValueError("文件名无效")
         return value
 
-    @field_validator("content")
-    @classmethod
-    def bounded_content(cls, value: str) -> str:
+    @model_validator(mode="after")
+    def bounded_content(self):
+        value = self.content
+        if self.kind == "sqlite":
+            try:
+                if 0 < len(base64.b64decode(value, validate=True)) <= MAX_SOURCE_BYTES:
+                    return self
+            except ValueError:
+                pass
+            raise ValueError("SQLite 快照须为至多 1 MiB 的 base64 数据")
         if len(value.encode("utf-8")) > MAX_SOURCE_BYTES:
             raise ValueError("单个输入不得超过 1 MiB")
         if not value.strip() or "\x00" in value:
             raise ValueError("输入必须是非空 UTF-8 文本，不能包含 NUL 字节")
-        return value
+        return self
 
 
 class ReportRequest(BaseModel):
@@ -64,15 +62,44 @@ class ReportRequest(BaseModel):
     sources: list[Source] = Field(min_length=1, max_length=8)
     template: TemplateId = 'study'
 
+    retries: int = Field(default=0, ge=0, le=2, strict=True)
+
     @model_validator(mode="after")
     def total_size(self):
-        if sum(len(s.content.encode("utf-8")) for s in self.sources) > MAX_TOTAL_BYTES:
+        if sum(len(source_bytes(s)) for s in self.sources) > MAX_TOTAL_BYTES:
             raise ValueError("总输入不得超过 4 MiB")
         return self
 
 
 class BatchRequest(ReportRequest):
-    templates: list[TemplateId] = Field(min_length=1, max_length=3)
+    templates: list[TemplateId] = Field(min_length=1, max_length=6)
+    dependencies: dict[TemplateId, list[TemplateId]] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def acyclic_dependencies(self):
+        visited, active = set(), set()
+
+        def visit(node):
+            if node in active:
+                raise ValueError("批次依赖不能包含环")
+            if node in visited:
+                return
+            active.add(node)
+            parents = self.dependencies.get(node, [])
+            if len(set(parents)) != len(parents):
+                raise ValueError("批次依赖不可重复")
+            for parent in parents:
+                if parent not in self.templates:
+                    raise ValueError("依赖必须为同批次模板")
+                visit(parent)
+            active.remove(node)
+            visited.add(node)
+
+        if not set(self.dependencies) <= set(self.templates):
+            raise ValueError("依赖必须为同批次模板")
+        for node in self.templates:
+            visit(node)
+        return self
 
     @field_validator('templates')
     @classmethod
@@ -86,8 +113,12 @@ def effective_instruction(request: ReportRequest) -> str:
     return TEMPLATES[request.template]['goal'] + '\n用户目标：' + request.instruction
 
 
+def source_bytes(source: Source) -> bytes:
+    return base64.b64decode(source.content) if source.kind == "sqlite" else source.content.encode("utf-8")
+
+
 def metadata(source: Source) -> dict:
-    raw = source.content.encode("utf-8")
+    raw = source_bytes(source)
     return {"name": source.name, "kind": source.kind, "bytes": len(raw),
             "sha256": hashlib.sha256(raw).hexdigest()}
 
@@ -97,9 +128,10 @@ def cell(value: object) -> str:
 
 
 def number(value: Decimal) -> str:
-    if value == value.to_integral_value():
-        return str(value.quantize(Decimal(1)))
-    return format(value.quantize(Decimal("0.0001")), "f").rstrip("0").rstrip(".")
+    if not value:
+        return "0"
+    fixed = format(value, "f")
+    return fixed.rstrip("0").rstrip(".") if "." in fixed else fixed
 
 
 def analyze_csv(source: Source) -> dict:
@@ -137,18 +169,21 @@ def analyze_csv(source: Source) -> dict:
         try:
             for value in present:
                 num = Decimal(value)
-                if not num.is_finite() or abs(num) > Decimal("1e18") or num.as_tuple().exponent < -20:
+                if not num.is_finite() or num.adjusted() > 38 or num.as_tuple().exponent < -30 or len(num.as_tuple().digits) > 60:
                     raise InvalidOperation
                 nums.append(num)
         except InvalidOperation:
             nums = []
         if nums and len(nums) == len(present):
-            total = sum(nums, Decimal(0))
-            ordered = sorted(nums)
-            middle = len(ordered) // 2
-            median = ordered[middle] if len(ordered) % 2 else (ordered[middle-1] + ordered[middle]) / 2
+            with localcontext() as ctx:
+                ctx.prec = 220
+                total = sum(nums, Decimal(0))
+                mean = total / len(nums)
+                ordered = sorted(nums)
+                middle = len(ordered) // 2
+                median = ordered[middle] if len(ordered) % 2 else (ordered[middle-1] + ordered[middle]) / 2
             summary.update(type="numeric", minimum=number(min(nums)), maximum=number(max(nums)),
-                           total=number(total), mean=number(total / len(nums)), median=number(median),
+                           total=number(total), mean=number(mean), median=number(median),
                            zeros=sum(value == 0 for value in nums))
             if len(charts) < 3:
                 charts.append({'column': name, 'source': source.name, 'rows': count,
@@ -176,8 +211,63 @@ def analyze_document(source: Source) -> dict:
             "headings": headings, "excerpts": excerpts}
 
 
-def analyze_source(source: Source) -> dict:
-    return {"source": metadata(source), "analysis": analyze_csv(source) if source.kind == "csv" else analyze_document(source)}
+def analyze_source(source: Source, tables=None) -> dict:
+    info = metadata(source)
+    if source.kind in {"md", "txt"}:
+        return {"source": info, "analysis": analyze_document(source)}
+    from .analytics import analyze_table
+    parsed = load_tables([source]) if tables is None else tables
+    analyses = []
+    for table in parsed:
+        summary = analyze_table(table)
+        records = []
+        record_bytes = 0
+        for line, row in zip(table.line_numbers[:200], table.rows[:200]):
+            record = {"row": line, "values": {key: str(value) if value is not None else None for key, value in zip(table.columns, row)}}
+            record_bytes += len(json.dumps(record, ensure_ascii=False).encode("utf-8"))
+            if record_bytes > 128_000:
+                break
+            records.append(record)
+        summary["records"] = records
+        summary["records_sampled"] = len(records) < len(table.rows)
+        analyses.append(summary)
+    if not analyses:
+        raise ValueError("输入不包含可分析的数据表")
+    if source.kind == "csv":
+        # Preserve the legacy display contract and first 24 row-order points.
+        legacy = analyze_csv(source)
+        analysis = {**analyses[0], **legacy}
+        advanced = {col["name"]: col for col in analyses[0]["columns"]}
+        analysis["columns"] = [{**advanced[col["name"]], **col} for col in analysis["columns"]]
+        # Advanced analytics computes sums and ratios in a high-precision local
+        # Decimal context; use those exact values for report evidence.
+        for col in analysis["columns"]:
+            exact = advanced[col["name"]]
+            for metric in ("minimum", "maximum", "total", "mean", "median", "quantiles", "skewness", "kurtosis", "iqr"):
+                if metric in exact:
+                    col[metric] = exact[metric]
+                    if isinstance(exact[metric], dict):
+                        col[metric] = {key: str(value) for key, value in exact[metric].items()}
+    else:
+        analysis = dict(analyses[0])
+    analysis.update(type="csv", table_names=[table.name for table in parsed])
+    if len(analyses) > 1:
+        analysis["tables"] = analyses
+    return {"source": info, "analysis": analysis}
+
+
+def model_evidence(items: list[dict]) -> list[dict]:
+    """Expose aggregates and bounded excerpts, keeping row samples local."""
+    hidden = {"records", "record", "charts"}
+
+    def filter_value(value):
+        if isinstance(value, dict):
+            return {key: filter_value(child) for key, child in value.items() if key not in hidden}
+        if isinstance(value, list):
+            return [filter_value(child) for child in value]
+        return value
+
+    return filter_value(items)
 
 
 def evidence_markdown(items: list[dict]) -> str:
@@ -204,31 +294,34 @@ def evidence_markdown(items: list[dict]) -> str:
     return "\n".join(parts)
 
 
-def compose_report(request: ReportRequest, items: list[dict], model_text: str | None = None, trace: list[dict] | None = None) -> str:
+def compose_report(request: ReportRequest, items: list[dict], model_text: str | None = None, trace: list[dict] | None = None, faithfulness: dict | None = None) -> str:
     template = TEMPLATES[request.template]
     mode = "模型辅助分析 + 确定性证据" if model_text is not None else "规则模式：确定性 CSV 统计 / 文档原文摘录"
     if request.mode == "agent":
         mode = "有界工具调用 Agent + 确定性证据"
     out = [f"# {cell(request.title)}", "", f"**生成模式：{mode} · 模板：{template['name']}**", "", f"模板目标：{template['goal']}", f"分析目标：{cell(request.instruction)}", "",
-           "本报告仅依据本次提交的输入。规则模式不调用模型、不进行语义推断；数值列按所有非空单元格能否解析为有限十进制数判断，最多显示 4 位小数。数值合计不自动推断单位或业务含义。", "",
-           "## 输入来源", "", "哈希与字节数针对实际参与分析的 UTF-8 文本；上传时移除 UTF-8 BOM。", "", "| 文件 | 类型 | UTF-8 字节数 | SHA-256 |", "|---|---|---:|---|"]
+           "本报告仅依据本次提交的输入。规则模式不调用模型、不进行语义推断；数值列按所有非空单元格能否解析为有限十进制数判断，金额合计保留精确小数，非终止比率以有限精度显示。数值合计不自动推断单位或业务含义。", "",
+           "## 输入来源", "", "哈希与字节数针对参与分析的内容（文本移除 BOM；SQLite 按快照原始字节）。", "", "| 文件 | 类型 | 字节数 | SHA-256 |", "|---|---|---:|---|"]
     for item in items:
         info = item['source']
         out.append(f"| {cell(info['name'])} | {info['kind']} | {info['bytes']} | `{info['sha256']}` |")
-    if request.template == 'comparison':
-        out.extend(['', '## 同名数值列对照', '', comparison_markdown(items)])
-    if request.template == 'overview':
-        out.extend(['', '## 覆盖范围', '', f'本次 {len(items)} 份资料；文档仅取前 5 段、每段最多 420 字符，不能代替全文综述。'])
-    if request.template == 'study':
-        out.extend(['', '## 本次记录概况', '', f'本次包含 {sum(i["analysis"]["type"] == "csv" for i in items)} 份表格和 {sum(i["analysis"]["type"] == "document" for i in items)} 份文字资料。统计描述投入记录，不评价学习成效。'])
+    out.extend(template_sections(request.template, items, cell))
     out.extend(["", f"## {template['section']}", '', evidence_markdown(items)])
-    out.extend(['', '## 图表数据与口径', '', 'HTML 预览和导出包含相同的柱状/行序折线图。每份 CSV 取前 3 个数值列、每列前 24 条非空记录；空单元格保留缺口。所有行序均从 1 开始，不假设是时间顺序。'])
+    out.extend(['', '## 图表数据与口径', '', 'HTML 预览和导出包含从确定性证据生成的 SVG 图表；独立图表可选择浅色或深色主题。图表样本有限，行序不假设为时间顺序。'])
     for item in items:
         for chart in item['analysis'].get('charts', []):
             out.extend(['', f"### {cell(chart['source'])} / {cell(chart['column'])}", '| 行序 | 原始值 |', '|---:|---:|'])
             out.extend(f"| {p['row']} | {cell(p['value']) if p['value'] is not None else '缺失'} |" for p in chart['points'])
     if model_text is not None:
         out.extend(["## 模型辅助解读", "", "以下为模型基于上述统计与摘录生成的解释，可能有误；请逐项对照原始输入。模型仅获得统计和有限摘录，不获得未摘录的全文。", "", model_text])
+    if faithfulness is not None:
+        out.extend(["", "## 数值忠实度", "", f"🟢 已验证数字：{faithfulness['verified']}；🟠 未在证据中出现：{faithfulness['unverified']}。",
+                    "数值相符只验证数值和单位，不验证其在句中的语义、归因或指标名称。", "",
+                    "| 数值 | 状态 | 证据位置 |", "|---|---|---|"])
+        for claim in faithfulness["claims"]:
+            status = "🟢 已验证" if claim["status"] == "verified" else "🟠 未在证据中出现"
+            refs = " / ".join(cell(ref) for ref in claim["evidence"]) or "—"
+            out.append(f"| {cell(claim['text'])} | {status} | {refs} |")
     out.extend(['', f"## {template['next']}", '', *['- ' + question for question in template['questions']]])
     if trace:
         out.extend(["", "## Agent 执行记录", "", "这里只记录工具动作和结果摘要，不保存模型隐藏思维。", "", "| 轮次 | 动作 | 状态 | 摘要 |", "|---:|---|---|---|"])

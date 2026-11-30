@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+from collections import OrderedDict
 import html
 import io
 import json
@@ -17,7 +19,9 @@ from markdown_it import MarkdownIt
 from pydantic import ValidationError
 
 from . import agent, engine
-from .charts import render_charts, compare_reports
+from .charts import chart_specs, render_svg, render_charts, compare_reports
+from .connectors import load_tables
+from .faithfulness import verify_numbers
 from .store import Store
 
 STATIC = Path(__file__).parent / "static"
@@ -70,10 +74,18 @@ def export_html(markdown: str, title: str, evidence: list[dict] | None = None) -
 
 def create_app(data_dir: Path | None = None) -> FastAPI:
     tasks: dict[str, asyncio.Task] = {}
-    queue_slot = asyncio.Semaphore(1)
+    retry_requests = OrderedDict()
 
     @asynccontextmanager
     async def lifespan(app):
+        try:
+            concurrency = int(os.getenv("REPORT_QUEUE_CONCURRENCY", "1"))
+        except ValueError as exc:
+            raise ValueError("REPORT_QUEUE_CONCURRENCY must be an integer from 1 to 4") from exc
+        if not 1 <= concurrency <= 4:
+            raise ValueError("REPORT_QUEUE_CONCURRENCY must be an integer from 1 to 4")
+        app.state.queue_concurrency = concurrency
+        app.state.queue_slot = asyncio.Semaphore(concurrency)
         app.state.store = Store(data_dir or Path(os.getenv("REPORT_DATA_DIR", "data")))
         yield
         for task in list(tasks.values()):
@@ -87,58 +99,77 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     async def process(job_id: str, request: engine.ReportRequest):
         store = app.state.store
         trace = []
+        attempt = 1
 
         async def record_step(entry):
-            trace.append(entry)
+            trace.append({**entry, "attempt": attempt})
             store.update(job_id, trace=json.dumps(trace, ensure_ascii=False), stage=entry['summary'],
                          progress=60 + min(entry['round'], agent.MAX_ROUNDS) * 4)
             await asyncio.sleep(0)
-        try:
-            store.update(job_id, status="running", stage="读取与校验输入", progress=5)
-            evidence = []
-            for i, source in enumerate(request.sources):
-                store.update(job_id, stage=f"分析 {source.name}", progress=10 + int(i / len(request.sources) * 50))
-                evidence.append(await asyncio.to_thread(engine.analyze_source, source))
-                await asyncio.sleep(0)
-            model_text = None
-            if request.mode == "model":
-                store.update(job_id, stage="等待模型分析统计与摘录", progress=65)
-                model_text = await engine.call_model(engine.effective_instruction(request), evidence)
-            elif request.mode == "agent":
-                model_text = await agent.run_agent(engine.effective_instruction(request), evidence, record_step)
-            store.update(job_id, stage="整理证据与报告", progress=90)
-            await asyncio.sleep(0)
-            report = engine.compose_report(request, evidence, model_text, trace)
-            store.update(job_id, status="completed", stage="报告已保存", progress=100, markdown=report,
-                         evidence=json.dumps(evidence, ensure_ascii=False))
-        except asyncio.CancelledError:
-            if trace:
-                trace.append({"round": trace[-1]['round'], "kind": "cancel", "status": "cancelled", "summary": "任务已取消，停止后续模型与工具调用"})
-            store.update(job_id, status="cancelled", stage="已取消", error="", trace=json.dumps(trace, ensure_ascii=False))
-            raise
-        except ValueError as exc:
-            if trace:
-                trace.append({"round": trace[-1]['round'], "kind": "error", "status": "failed", "summary": str(exc)})
-            store.update(job_id, status="failed", stage="处理失败", error=str(exc), trace=json.dumps(trace, ensure_ascii=False))
-        except Exception:
-            store.update(job_id, status="failed", stage="处理失败", error="内部处理错误，未生成报告")
-        finally:
-            tasks.pop(job_id, None)
 
-    async def queued_process(job_id, request):
+        for attempt in range(1, request.retries + 2):
+            try:
+                store.update(job_id, status="running", stage="读取与校验输入", progress=5, attempt=attempt)
+                evidence = []
+                for i, source in enumerate(request.sources):
+                    store.update(job_id, stage=f"分析 {source.name}", progress=10 + int(i / len(request.sources) * 50))
+                    evidence.append(await asyncio.to_thread(engine.analyze_source, source))
+                model_text = None
+                tool_results = []
+                if request.mode == "model":
+                    store.update(job_id, stage="等待模型分析统计与摘录", progress=65)
+                    model_text = await engine.call_model(engine.effective_instruction(request), engine.model_evidence(evidence))
+                elif request.mode == "agent":
+                    tables = await asyncio.to_thread(load_tables, request.sources)
+                    model_text = await agent.run_agent(engine.effective_instruction(request), engine.model_evidence(evidence),
+                                                       record_step, tables, tool_results)
+                store.update(job_id, stage="核验数值并整理报告", progress=90)
+                audit = await asyncio.to_thread(verify_numbers, model_text, evidence, tool_results) if model_text is not None else None
+                report = await asyncio.to_thread(engine.compose_report, request, evidence, model_text, trace, audit)
+                store.update(job_id, status="completed", stage="报告已保存", progress=100, markdown=report,
+                             faithfulness=json.dumps(audit, ensure_ascii=False), evidence=json.dumps(evidence, ensure_ascii=False))
+                return
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                error = str(exc) if isinstance(exc, ValueError) else "内部处理错误，未生成报告"
+                if trace:
+                    trace.append({"attempt": attempt, "round": trace[-1]['round'], "kind": "error", "status": "failed", "summary": error})
+                if attempt > request.retries:
+                    store.update(job_id, status="failed", stage="处理失败", error=error, trace=json.dumps(trace, ensure_ascii=False))
+                    return
+                store.update(job_id, stage=f"第 {attempt} 次尝试失败，等待重试", trace=json.dumps(trace, ensure_ascii=False))
+                await asyncio.sleep(0.1 * attempt)
+
+    async def queued_process(job_id, request, workspace, prerequisites):
+        store = app.state.store
         try:
-            async with queue_slot:
+            if prerequisites:
+                store.update(job_id, stage="等待前置任务")
+                for parent_id, done in prerequisites:
+                    await done.wait()
+                    if store.get(parent_id, workspace)["status"] != "completed":
+                        store.update(job_id, status="failed", stage="前置任务未完成", error="前置任务未成功，未运行此报告")
+                        return
+            async with app.state.queue_slot:
                 await process(job_id, request)
         except asyncio.CancelledError:
-            app.state.store.update(job_id, status='cancelled', stage='已取消', error='')
+            store.update(job_id, status='cancelled', stage='已取消', error='')
             raise
-        finally:
-            tasks.pop(job_id, None)
 
-    def enqueue(job_id, request):
-        task = asyncio.create_task(queued_process(job_id, request))
+    def enqueue(job_id, request, workspace, prerequisites=(), done=None):
+        retry_requests[job_id] = request
+        while len(retry_requests) > 16:
+            retry_requests.popitem(last=False)
+        task = asyncio.create_task(queued_process(job_id, request, workspace, prerequisites))
         tasks[job_id] = task
-        task.add_done_callback(lambda _: tasks.pop(job_id, None))
+
+        def finished(_):
+            tasks.pop(job_id, None)
+            if done is not None:
+                done.set()
+
+        task.add_done_callback(finished)
 
     def check_capacity(workspace, count, mode):
         if mode in {'model', 'agent'} and not engine.model_configured():
@@ -162,25 +193,26 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def config():
         return {"model_available": engine.model_configured(), "max_source_bytes": engine.MAX_SOURCE_BYTES,
                 "max_total_bytes": engine.MAX_TOTAL_BYTES, "max_sources": 8, "agent_max_rounds": agent.MAX_ROUNDS,
-                'templates': engine.TEMPLATES, 'queue_concurrency': 1, 'version': '0.2.0'}
+                'templates': engine.TEMPLATES, 'queue_concurrency': app.state.queue_concurrency, 'version': '2.0.0'}
 
     @app.post("/api/uploads")
     async def upload(file: UploadFile = File(...), x_workspace_id: str | None = Header(default=None)):
         normalize_workspace(x_workspace_id)
         filename = (file.filename or "").replace("\\", "/").split("/")[-1]
         kind = Path(filename).suffix.lower().lstrip(".")
-        if kind not in {"md", "txt", "csv"}:
+        kind = {"sqlite3": "sqlite", "db": "sqlite"}.get(kind, kind)
+        if kind not in {"md", "txt", "csv", "json", "jsonl", "csv_collection", "sheets", "sqlite"}:
             await file.close()
-            raise HTTPException(415, "只支持 .md、.txt 和 .csv 文件")
+            raise HTTPException(415, "支持 .md、.txt、.csv、.json、.jsonl、.sheets 与 SQLite 快照")
         raw = await file.read(engine.MAX_SOURCE_BYTES + 1)
         await file.close()
         if len(raw) > engine.MAX_SOURCE_BYTES:
             raise HTTPException(413, "单个输入不得超过 1 MiB")
         try:
-            text = raw.decode("utf-8-sig")
+            text = base64.b64encode(raw).decode("ascii") if kind == "sqlite" else raw.decode("utf-8-sig")
             source = engine.Source(name=filename, kind=kind, content=text)
-            if kind == "csv":
-                await asyncio.to_thread(engine.analyze_csv, source)
+            if kind not in {"md", "txt"}:
+                await asyncio.to_thread(load_tables, [source])
         except UnicodeDecodeError as exc:
             raise HTTPException(422, "文件必须使用 UTF-8 编码") from exc
         except (ValidationError, ValueError) as exc:
@@ -194,7 +226,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         check_capacity(workspace, 1, request.mode)
         job_id = str(uuid4())
         app.state.store.create(job_id, workspace, request.title, request.mode, [engine.metadata(s) for s in request.sources], request.template)
-        enqueue(job_id, request)
+        enqueue(job_id, request, workspace)
         return {"id": job_id}
 
     @app.post('/api/batches', status_code=202)
@@ -202,12 +234,16 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         workspace = normalize_workspace(x_workspace_id)
         check_capacity(workspace, len(request.templates), request.mode)
         batch_id = str(uuid4())
-        jobs = [(str(uuid4()), engine.ReportRequest(**{**request.model_dump(exclude={'templates'}),
+        jobs = [(str(uuid4()), engine.ReportRequest(**{**request.model_dump(exclude={'templates', 'dependencies'}),
                  'template': template, 'title': request.title[:108] + ' · ' + engine.TEMPLATES[template]['name']}))
                 for template in request.templates]
         app.state.store.create_batch(batch_id, workspace, request.title, jobs)
+        nodes = {value.template: (job_id, asyncio.Event()) for job_id, value in jobs}
         for job_id, value in jobs:
-            enqueue(job_id, value)
+            prerequisites = [nodes[parent] for parent in request.dependencies.get(value.template, [])]
+            enqueue(job_id, value, workspace, prerequisites, nodes[value.template][1])
+        app.state.store.attach_dependencies(workspace, [(job_id, [parent for parent, _ in
+            [nodes[t] for t in request.dependencies.get(value.template, [])]]) for job_id, value in jobs])
         return {'id': batch_id, 'job_ids': [job_id for job_id, _ in jobs]}
 
     @app.get('/api/batches')
@@ -218,7 +254,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def batch(batch_id: str, x_workspace_id: str | None = Header(default=None)):
         result = owned_batch(batch_id, normalize_workspace(x_workspace_id))
         for job in result['jobs']:
-            for key in ('markdown', 'evidence'):
+            for key in ('markdown', 'evidence', 'faithfulness'):
                 job.pop(key, None)
         return result
 
@@ -287,6 +323,41 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         app.state.store.update(job_id, status="cancelled", stage="已取消", trace=json.dumps(trace, ensure_ascii=False))
         return owned(job_id, workspace)
 
+    @app.post("/api/jobs/{job_id}/retry", status_code=202)
+    async def retry(job_id: str, x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        previous = owned(job_id, workspace)
+        request = retry_requests.get(job_id)
+        if previous["status"] not in {"failed", "cancelled"} or request is None:
+            raise HTTPException(409, "只能重试当前服务会话中仍保留输入的失败或取消任务")
+        check_capacity(workspace, 1, request.mode)
+        new_id = str(uuid4())
+        app.state.store.create(new_id, workspace, request.title, request.mode, previous["sources"], request.template,
+                               retry_of=job_id)
+        enqueue(new_id, request, workspace)
+        return {"id": new_id}
+
+    @app.get("/api/jobs/{job_id}/charts")
+    def charts(job_id: str, x_workspace_id: str | None = Header(default=None)):
+        job = owned(job_id, normalize_workspace(x_workspace_id))
+        if job["status"] != "completed":
+            raise HTTPException(409, "报告尚未完成")
+        return [{key: spec[key] for key in ("id", "kind", "title")} for spec in chart_specs(job["evidence"])]
+
+    @app.get("/api/jobs/{job_id}/charts/{chart_id}.svg")
+    def chart(job_id: str, chart_id: str, theme: str = Query("light", pattern="^(light|dark)$"),
+              download: bool = False, x_workspace_id: str | None = Header(default=None)):
+        job = owned(job_id, normalize_workspace(x_workspace_id))
+        if job["status"] != "completed":
+            raise HTTPException(409, "报告尚未完成")
+        spec = next((spec for spec in chart_specs(job["evidence"]) if spec["id"] == chart_id), None)
+        if spec is None:
+            raise HTTPException(404, "找不到图表")
+        headers = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'"}
+        if download:
+            headers["Content-Disposition"] = 'attachment; filename="report-chart.svg"'
+        return Response(render_svg(spec, theme=theme), media_type="image/svg+xml", headers=headers)
+
     @app.get("/api/jobs/{job_id}/events")
     async def events(job_id: str, workspace: str = Query(...)):
         owner = normalize_workspace(workspace)
@@ -298,6 +369,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 job = owned(job_id, owner)
                 job.pop("markdown", None)
                 job.pop('evidence', None)
+                job.pop('faithfulness', None)
                 text = json.dumps(job, ensure_ascii=False)
                 if text != previous:
                     yield f"event: progress\ndata: {text}\n\n"

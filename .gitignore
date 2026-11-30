@@ -8,3 +8,5 @@ data/
 dist/
 build/
 artifacts/
+node_modules/
+.env.*

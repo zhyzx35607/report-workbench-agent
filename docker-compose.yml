@@ -1,0 +1,16 @@
+services:
+  report-workbench:
+    build: .
+    ports:
+      - "${REPORT_PORT:-8767}:8767"
+    environment:
+      REPORT_DATA_DIR: /var/lib/report-workbench
+      REPORT_QUEUE_CONCURRENCY: "${REPORT_QUEUE_CONCURRENCY:-2}"
+      REPORT_MODEL_BASE_URL: "${REPORT_MODEL_BASE_URL:-}"
+      REPORT_MODEL_NAME: "${REPORT_MODEL_NAME:-}"
+      REPORT_MODEL_API_KEY: "${REPORT_MODEL_API_KEY:-}"
+    volumes:
+      - report-data:/var/lib/report-workbench
+    restart: unless-stopped
+volumes:
+  report-data:

@@ -27,7 +27,9 @@ class Store:
             if 'trace' not in columns:
                 conn.execute("ALTER TABLE jobs ADD COLUMN trace TEXT NOT NULL DEFAULT '[]'")
             for name, definition in {'template': "TEXT NOT NULL DEFAULT 'study'", 'batch_id': 'TEXT',
-                                     'evidence': "TEXT NOT NULL DEFAULT '[]'"}.items():
+                                     'evidence': "TEXT NOT NULL DEFAULT '[]'", 'faithfulness': "TEXT NOT NULL DEFAULT 'null'",
+                                     'dependencies': "TEXT NOT NULL DEFAULT '[]'", 'attempt': 'INTEGER NOT NULL DEFAULT 0',
+                                     'retry_of': 'TEXT'}.items():
                 if name not in columns:
                     conn.execute(f'ALTER TABLE jobs ADD COLUMN {name} {definition}')
             conn.execute('CREATE TABLE IF NOT EXISTS batches (id TEXT PRIMARY KEY, workspace TEXT NOT NULL, title TEXT NOT NULL, created_at TEXT NOT NULL)')
@@ -43,11 +45,11 @@ class Store:
         finally:
             conn.close()
 
-    def create(self, job_id, workspace, title, mode, sources, template='study', batch_id=None):
+    def create(self, job_id, workspace, title, mode, sources, template='study', batch_id=None, retry_of=None):
         timestamp = now()
         with self.connect() as conn:
-            conn.execute("INSERT INTO jobs(id,workspace,title,mode,status,stage,sources,created_at,updated_at,template,batch_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                         (job_id, workspace, title, mode, "queued", "等待队列", json.dumps(sources, ensure_ascii=False), timestamp, timestamp, template, batch_id))
+            conn.execute("INSERT INTO jobs(id,workspace,title,mode,status,stage,sources,created_at,updated_at,template,batch_id,retry_of) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                         (job_id, workspace, title, mode, "queued", "等待队列", json.dumps(sources, ensure_ascii=False), timestamp, timestamp, template, batch_id, retry_of))
 
     def create_batch(self, batch_id, workspace, title, jobs):
         timestamp = now()
@@ -55,8 +57,13 @@ class Store:
             conn.execute('INSERT INTO batches VALUES (?,?,?,?)', (batch_id, workspace, title, timestamp))
             for job_id, request in jobs:
                 from .engine import metadata
-                conn.execute("INSERT INTO jobs(id,workspace,title,mode,status,stage,sources,created_at,updated_at,template,batch_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                             (job_id, workspace, request.title, request.mode, 'queued', '等待队列', json.dumps([metadata(s) for s in request.sources], ensure_ascii=False), timestamp, timestamp, request.template, batch_id))
+                conn.execute("INSERT INTO jobs(id,workspace,title,mode,status,stage,sources,created_at,updated_at,template,batch_id,dependencies) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                             (job_id, workspace, request.title, request.mode, 'queued', '等待队列', json.dumps([metadata(s) for s in request.sources], ensure_ascii=False), timestamp, timestamp, request.template, batch_id, json.dumps([])))
+
+    def attach_dependencies(self, workspace, jobs):
+        with self.connect() as conn:
+            conn.executemany("UPDATE jobs SET dependencies=? WHERE workspace=? AND id=?",
+                             [(json.dumps(parents), workspace, job_id) for job_id, parents in jobs])
 
     def batch(self, batch_id, workspace):
         with self.connect() as conn:
@@ -82,7 +89,7 @@ class Store:
         item = dict(row)
         item.pop("workspace", None)
         item["sources"] = json.loads(item["sources"])
-        for key in ('trace', 'evidence'):
+        for key in ('trace', 'evidence', 'faithfulness', 'dependencies'):
             if key in item:
                 item[key] = json.loads(item[key])
         return item
@@ -93,11 +100,11 @@ class Store:
 
     def history(self, workspace):
         with self.connect() as conn:
-            rows = conn.execute("SELECT id,title,mode,status,stage,progress,sources,error,created_at,updated_at,template,batch_id FROM jobs WHERE workspace=? ORDER BY created_at DESC LIMIT 100", (workspace,)).fetchall()
+            rows = conn.execute("SELECT id,title,mode,status,stage,progress,sources,error,created_at,updated_at,template,batch_id,attempt,retry_of FROM jobs WHERE workspace=? ORDER BY created_at DESC LIMIT 100", (workspace,)).fetchall()
             return [self.decode(r) for r in rows]
 
     def update(self, job_id, **fields):
-        allowed = {"status", "stage", "progress", "markdown", "error", "trace", "evidence"}
+        allowed = {"status", "stage", "progress", "markdown", "error", "trace", "evidence", "faithfulness", "attempt"}
         if not fields or not fields.keys() <= allowed:
             raise ValueError("Invalid update")
         fields["updated_at"] = now()

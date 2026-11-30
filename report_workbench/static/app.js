@@ -163,7 +163,7 @@ function resetEditor() {
 $("new-report").onclick=()=>{resetEditor();refreshHistory().catch(e=>notice(e.message));};
 $("refresh").onclick=()=>{if(activeId)selectJob(activeId).catch(e=>notice(e.message));else refreshHistory().catch(e=>notice(e.message));};
 $("switch-workspace").onclick=()=>{workspace=crypto.randomUUID();localStorage.setItem("report-workspace",workspace);$("workspace-id").textContent=workspace.slice(0,8);resetEditor();$("history").replaceChildren();$('batch-history').replaceChildren();refreshHistory().catch(e=>notice(e.message));refreshBatches().catch(e=>notice(e.message));};
-$('template').onchange=()=>{$('template-note').textContent=({study:'学习复盘：组织投入记录、原文依据和本人需要补充的复盘问题。',comparison:'数据对比：并排展示多份 CSV 的同名数值列，提示单位与样本口径限制。',overview:'资料综述：整理来源目录、覆盖范围、标题与有限摘录，明确资料缺口。'})[$('template').value];};
+
 async function refreshBatches() {
   const version=++batchHistoryVersion, owner=workspace;
   try {
@@ -202,9 +202,13 @@ $('generate-batch').onclick=async()=>{
   try {
     if(!sources.length||!$('title').value.trim())throw new Error('请添加资料并填写标题');
     const templates=[...document.querySelectorAll('input[name="batch-template"]:checked')].map(input=>input.value);
+    const dependencies={};for(const label of $('dependency-options').children){const select=label.children[0];
+      const values=[...(select.options||[])].filter(option=>option.selected).map(option=>option.value);
+      if(values.length)dependencies[select.dataset.target]=values;
+    }
     if(!templates.length)throw new Error('至少选择一个批次模板');
     $('generate-batch').disabled=true;
-    const batch=await(await api('/api/batches',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:$('title').value.trim(),mode:$('mode').value,instruction:$('instruction').value,sources,templates})})).json();
+    const batch=await(await api('/api/batches',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:$('title').value.trim(),mode:$('mode').value,instruction:$('instruction').value,sources,templates,dependencies,retries:Number($('batch-retries').value)})})).json();
     if(!current())return;
     await refreshBatches();await refreshHistory();if(current())await selectBatch(batch.id);
   }catch(e){if(current())notice(e.message);}finally{$('generate-batch').disabled=false;}
@@ -225,8 +229,83 @@ $('compare').onclick=async()=>{
     const sourceLabels={same:'内容相同',changed:'内容变化',added:'右侧新增',removed:'右侧缺少',ambiguous:'同名歧义，不比较'};
     const table=textNode('table','','comparison-table'),head=textNode('tr','');
     ['来源 / 列','指标','左侧','右侧','差值'].forEach(label=>head.append(textNode('th',label)));table.append(head);
-    for(const item of result.metrics){const row=textNode('tr','');[`${item.source} / ${item.column}`,item.metric,item.left,item.right,item.delta].forEach(value=>row.append(textNode('td',value)));table.append(row);}
-    $('comparison').replaceChildren(textNode('h3',`${result.left.title} → ${result.right.title}`),textNode('p',result.note),...result.sources.map(source=>textNode('p',`${source.name} · ${sourceLabels[source.status]} · ${source.left_sha256?.slice(0,12)||'—'} → ${source.right_sha256?.slice(0,12)||'—'}`)),table);$('comparison').hidden=false;
+    for(const item of result.metrics){const row=textNode('tr','');row.dataset.changed=String(item.delta!=='0');[`${item.source} / ${item.column}`,item.metric,item.left,item.right,item.delta].forEach(value=>row.append(textNode('td',value)));table.append(row);}
+    $('comparison').replaceChildren(textNode('h3',`${result.left.title} → ${result.right.title}`),textNode('p',result.note),...result.sources.map(source=>textNode('p',`${source.name} · ${sourceLabels[source.status]} · ${source.left_sha256?.slice(0,12)||'—'} → ${source.right_sha256?.slice(0,12)||'—'}`)),table);$('comparison').hidden=false;$('diff-changed').onchange();
   }catch(e){if(owner===workspace&&version===compareVersion)notice(e.message);}
 };
 (async()=>{try{$("workspace-id").textContent=workspace.slice(0,8);const config=await(await api("/api/config")).json();if(config.model_available){for(const mode of ["agent","model"]){const option=$("mode").querySelector(`[value="${mode}"]`);option.disabled=false;option.textContent=modeNames[mode]+" · 已配置接口";}}await refreshHistory();await refreshBatches();}catch(e){notice(e.message);}})();
+
+// Six report formats; dependency choices are serialized into the batch DAG.
+const ALL_TEMPLATES=['study','comparison','overview','finance','ab','risk'];
+Object.assign(templateNames,{finance:'财务 / 经营异动归因',ab:'实验 A/B 检验',risk:'项目风险与里程碑周报'});
+$('template').onchange=()=>{
+ const notes={study:'学习复盘：组织投入记录、原文依据和待核验问题。',comparison:'数据对比：对照多份资料的同名数值列。',overview:'资料综述：列出来源、范围、标题和有限摘录。',finance:'经营归因：拆解基准与本期的数值差异，待人工核实业务成因。',ab:'A/B 检验：汇总样本与转化，满足条件时执行双侧两比例检验。',risk:'项目周报：显示里程碑、负责人、日期和数据中的阻塞项。'};
+ $('template-note').textContent=notes[$('template').value];
+};
+function buildDependencyOptions() {
+ const host=$('dependency-options'); if(!host)return;
+ host.replaceChildren(...ALL_TEMPLATES.map(target=>{
+  const label=textNode('label',templateNames[target]), select=document.createElement('select');
+  select.multiple=true;select.dataset.target=target;
+  for(const prerequisite of ALL_TEMPLATES.filter(value=>value!==target)){
+   const option=textNode('option',templateNames[prerequisite]);option.value=prerequisite;select.append(option);
+  }
+  label.append(select);return label;
+ }));
+}
+buildDependencyOptions();
+const priorRenderJob=renderJob;
+renderJob=function(job){
+ priorRenderJob(job);
+ const retry=$('retry');retry.hidden=!(job.status==='failed'||job.status==='cancelled');retry.disabled=false;
+ const claims=job.faithfulness, panel=$('claim-panel');
+ panel.hidden=!claims; $('claim-list').replaceChildren();
+ if(claims){
+  const verified=claims.verified??claims.claims?.filter(c=>c.status==='verified').length??0;
+  const unverified=claims.unverified??claims.claims?.filter(c=>c.status!=='verified').length??0;
+  $('claim-count').textContent=`${verified} 条已核验 · ${unverified} 条待核验`;
+  for(const claim of claims.claims||[]){
+   const li=textNode('li','');const ok=claim.status==='verified';
+   li.append(textNode('span',ok?'已核验数字':'证据未匹配数字',`claim-badge ${ok?'claim-verified':'claim-unverified'}`),textNode('span',claim.text||''));
+   if(claim.evidence?.length)li.append(textNode('small',` · 证据：${claim.evidence.join('；')}`));$('claim-list').append(li);
+  }
+ }
+ const toolbar=$('chart-toolbar');toolbar.hidden=!job.evidence?.length;
+ $('chart-choice').replaceChildren(textNode('option','选择图表'));$('chart-choice').value='';$('chart-choice').disabled=true;$('export-svg').disabled=true;
+};
+$('retry').onclick=async()=>{
+ const old=activeJob?.id,owner=workspace,version=selectionVersion;
+ if(!old||$('retry').disabled)return;
+ $('retry').disabled=true;
+ try{
+  const result=await(await api(`/api/jobs/${old}/retry`,{method:'POST'})).json();
+  if(owner!==workspace||version!==selectionVersion)return;
+  await refreshHistory();if(owner===workspace&&version===selectionVersion)await selectJob(result.id);
+ }catch(e){if(owner===workspace&&version===selectionVersion){notice(e.message);$('retry').disabled=false;}}
+};
+$('load-charts').onclick=async()=>{
+ const job=activeJob,id=activeId,owner=workspace,version=selectionVersion;
+ if(!job||job.id!==id||job.status!=='completed')return;
+ try{
+  const charts=await(await api(`/api/jobs/${id}/charts`)).json();
+  if(owner!==workspace||id!==activeId||version!==selectionVersion)return;
+  const select=$('chart-choice');select.replaceChildren(textNode('option','选择图表'));select.firstChild.value='';
+  for(const chart of charts){const option=textNode('option',`${chart.title} · ${chart.kind}`);option.value=chart.id;select.append(option);}
+  select.disabled=!charts.length;$('export-svg').disabled=!charts.length;
+  if(charts.length)select.value=charts[0].id;
+ }catch(e){if(owner===workspace&&id===activeId&&version===selectionVersion)notice(e.message);}
+};
+$('chart-choice').onchange=()=>{$('export-svg').disabled=!$('chart-choice').value;};
+$('export-svg').onclick=async()=>{
+ const id=activeId,owner=workspace,version=selectionVersion,chart=$('chart-choice').value;
+ if(!id||!chart||activeJob?.status!=='completed')return;
+ try{
+  const theme=$('chart-theme').value,response=await api(`/api/jobs/${id}/charts/${encodeURIComponent(chart)}.svg?theme=${theme}`),blob=await response.blob();
+  if(owner!==workspace||id!==activeId||version!==selectionVersion)return;
+  const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=`chart-${id.slice(0,8)}-${chart}.svg`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ }catch(e){if(owner===workspace&&id===activeId&&version===selectionVersion)notice(e.message);}
+};
+$('diff-changed').onchange=()=>{
+ const changed=$('diff-changed').checked;
+ for(const row of $('comparison').querySelectorAll?.('tr[data-changed]')||[])row.hidden=changed&&!row.dataset.changed.includes('true');
+};

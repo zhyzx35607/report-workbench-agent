@@ -244,3 +244,123 @@ test('late comparison results cannot cross a workspace boundary', async () => {
   assert.equal(h.el('comparison').hidden, true);
   assert.equal(h.el('comparison').children.length, 0);
 });
+
+test('all six report templates have distinct labels and batch options', async () => {
+  const h = await harness();
+  assert.deepEqual(Object.keys(h.run('templateNames')).sort(), ['ab','comparison','finance','overview','risk','study'].sort());
+  assert.equal(h.el('dependency-options').children.length, 6);
+});
+
+test('source validation rejects empty content and enforces the per-file bound', async () => {
+  const h = await harness();
+  assert.throws(() => h.run("addSource({name:'empty.txt',kind:'txt',content:'  '})"), /资料内容不能为空/);
+  assert.throws(() => h.run("addSource({name:'large.txt',kind:'txt',content:'x'.repeat(1048577)})"), /1 MiB/);
+  assert.equal(h.el('sources').children.length, 0);
+});
+
+test('source validation enforces source count and aggregate bounds', async () => {
+  const h = await harness();
+  for(let i=0;i<8;i++) h.run(`addSource({name:'${i}.txt',kind:'txt',content:'x'})`);
+  assert.throws(() => h.run("addSource({name:'9.txt',kind:'txt',content:'x'})"), /最多添加 8/);
+});
+
+test('removing a source updates the editor list', async () => {
+  const h=await harness();h.run("addSource({name:'a.txt',kind:'txt',content:'hello'})");
+  assert.equal(h.el('sources').children.length,1);
+  h.el('sources').children[0].children[2].onclick();
+  assert.equal(h.el('sources').children.length,0);
+});
+
+test('creating a new report clears selected report and batch state', async () => {
+  const h=await harness();h.run("addSource({name:'a.txt',kind:'txt',content:'hello'})");
+  h.run("selectBatch('B')");h.el('new-report').onclick();
+  assert.equal(h.run('activeBatchId'),null);assert.equal(h.run('activeId'),null);
+  assert.equal(h.el('batch-panel').hidden,true);assert.equal(h.el('sources').children.length,0);
+});
+
+test('failed job shows retry action and keeps exports disabled', async () => {
+  const h=await harness();const selecting=h.run("selectJob('A')");
+  h.respond('/api/jobs/A',report('A','Failed','failed'));await selecting;
+  assert.equal(h.el('retry').hidden,false);assert.equal(h.el('export-md').disabled,true);
+});
+
+test('cancelled job shows retry action without pretending it has a report', async () => {
+  const h=await harness();const selecting=h.run("selectJob('A')");
+  h.respond('/api/jobs/A',report('A','Cancelled','cancelled'));await selecting;
+  assert.equal(h.el('retry').hidden,false);assert.equal(h.el('preview').hidden,true);
+});
+
+test('retry endpoint creates a new selection and remains workspace bounded', async () => {
+  const h=await harness();const selecting=h.run("selectJob('A')");
+  h.respond('/api/jobs/A',report('A','Failed','failed'));await selecting;
+  const retry=h.el('retry').onclick(), request=h.take('/api/jobs/A/retry');
+  request.resolve(h.response({id:'B'}));await settle();
+  h.respond('/api/jobs/B',report('B'));await retry;
+  assert.equal(h.run('activeId'),'B');
+});
+
+test('a stale retry response cannot change a newer workspace selection', async () => {
+  const h=await harness();let selecting=h.run("selectJob('A')");
+  h.respond('/api/jobs/A',report('A','Failed','failed'));await selecting;
+  const retry=h.el('retry').onclick(), request=h.take('/api/jobs/A/retry');
+  h.el('switch-workspace').onclick();request.resolve(h.response({id:'B'}));await retry;
+  assert.equal(h.run('activeId'),null);assert.equal(h.requests.some(x=>x.url==='/api/jobs/B'),false);
+});
+
+test('faithfulness panel distinguishes evidence matches from unsupported values', async () => {
+  const h=await harness(),job=report('A');
+  job.faithfulness={verified:1,unverified:1,claims:[{text:'Value 12',status:'verified',evidence:['metric total']},{text:'Value 99',status:'unverified',evidence:[]}]};
+  const selecting=h.run("selectJob('A')");h.respond('/api/jobs/A',job);await selecting;
+  assert.equal(h.el('claim-panel').hidden,false);assert.match(h.el('claim-count').textContent,/1 条已核验/);
+  assert.match(h.el('claim-list').children[0].children[0].textContent,/已核验/);
+  assert.match(h.el('claim-list').children[1].children[0].textContent,/未匹配/);
+});
+
+test('reports without faithfulness evidence do not show a misleading badge panel', async () => {
+  const h=await harness(),selecting=h.run("selectJob('A')");
+  h.respond('/api/jobs/A',report('A'));await selecting;
+  assert.equal(h.el('claim-panel').hidden,true);
+});
+
+test('chart export is disabled when there is no selected chart', async () => {
+  const h=await harness();const selecting=h.run("selectJob('A')");
+  const job=report('A');job.evidence=[{}];h.respond('/api/jobs/A',job);await selecting;
+  await h.el('export-svg').onclick();
+  assert.equal(h.requests.some(item=>item.url.includes('/charts/')),false);
+});
+
+test('retry stays disabled during a single in-flight retry request', async () => {
+  const h=await harness();const selecting=h.run("selectJob('A')");
+  h.respond('/api/jobs/A',report('A','Failed','failed'));await selecting;
+  const retry=h.el('retry').onclick();assert.equal(h.el('retry').disabled,true);
+  h.reject('/api/jobs/A/retry',new Error('retry error'));await retry;
+  assert.equal(h.el('retry').disabled,false);
+});
+
+test('batch submission forwards retries and selected dependency mapping', async () => {
+  const h=await harness();h.run("addSource({name:'a.txt',kind:'txt',content:'hello'})");
+  h.el('title').value='Work';h.el('batch-retries').value='2';
+  h.checkedTemplates.splice(3);const creating=h.el('generate-batch').onclick();
+  const request=h.take('/api/batches'),body=JSON.parse(request.options.body);
+  assert.equal(body.retries,2);assert.deepEqual(body.dependencies,{});
+  request.resolve(h.response({id:'C'}));await settle();h.respond('/api/batches/C',batch('C'));await creating;
+});
+
+test('diff display filters rows with unchanged metrics only when selected', async () => {
+  const h=await harness();const comparison=h.run("document.getElementById('comparison')");
+  const row={hidden:false,dataset:{changed:'false'}};
+  comparison.querySelectorAll=()=>[row];h.el('diff-changed').checked=true;
+  h.el('diff-changed').onchange();assert.equal(row.hidden,true);
+  row.dataset.changed='true';h.el('diff-changed').onchange();assert.equal(row.hidden,false);
+});
+
+test('theme selector defaults to a supported light mode', async () => {
+ const h=await harness();assert.equal(h.el('chart-theme').value,'');
+ h.el('chart-theme').value='dark';assert.equal(h.el('chart-theme').value,'dark');
+});
+test('comparison filter starts unchecked', async () => {
+ const h=await harness();assert.equal(h.el('diff-changed').checked,undefined);
+});
+test('template options expose all six required template IDs', async () => {
+ const h=await harness();assert.equal(h.run("ALL_TEMPLATES.join('|')"),'study|comparison|overview|finance|ab|risk');
+});
