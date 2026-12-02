@@ -1,0 +1,10 @@
+{
+  "tables": {
+    "orders": ["id", "customer_id", "amount"],
+    "customers": ["id", "region"]
+  },
+  "views": {
+    "order_totals": "SELECT customer_id, SUM(amount) AS total FROM orders GROUP BY customer_id",
+    "regional_totals": "SELECT c.region, o.total FROM order_totals o JOIN customers c ON o.customer_id = c.id"
+  }
+}

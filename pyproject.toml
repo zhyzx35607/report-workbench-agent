@@ -21,3 +21,6 @@ report_workbench = ["static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[project.scripts]
+sql-lineage = "report_workbench.sql_lineage.cli:main"
