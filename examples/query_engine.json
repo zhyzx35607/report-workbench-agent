@@ -1,0 +1,27 @@
+{
+  "schema": [
+    {"name": "region", "type": "string", "nullable": false},
+    {"name": "sales", "type": "decimal"},
+    {"name": "units", "type": "integer"}
+  ],
+  "rows": [
+    {"region": "West", "sales": "12.50", "units": 2},
+    {"region": "East", "sales": "8.00", "units": 1},
+    {"region": "West", "sales": "7.50", "units": 3},
+    {"region": "East", "sales": null, "units": 4}
+  ],
+  "query": {
+    "group_by": ["region"],
+    "aggregates": [
+      {"function": "count", "as": "rows"},
+      {"function": "sum", "column": "sales"},
+      {"function": "min", "column": "sales"},
+      {"function": "max", "column": "sales"},
+      {"function": "avg", "column": "sales"}
+    ]
+  },
+  "expected": [
+    {"region": "East", "rows": 2, "sum_sales": "8.00", "min_sales": "8.00", "max_sales": "8.00", "avg_sales": "8.00"},
+    {"region": "West", "rows": 2, "sum_sales": "20.00", "min_sales": "7.50", "max_sales": "12.50", "avg_sales": "10.00"}
+  ]
+}
