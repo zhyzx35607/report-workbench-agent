@@ -14,7 +14,7 @@ dependencies = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1", "httpx>=0.27,<1", "pyth
 test = ["pytest>=8,<10"]
 
 [tool.setuptools.packages.find]
-include = ["report_workbench*"]
+include = ["report_workbench*", "src.query_planner*"]
 
 [tool.setuptools.package-data]
 report_workbench = ["static/*"]
