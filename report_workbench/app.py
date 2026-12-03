@@ -2,24 +2,27 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from collections import OrderedDict
+import csv
 import html
 import io
 import json
 import os
+from collections import OrderedDict
 from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import UUID, uuid4
-from zipfile import ZipFile, ZIP_DEFLATED
+from zipfile import ZIP_DEFLATED, ZipFile
 
-from fastapi import FastAPI, File, Header, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from markdown_it import MarkdownIt
 from pydantic import ValidationError
 
+from report_workbench_agent.weekly_brief import build_brief
+
 from . import agent, engine
-from .charts import chart_specs, render_svg, render_charts, compare_reports
+from .charts import chart_specs, compare_reports, render_charts, render_svg
 from .connectors import load_tables
 from .faithfulness import verify_numbers
 from .store import Store
@@ -219,6 +222,62 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             message = "输入无效、为空或超过限制" if isinstance(exc, ValidationError) else str(exc)
             raise HTTPException(422, message) from exc
         return source.model_dump()
+
+    @app.post("/api/weekly-brief/columns")
+    async def weekly_brief_columns(file: UploadFile = File(...)):
+        filename = (file.filename or "").replace("\\", "/").split("/")[-1]
+        if Path(filename).suffix.lower() != ".csv":
+            await file.close()
+            raise HTTPException(415, "请选择 CSV 文件")
+        raw = await file.read(engine.MAX_SOURCE_BYTES + 1)
+        await file.close()
+        if len(raw) > engine.MAX_SOURCE_BYTES:
+            raise HTTPException(413, "CSV 文件不得超过 1 MiB")
+        try:
+            rows = csv.reader(io.StringIO(raw.decode("utf-8-sig")))
+            columns = next(rows, None)
+        except (UnicodeDecodeError, csv.Error) as exc:
+            raise HTTPException(422, "CSV 必须使用 UTF-8 编码且格式有效") from exc
+        if not columns or not any(column.strip() for column in columns):
+            raise HTTPException(422, "CSV 必须包含列名行")
+        preview = []
+        row_count = 0
+        for row in rows:
+            if not any(value.strip() for value in row):
+                continue
+            row_count += 1
+            if len(preview) < 8:
+                preview.append(row)
+        return {"filename": filename, "columns": columns, "preview": preview, "row_count": row_count}
+
+    @app.post("/api/weekly-brief")
+    async def create_weekly_brief(
+        file: UploadFile = File(...),
+        date_column: str = Form(...),
+        metric_column: str = Form(...),
+        group_column: str = Form(...),
+        week_start: str = Form(...),
+        narrative: str = Form(""),
+    ):
+        filename = (file.filename or "").replace("\\", "/").split("/")[-1]
+        if Path(filename).suffix.lower() != ".csv":
+            await file.close()
+            raise HTTPException(415, "请选择 CSV 文件")
+        raw = await file.read(engine.MAX_SOURCE_BYTES + 1)
+        await file.close()
+        if len(raw) > engine.MAX_SOURCE_BYTES:
+            raise HTTPException(413, "CSV 文件不得超过 1 MiB")
+        try:
+            csv_text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise HTTPException(422, "CSV 必须使用 UTF-8 编码") from exc
+        try:
+            return await asyncio.to_thread(
+                build_brief, csv_text, date_column, metric_column, group_column, week_start,
+                source_name=filename, narrative=narrative.strip() or None,
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @app.post("/api/jobs", status_code=202)
     async def create_job(request: engine.ReportRequest, x_workspace_id: str | None = Header(default=None)):

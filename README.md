@@ -51,6 +51,16 @@ python -m uvicorn report_workbench.app:app --host 127.0.0.1 --port 8767
 
 在页面添加 UTF-8 `.csv`、`.md` 或 `.txt` 文件，或直接粘贴内容；两个按钮提供明确标注的合成样例。生成后可以查看进度、取消任务、打开历史报告，并导出 Markdown 或可打印 HTML。打印预览打开独立报告页面，再使用浏览器打印功能保存为 PDF。
 
+## 每周业务简报
+
+可用合成销售 CSV 直接生成一份包含周总额、环比变化、品类排名与图表的简报。下面的一条命令会同时写出独立 HTML 和 Markdown 文件：
+
+```bash
+python -m report_workbench_agent.weekly_brief examples/weekly-sales.csv --date date --metric revenue --group category --week 2027-03-15 --output weekly-brief.html
+```
+
+用浏览器打开 `weekly-brief.html` 查看图表并编辑简报叙述。应用中的“每周简报”页面也支持上传 CSV、预览字段、选择日期/分类/指标/报告周，并下载 HTML 和 Markdown。
+
 ## 模板、图表与批次
 
 | 模板 | 实际报告内容 |
@@ -163,7 +173,7 @@ node --test tests/ui-races.test.cjs
 python scripts/evaluate_runtime.py
 ```
 
-当前 **165 项 Python 测试通过**，覆盖连接器、SQL 沙盒、统计精度、忠实度、六模板、图表、并发 DAG、取消、重试、持久化和 API。模型测试使用 HTTP MockTransport，不访问真实供应商或消耗额度。GitHub Actions 在 Python 3.11 / 3.12 上运行测试。
+当前 **168 项 Python 测试通过**，覆盖连接器、SQL 沙盒、统计精度、忠实度、六模板、图表、并发 DAG、取消、重试、持久化、API 与周度 CSV 简报 CLI/app smoke。模型测试使用 HTTP MockTransport，不访问真实供应商或消耗额度。GitHub Actions 在 Python 3.11 / 3.12 上运行测试。
 
 采用 MIT 许可证。
 

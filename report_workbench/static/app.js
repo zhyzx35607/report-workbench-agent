@@ -309,3 +309,164 @@ $('diff-changed').onchange=()=>{
  const changed=$('diff-changed').checked;
  for(const row of $('comparison').querySelectorAll?.('tr[data-changed]')||[])row.hidden=changed&&!row.dataset.changed.includes('true');
 };
+
+let weeklyFile = null, weeklyBrief = null, weeklyDirty = false, weeklyLoadVersion = 0;
+const weeklyDate = $('weekly-week');
+const today = new Date();
+today.setDate(today.getDate() - (today.getDay() + 6) % 7);
+weeklyDate.value = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+
+function preferredColumn(columns, pattern) {
+  return columns.find(column => pattern.test(column.trim().toLowerCase())) || columns[0] || '';
+}
+function fillWeeklyColumns(columns) {
+  const fields = [
+    ['weekly-date', /date|day|日期|时间/],
+    ['weekly-group', /category|group|类别|分类/],
+    ['weekly-metric', /revenue|sales|amount|收入|销售额|金额/],
+  ];
+  for (const [id, pattern] of fields) {
+    const select = $(id);
+    select.replaceChildren(...columns.map(column => {
+      const option = textNode('option', column);
+      option.value = column;
+      return option;
+    }));
+    select.disabled = !columns.length;
+    select.value = preferredColumn(columns, pattern);
+    select.onchange = weeklyChanged;
+  }
+}
+function renderWeeklyTable(columns, rows) {
+  const table = document.createElement('table');
+  const head = document.createElement('tr');
+  columns.forEach(column => head.append(textNode('th', column)));
+  table.append(head);
+  rows.forEach(values => {
+    const row = document.createElement('tr');
+    columns.forEach((_, index) => row.append(textNode('td', values[index] || '')));
+    table.append(row);
+  });
+  $('weekly-table-wrap').replaceChildren(table);
+}
+function updateWeeklyGenerate() {
+  $('weekly-generate').disabled = !weeklyFile || !weeklyDate.value ||
+    !['weekly-date', 'weekly-group', 'weekly-metric'].every(id => $(id).value);
+}
+function weeklyChanged() {
+  updateWeeklyGenerate();
+  if (weeklyBrief) {
+    weeklyDirty = true;
+    $('weekly-stale').hidden = false;
+    $('weekly-export-md').disabled = true;
+    $('weekly-export-html').disabled = true;
+  }
+}
+$('weekly-file').onchange = async event => {
+  const file = event.target.files[0];
+  const version = ++weeklyLoadVersion;
+  weeklyFile = null;
+  weeklyBrief = null;
+  weeklyDirty = false;
+  $('weekly-narrative').value = '';
+  $('weekly-result').hidden = true;
+  $('weekly-file-name').textContent = file ? file.name : '尚未选择文件';
+  $('weekly-row-count').textContent = '';
+  $('weekly-table-wrap').replaceChildren(textNode('p', '正在读取 CSV…'));
+  ['weekly-date', 'weekly-group', 'weekly-metric'].forEach(id => {
+    $(id).replaceChildren(textNode('option', '读取中…'));
+    $(id).disabled = true;
+  });
+  $('weekly-generate').disabled = true;
+  if (!file) return;
+  try {
+    const form = new FormData();
+    form.append('file', file);
+    const data = await (await api('/api/weekly-brief/columns', {method: 'POST', body: form})).json();
+    if (version !== weeklyLoadVersion) return;
+    weeklyFile = file;
+    fillWeeklyColumns(data.columns);
+    renderWeeklyTable(data.columns, data.preview);
+    $('weekly-row-count').textContent = `${data.row_count} 行`;
+    weeklyChanged();
+    notice();
+  } catch (error) {
+    if (version === weeklyLoadVersion) {
+      $('weekly-table-wrap').replaceChildren(textNode('p', '无法读取此 CSV 文件。'));
+      notice(error.message);
+    }
+  } finally {
+    event.target.value = '';
+  }
+};
+weeklyDate.onchange = weeklyChanged;
+$('weekly-narrative').oninput = weeklyChanged;
+$('weekly-generate').onclick = async () => {
+  if (!weeklyFile) return;
+  const button = $('weekly-generate');
+  button.disabled = true;
+  button.textContent = '正在生成…';
+  try {
+    const form = new FormData();
+    form.append('file', weeklyFile);
+    form.append('date_column', $('weekly-date').value);
+    form.append('group_column', $('weekly-group').value);
+    form.append('metric_column', $('weekly-metric').value);
+    form.append('week_start', weeklyDate.value);
+    form.append('narrative', $('weekly-narrative').value);
+    const result = await (await api('/api/weekly-brief', {method: 'POST', body: form})).json();
+    weeklyBrief = result;
+    weeklyDirty = false;
+    $('weekly-narrative').value = result.narrative || '';
+    $('weekly-current-total').textContent = formatWeeklyNumber(result.current_period.total);
+    $('weekly-current-dates').textContent = `${result.current_period.start} – ${result.current_period.end}`;
+    $('weekly-previous-total').textContent = formatWeeklyNumber(result.previous_period.total);
+    $('weekly-previous-dates').textContent = `${result.previous_period.start} – ${result.previous_period.end}`;
+    $('weekly-change').textContent = signedWeeklyNumber(result.change);
+    $('weekly-change-percent').textContent = result.change_percent == null
+      ? '上周合计为 0，无法计算百分比'
+      : `${signedWeeklyNumber(result.change_percent)}%`;
+    $('weekly-skipped').textContent = result.skipped_rows
+      ? `已跳过 ${result.skipped_rows} 行无效日期或数值。`
+      : '';
+    $('weekly-skipped').hidden = !result.skipped_rows;
+    $('weekly-ranking-list').replaceChildren(...result.rankings.map(item => {
+      const row = document.createElement('li');
+      row.append(textNode('span', item.category), textNode('strong', formatWeeklyNumber(item.total)));
+      return row;
+    }));
+    $('weekly-preview').srcdoc = result.html;
+    $('weekly-result').hidden = false;
+    $('weekly-stale').hidden = true;
+    $('weekly-export-md').disabled = false;
+    $('weekly-export-html').disabled = false;
+    notice();
+  } catch (error) {
+    notice(error.message);
+  } finally {
+    button.textContent = '生成 / 更新简报';
+    updateWeeklyGenerate();
+  }
+};
+function formatWeeklyNumber(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number.toLocaleString(undefined, {maximumFractionDigits: 20}) : String(value ?? '—');
+}
+function signedWeeklyNumber(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return String(value ?? '—');
+  return `${number > 0 ? '+' : ''}${formatWeeklyNumber(number)}`;
+}
+function downloadWeeklyBrief(format) {
+  if (!weeklyBrief || weeklyDirty) return;
+  const content = format === 'md' ? weeklyBrief.markdown : weeklyBrief.html;
+  const blob = new Blob([content], {type: format === 'md' ? 'text/markdown;charset=utf-8' : 'text/html;charset=utf-8'});
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `weekly-brief.${format}`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+$('weekly-export-md').onclick = () => downloadWeeklyBrief('md');
+$('weekly-export-html').onclick = () => downloadWeeklyBrief('html');
