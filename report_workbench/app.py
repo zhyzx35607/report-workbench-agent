@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from report_workbench_agent.weekly_brief import build_brief
 from report_workbench_agent.budget_variance import calculate_variance, inspect_csv
+from report_workbench_agent.scenario_forecast import build_forecast, inspect_timeseries_csv
 
 from . import agent, engine
 from .charts import chart_specs, compare_reports, render_charts, render_svg
@@ -138,6 +139,93 @@ def variance_html(result: dict) -> str:
     summary += f"<tr><th>差异率</th><td>{percent(totals)}{total_status}</td></tr>"
     presence = f"预算记录 {cell(totals.get('budget_record_count'))} 行，实际记录 {cell(totals.get('actual_record_count'))} 行；缺失预算组合 {cell(totals.get('missing_budget_count'))} 个，缺失实际组合 {cell(totals.get('missing_actual_count'))} 个。"
     return f'''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>{title}</title><style>body{{font:15px system-ui,sans-serif;max-width:1100px;margin:40px auto;padding:0 24px;color:#203b41;line-height:1.6}}h1{{font-size:28px}}.chart{{margin:24px 0;padding:14px;border:1px solid #dce6e1;border-radius:8px}}table{{border-collapse:collapse;width:100%;font-size:13px;margin:12px 0 24px}}td,th{{text-align:left;padding:8px;border:1px solid #dce6e1}}th{{background:#eff5f2}}.notes{{white-space:normal;background:#f7faf8;padding:14px;border-radius:8px}}@media print{{body{{margin:0;max-width:none}}}}</style><main><h1>{title}</h1><p>{budget_text}；差异 = 实际 − 预算；差异率 = 差异 ÷ 预算。— 表示没有记录该组合，0 表示有记录且金额为零。{presence}</p><section class="chart">{result.get('chart_svg', '')}</section><h2>总计</h2><table><tbody>{summary}</tbody></table><h2>按分类汇总</h2><table><thead><tr><th>分类</th><th>预算</th><th>实际</th><th>差异</th><th>差异率</th><th>缺失预算 / 实际组合</th></tr></thead><tbody>{aggregate_table('category_totals', 'category')}</tbody></table><h2>按期间汇总</h2><table><thead><tr><th>期间</th><th>预算</th><th>实际</th><th>差异</th><th>差异率</th><th>缺失预算 / 实际组合</th></tr></thead><tbody>{aggregate_table('period_totals', 'period')}</tbody></table><h2>说明</h2><p class="notes">{notes}</p><h2>期间与分类明细</h2><table><thead><tr><th>期间</th><th>分类</th><th>预算</th><th>实际</th><th>差异</th><th>差异率</th><th>有利程度</th></tr></thead><tbody>{rows}</tbody></table></main></html>'''
+
+
+def scenario_chart_svg(result: dict) -> str:
+    """Render the observations and three forecast paths as a compact inline SVG."""
+    observed_periods = result["observed_periods"]
+    observed = [float(value) for value in result["observed_values"]]
+    forecast_periods = result["forecast_periods"]
+    series = {
+        "基线": [float(value) for value in result["baseline"]],
+        "乐观": [float(value) for value in result["optimistic"]],
+        "自定义": [float(value) for value in result["custom"]],
+    }
+    width, height = 800, 360
+    left, right, top, bottom = 62, 24, 28, 62
+    plot_width, plot_height = width - left - right, height - top - bottom
+    all_values = observed + [value for values in series.values() for value in values]
+    low, high = min(all_values), max(all_values)
+    spread = high - low or max(abs(high), 1)
+    low -= spread * .12
+    high += spread * .12
+    count = max(len(observed) + len(forecast_periods), 2)
+
+    def x(index):
+        return left + plot_width * index / (count - 1)
+
+    def y(value):
+        return top + plot_height * (high - value) / (high - low)
+
+    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" role="img" aria-label="Historical KPI and scenario forecast chart" style="display:block;width:100%;height:auto;font:12px system-ui,sans-serif">']
+    for step in range(5):
+        value = high - (high - low) * step / 4
+        yy = top + plot_height * step / 4
+        parts.append(f'<line x1="{left}" y1="{yy:.1f}" x2="{width-right}" y2="{yy:.1f}" stroke="#e3ebe7"/><text x="{left-8}" y="{yy+4:.1f}" text-anchor="end" fill="#687d78">{value:,.3g}</text>')
+    axis_labels = list(observed_periods) + list(forecast_periods)
+    label_step = max(1, len(axis_labels) // 7)
+    for index, label in enumerate(axis_labels):
+        if index % label_step == 0 or index == len(axis_labels) - 1:
+            parts.append(f'<text x="{x(index):.1f}" y="{height-34}" text-anchor="middle" fill="#687d78">{html.escape(str(label))}</text>')
+    observed_points = " ".join(f"{x(index):.1f},{y(value):.1f}" for index, value in enumerate(observed))
+    parts.append(f'<polyline fill="none" stroke="#344e59" stroke-width="3" points="{observed_points}"/>')
+    for name, values, color, dash in (("基线", series["基线"], "#5578a2", ""),
+                                      ("乐观", series["乐观"], "#27866f", "6 4"),
+                                      ("自定义", series["自定义"], "#c66c3d", "")):
+        points = [(x(len(observed)-1), y(observed[-1]))]
+        points.extend((x(len(observed)+index), y(value)) for index, value in enumerate(values))
+        rendered = " ".join(f"{px:.1f},{py:.1f}" for px, py in points)
+        dash_attr = f' stroke-dasharray="{dash}"' if dash else ""
+        parts.append(f'<polyline fill="none" stroke="{color}" stroke-width="2.5"{dash_attr} points="{rendered}"/>')
+    legend = (("历史", "#344e59"), ("基线", "#5578a2"), ("乐观", "#27866f"), ("自定义", "#c66c3d"))
+    legend_width = 105
+    start_x = (width - len(legend) * legend_width) / 2
+    for index, (name, color) in enumerate(legend):
+        xx = start_x + index * legend_width
+        parts.append(f'<line x1="{xx:.1f}" y1="{height-12}" x2="{xx+18:.1f}" y2="{height-12}" stroke="{color}" stroke-width="3"/><text x="{xx+24:.1f}" y="{height-8}" fill="#344e59">{name}</text>')
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def scenario_markdown(result: dict, filename: str) -> str:
+    def cell(value):
+        return str(value).replace("|", "\\|").replace("\n", " ")
+
+    title = f"{result['value_column']} KPI 情景预测"
+    rows = [f"# {cell(title)}", "",
+            f"- 来源：{cell(filename)} · 指标：{cell(result['value_column'])} · 期间：{cell(result['frequency'])}",
+            f"- 预测范围：{cell(result['forecast_periods'][0])} 至 {cell(result['forecast_periods'][-1])}（{len(result['forecast_periods'])} 期）", "",
+            "## 假设", "",
+            "| 情景 | 每期增长 | 季节性 | 成本变化 | 计算方式 |",
+            "| --- | ---: | --- | ---: | --- |",
+            "| 基线 | 0% | 否 | 0% | 延续最近期间的 KPI |",
+            "| 乐观 | +5% | 否 | 0% | 基线每期增长 5% |",
+            f"| 自定义 | {cell(result['assumptions']['growth_pct'])}% | {'是' if result['assumptions']['seasonality'] else '否'} | {cell(result['assumptions']['cost_change_pct'])}% | 应用自定义增长、季节性指数和成本变化 |",
+            "", f"基线说明：{cell(result['formula'])}", "",
+            "## 预测结果", "",
+            "图表对比历史数据、基线、乐观和自定义预测。下表列出历史值与各预测路径。", "",
+            "| 期间 | 历史值 | 基线 | 乐观 | 自定义 |", "| --- | ---: | ---: | ---: | ---: |"]
+    for period, value in zip(result["observed_periods"], result["observed_values"]):
+        rows.append(f"| {cell(period)} | {cell(value)} | — | — | — |")
+    for index, period in enumerate(result["forecast_periods"]):
+        rows.append(f"| {cell(period)} | — | {cell(result['baseline'][index])} | {cell(result['optimistic'][index])} | {cell(result['custom'][index])} |")
+    return "\n".join(rows) + "\n"
+
+
+def scenario_html(result: dict, filename: str, markdown: str, chart: str) -> str:
+    rendered = MarkdownIt("commonmark", {"html": False, "linkify": False}).enable("table").render(markdown)
+    title = html.escape(f"{result['value_column']} KPI 情景预测")
+    return f'''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>{title}</title><style>body{{font:15px/1.65 system-ui,sans-serif;max-width:1000px;margin:40px auto;padding:0 24px;color:#203b41}}h1{{font-size:28px}}table{{border-collapse:collapse;width:100%;font-size:13px;margin:12px 0 24px}}td,th{{text-align:left;padding:8px;border:1px solid #dce6e1}}th{{background:#eff5f2}}figure{{margin:24px 0;padding:16px;border:1px solid #dce6e1;border-radius:9px}}@media print{{body{{margin:0;max-width:none}}}}</style><main><figure aria-label="Scenario comparison chart">{chart}</figure>{rendered}<p>来源文件：{html.escape(filename)}</p></main></html>'''
 
 
 class BodyLimitMiddleware:
@@ -387,6 +475,39 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             )
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/scenario-forecast/columns")
+    async def scenario_forecast_columns(file: UploadFile = File(...)):
+        filename, csv_text = await read_variance_csv(file)
+        try:
+            result = await asyncio.to_thread(inspect_timeseries_csv, csv_text)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {"filename": filename, **result}
+
+    @app.post("/api/scenario-forecast/preview")
+    async def create_scenario_forecast(
+        file: UploadFile = File(...),
+        date_column: str = Form(...),
+        value_column: str = Form(...),
+        horizon: int = Form(6, ge=1, le=36),
+        growth_pct: float = Form(0, ge=-100, le=100),
+        seasonality: bool = Form(False),
+        cost_change_pct: float = Form(0, ge=-100, le=100),
+    ):
+        filename, csv_text = await read_variance_csv(file)
+        assumptions = {"growth_pct": growth_pct, "seasonality": seasonality,
+                       "cost_change_pct": cost_change_pct}
+        try:
+            result = await asyncio.to_thread(
+                build_forecast, csv_text, date_column, value_column, horizon, assumptions,
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        chart = scenario_chart_svg(result)
+        markdown = scenario_markdown(result, filename)
+        return {**result, "filename": filename, "chart_svg": chart,
+                "markdown": markdown, "html": scenario_html(result, filename, markdown, chart)}
 
     @app.post("/api/budget-variance/columns")
     async def budget_variance_columns(budget_file: UploadFile = File(...), actual_file: UploadFile = File(...)):

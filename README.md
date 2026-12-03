@@ -65,6 +65,10 @@ python -m report_workbench_agent.weekly_brief examples/weekly-sales.csv --date d
 
 **Budget Variance** 页面支持分别上传预算和实际 CSV、独立映射期间/分类/金额列，并查看按分类与期间连接的差异、favorability 方向和可编辑说明。缺失记录与记录为零的金额会明确区分；零预算的百分比差异显示为未定义。报告可导出为独立 HTML 和 CSV。合成输入及从上传到导出的完整演示见 [预算差异 walkthrough](docs/budget-variance-walkthrough.md)，样例文件为 `examples/budget-plan.csv` 与 `examples/budget-actual.csv`。
 
+## KPI 场景预测
+
+**Scenario Forecast** 页面可以上传含日期和数值指标的 CSV，自动识别日、周或月频率，查看透明基线，并调整增长、季节性和成本假设，对比乐观与自定义情景。图表和假设表可加入报告构建器并导出为 Markdown 或 HTML。使用合成销售样例的完整流程见 [scenario forecast walkthrough](docs/scenario-forecast-walkthrough.md)，文件为 `examples/scenario-sales.csv`。
+
 ## 模板、图表与批次
 
 | 模板 | 实际报告内容 |
