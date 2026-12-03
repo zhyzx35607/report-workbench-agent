@@ -470,3 +470,411 @@ function downloadWeeklyBrief(format) {
 }
 $('weekly-export-md').onclick = () => downloadWeeklyBrief('md');
 $('weekly-export-html').onclick = () => downloadWeeklyBrief('html');
+
+let varianceBudgetFile = null, varianceActualFile = null, varianceColumns = null;
+let varianceReport = null, varianceDirty = true, varianceNotesDirty = false;
+let varianceRequestVersion = 0, varianceChartObjectUrl = null;
+const varianceSelectIds = [
+  'variance-budget-period', 'variance-budget-category', 'variance-budget-amount',
+  'variance-actual-period', 'variance-actual-category', 'variance-actual-amount'
+];
+function updateVarianceControls() {
+  const canMap = Boolean(varianceColumns && varianceBudgetFile && varianceActualFile);
+  $('variance-load-columns').disabled = !varianceBudgetFile || !varianceActualFile;
+  $('variance-run').disabled = !canMap || varianceSelectIds.some(id => !$(id).value);
+  const current = Boolean(varianceReport && !varianceDirty);
+  $('variance-export-csv').disabled = !current;
+  $('variance-export-html').disabled = !current;
+  $('variance-save-notes').disabled = !varianceReport || !varianceNotesDirty;
+}
+function resetVarianceResult(clearNotes = true) {
+  varianceReport = null;
+  varianceDirty = true;
+  varianceNotesDirty = false;
+  $('variance-result').hidden = true;
+  $('variance-summary').replaceChildren();
+  $('variance-category-totals').replaceChildren();
+  $('variance-period-totals').replaceChildren();
+  $('variance-rows').replaceChildren();
+  $('variance-ranking-list').replaceChildren();
+  $('variance-save-status').textContent = '';
+  if (clearNotes) $('variance-notes').value = '';
+  if (varianceChartObjectUrl) URL.revokeObjectURL(varianceChartObjectUrl);
+  varianceChartObjectUrl = null;
+  $('variance-chart').src = '';
+  $('variance-chart').hidden = true;
+  $('variance-chart-empty').hidden = false;
+  updateVarianceControls();
+}
+function suggestVarianceColumn(columns, expression, avoid = []) {
+  const index = columns.findIndex((column, i) => expression.test(column) && !avoid.includes(i));
+  if (index >= 0) return index;
+  return columns.findIndex((_, i) => !avoid.includes(i));
+}
+function fillVarianceSelect(id, columns, selectedIndex) {
+  const select = $(id);
+  select.replaceChildren(...columns.map((column, index) => {
+    const option = textNode('option', column);
+    option.value = column;
+    if (index === selectedIndex) option.selected = true;
+    return option;
+  }));
+}
+function appendVariancePreview(host, label, columns, rows) {
+  const section = document.createElement('section');
+  section.className = 'variance-source-preview';
+  const heading = textNode('strong', label);
+  const wrap = document.createElement('div');
+  wrap.className = 'weekly-table-wrap';
+  const table = document.createElement('table');
+  const thead = document.createElement('thead');
+  const header = document.createElement('tr');
+  columns.forEach(column => header.append(textNode('th', column)));
+  thead.append(header);
+  const tbody = document.createElement('tbody');
+  (rows || []).slice(0, 5).forEach(row => {
+    const tr = document.createElement('tr');
+    const values = Array.isArray(row) ? row : columns.map(column => row?.[column] ?? '');
+    columns.forEach((_, index) => tr.append(textNode('td', String(values[index] ?? ''))));
+    tbody.append(tr);
+  });
+  table.append(thead, tbody);
+  wrap.append(table);
+  section.append(heading, wrap);
+  host.append(section);
+}
+function mapVarianceColumns(data) {
+  varianceColumns = data;
+  const budget = data.columns.budget, actual = data.columns.actual;
+  const periodPattern = /period|date|month|week|year|期间|日期|时间|月份|年度/i;
+  const categoryPattern = /category|group|department|cost.?center|分类|类别|部门|项目|科目/i;
+  const amountPattern = /amount|budget|actual|spend|cost|expense|revenue|金额|预算|实际|支出|费用|花费/i;
+  for (const [side, columns] of [['budget', budget], ['actual', actual]]) {
+    const periodIndex = suggestVarianceColumn(columns, periodPattern);
+    const categoryIndex = suggestVarianceColumn(columns, categoryPattern, [periodIndex]);
+    const amountIndex = suggestVarianceColumn(columns, amountPattern, [periodIndex, categoryIndex]);
+    fillVarianceSelect(`variance-${side}-period`, columns, periodIndex);
+    fillVarianceSelect(`variance-${side}-category`, columns, categoryIndex);
+    fillVarianceSelect(`variance-${side}-amount`, columns, amountIndex);
+  }
+  $('variance-mapping').hidden = false;
+  const previews = $('variance-source-previews');
+  previews.replaceChildren();
+  appendVariancePreview(previews, `预算文件 · ${data.budget_rows} 行`, budget, data.budget_preview);
+  appendVariancePreview(previews, `实际支出文件 · ${data.actual_rows} 行`, actual, data.actual_preview);
+  updateVarianceControls();
+}
+$('variance-budget-file').onchange = event => {
+  varianceRequestVersion += 1;
+  varianceBudgetFile = event.target.files[0] || null;
+  $('variance-budget-name').textContent = varianceBudgetFile ? `${varianceBudgetFile.name} · ${(varianceBudgetFile.size / 1024).toFixed(1)} KiB` : '尚未选择预算文件';
+  varianceColumns = null;
+  $('variance-mapping').hidden = true;
+  $('variance-source-previews').replaceChildren();
+  resetVarianceResult();
+  updateVarianceControls();
+  event.target.value = '';
+};
+$('variance-actual-file').onchange = event => {
+  varianceRequestVersion += 1;
+  varianceActualFile = event.target.files[0] || null;
+  $('variance-actual-name').textContent = varianceActualFile ? `${varianceActualFile.name} · ${(varianceActualFile.size / 1024).toFixed(1)} KiB` : '尚未选择实际支出文件';
+  varianceColumns = null;
+  $('variance-mapping').hidden = true;
+  $('variance-source-previews').replaceChildren();
+  resetVarianceResult();
+  updateVarianceControls();
+  event.target.value = '';
+};
+$('variance-load-columns').onclick = async () => {
+  const version = ++varianceRequestVersion;
+  if (!varianceBudgetFile || !varianceActualFile) return;
+  if (varianceBudgetFile.size > 1048576 || varianceActualFile.size > 1048576) {
+    notice('每个预算 / 实际 CSV 文件不得超过 1 MiB。');
+    return;
+  }
+  $('variance-load-columns').disabled = true;
+  $('variance-save-status').textContent = '正在读取两个 CSV…';
+  try {
+    const form = new FormData();
+    form.append('budget_file', varianceBudgetFile);
+    form.append('actual_file', varianceActualFile);
+    const response = await api('/api/budget-variance/columns', {method: 'POST', body: form});
+    const data = await response.json();
+    if (version !== varianceRequestVersion) return;
+    mapVarianceColumns(data);
+    $('variance-save-status').textContent = '';
+    notice();
+  } catch (error) {
+    if (version === varianceRequestVersion) {
+      $('variance-save-status').textContent = '';
+      notice(error.message);
+    }
+  } finally {
+    if (version === varianceRequestVersion) updateVarianceControls();
+  }
+};
+function markVarianceDirty() {
+  varianceRequestVersion += 1;
+  varianceDirty = true;
+  if (varianceReport) $('variance-save-status').textContent = '字段或方向已修改，请重新生成预览。';
+  updateVarianceControls();
+}
+varianceSelectIds.forEach(id => $(id).onchange = markVarianceDirty);
+$('variance-favorable').onchange = markVarianceDirty;
+function varianceValue(value) {
+  if (value === null || value === undefined || value === '') return '—';
+  const raw = String(value);
+  const match = raw.match(/^([+-]?)(\d+)(\.\d+)?$/);
+  if (!match) return raw;
+  return `${match[1]}${match[2].replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${match[3] || ''}`;
+}
+function decimalSum(values) {
+  const parsed = values.map(value => {
+    const match = String(value ?? '').trim().match(/^([+-]?)(\d+)(?:\.(\d+))?$/);
+    return match ? {negative: match[1] === '-', whole: match[2], fraction: match[3] || ''} : null;
+  }).filter(Boolean);
+  if (!parsed.length) return null;
+  const scale = Math.max(...parsed.map(value => value.fraction.length));
+  const sum = parsed.reduce((total, value) => {
+    const digits = BigInt(value.whole + value.fraction.padEnd(scale, '0'));
+    return total + (value.negative ? -digits : digits);
+  }, 0n);
+  const negative = sum < 0n;
+  const absolute = (negative ? -sum : sum).toString().padStart(scale + 1, '0');
+  const whole = scale ? absolute.slice(0, -scale) : absolute;
+  const fraction = scale ? absolute.slice(-scale).replace(/0+$/, '') : '';
+  return `${negative && sum !== 0n ? '-' : ''}${whole}${fraction ? `.${fraction}` : ''}`;
+}
+function variancePresent(row, side) {
+  const key = `${side}_present`, alias = `${side}_recorded`;
+  if (typeof row[key] === 'boolean') return row[key];
+  if (typeof row[alias] === 'boolean') return row[alias];
+  return row[side] !== null && row[side] !== undefined;
+}
+function varianceSummary(data) {
+  const totals = data.totals?.overall || data.totals || {};
+  const rows = data.rows || [];
+  const budgetValues = rows.filter(row => variancePresent(row, 'budget') && row.budget != null).map(row => row.budget);
+  const actualValues = rows.filter(row => variancePresent(row, 'actual') && row.actual != null).map(row => row.actual);
+  const budget = totals.budget_total ?? totals.budget ?? totals.budget_amount ?? decimalSum(budgetValues);
+  const actual = totals.actual_total ?? totals.actual ?? totals.actual_amount ?? decimalSum(actualValues);
+  const amountVariance = totals.amount_variance ?? totals.variance_total ?? totals.variance ?? (budget !== null && actual !== null ? decimalSum([actual, `-${budget}`]) : null);
+  const percentVariance = totals.percent_variance ?? totals.variance_percent ?? null;
+  const metrics = [
+    ['预算合计', budget], ['实际合计', actual], ['金额差异', amountVariance]
+  ];
+  if (percentVariance !== null && percentVariance !== undefined) metrics.push(['合计差异率', `${varianceValue(percentVariance)}%`]);
+  else if (totals.percent_status === 'zero_budget') metrics.push(['合计差异率', '预算为 0，比例不可计算']);
+  if (typeof totals.favorable === 'boolean') metrics.push(['整体判断', totals.favorable ? '有利' : '不利']);
+  metrics.push(['有利方向', data.direction === 'higher' ? '高于预算更有利' : '低于预算更有利']);
+  if (totals.missing_budget_count || totals.missing_actual_count) metrics.push(['未配对组合', `${totals.missing_budget_count || 0} 预算缺失 · ${totals.missing_actual_count || 0} 实际缺失`]);
+  metrics.push(['期间 / 分类', `${(data.periods || []).length || new Set(rows.map(row => row.period)).size} / ${(data.categories || []).length || new Set(rows.map(row => row.category)).size}`]);
+  $('variance-summary').replaceChildren(...metrics.map(([label, value]) => {
+    const article = document.createElement('article');
+    article.append(textNode('span', label), textNode('strong', typeof value === 'string' && label.includes('期间') ? value : varianceValue(value)));
+    return article;
+  }));
+}
+function renderVarianceAggregates(targetId, aggregates, groupKey) {
+  const host = $(targetId);
+  host.replaceChildren();
+  (aggregates || []).forEach(item => {
+    const row = document.createElement('tr');
+    const group = item[groupKey] ?? item.name ?? '—';
+    const budget = item.budget == null ? (item.budget_record_count ? '部分未记录' : '未记录') : varianceValue(item.budget);
+    const actual = item.actual == null ? (item.actual_record_count ? '部分未记录' : '未记录') : varianceValue(item.actual);
+    let percent = item.percent_variance;
+    let percentText = percent == null ? '—' : (String(percent).endsWith('%') ? String(percent) : `${varianceValue(percent)}%`);
+    if (item.percent_status === 'zero_budget') percentText = '预算为 0，比例不可计算';
+    const missing = `${item.missing_budget_count || 0} 预算 / ${item.missing_actual_count || 0} 实际`;
+    row.append(textNode('td', group), textNode('td', budget, budget === '未记录' ? 'variance-not-recorded' : ''), textNode('td', actual, actual === '未记录' ? 'variance-not-recorded' : ''), textNode('td', item.amount_variance == null ? '—' : varianceValue(item.amount_variance)), textNode('td', percentText), textNode('td', missing));
+    host.append(row);
+  });
+  if (!aggregates?.length) {
+    const row = document.createElement('tr');
+    row.append(textNode('td', '没有汇总数据'));
+    host.append(row);
+  }
+}
+function renderVariance(data) {
+  varianceSummary(data);
+  renderVarianceAggregates('variance-category-totals', data.category_totals, 'category');
+  renderVarianceAggregates('variance-period-totals', data.period_totals, 'period');
+  const rows = [...(data.rows || [])];
+  const comparable = rows.filter(row => variancePresent(row, 'budget') && variancePresent(row, 'actual') && row.amount_variance !== null && row.amount_variance !== undefined);
+  const ranking = [...comparable].sort((a, b) => Math.abs(Number(b.amount_variance)) - Math.abs(Number(a.amount_variance)));
+  $('variance-ranking-list').replaceChildren(...ranking.slice(0, 10).map(row => {
+    const item = document.createElement('li');
+    item.append(textNode('span', `${row.period} · ${row.category}`), textNode('strong', varianceValue(row.amount_variance)));
+    return item;
+  }));
+  if (!ranking.length) $('variance-ranking-list').append(textNode('li', '目前没有可配对的预算与实际金额。'));
+  const sorted = [...rows].sort((a, b) => {
+    const aComparable = variancePresent(a, 'budget') && variancePresent(a, 'actual') && a.amount_variance != null;
+    const bComparable = variancePresent(b, 'budget') && variancePresent(b, 'actual') && b.amount_variance != null;
+    if (aComparable !== bComparable) return aComparable ? -1 : 1;
+    if (!aComparable) return `${a.period}${a.category}`.localeCompare(`${b.period}${b.category}`);
+    return Math.abs(Number(b.amount_variance)) - Math.abs(Number(a.amount_variance));
+  });
+  const tbody = $('variance-rows');
+  tbody.replaceChildren();
+  sorted.slice(0, 500).forEach(row => {
+    const tr = document.createElement('tr');
+    const budgetPresent = variancePresent(row, 'budget'), actualPresent = variancePresent(row, 'actual');
+    const budgetText = budgetPresent ? varianceValue(row.budget) : '未记录';
+    const actualText = actualPresent ? varianceValue(row.actual) : '未记录';
+    let favorableText = '不可比较', favorableClass = 'variance-missing';
+    const favorable = row.favorable ?? row.favorability;
+    if (typeof favorable === 'boolean') { favorableText = favorable ? '有利' : '不利'; favorableClass = favorable ? 'variance-good' : 'variance-bad'; }
+    else if (['favorable', 'good', '有利'].includes(String(favorable).toLowerCase())) { favorableText = '有利'; favorableClass = 'variance-good'; }
+    else if (['unfavorable', 'bad', '不利'].includes(String(favorable).toLowerCase())) { favorableText = '不利'; favorableClass = 'variance-bad'; }
+    const pct = row.percent_variance;
+    let percentText = pct === null || pct === undefined ? '—' : (String(pct).endsWith('%') ? String(pct) : `${varianceValue(pct)}%`);
+    if (pct === null || pct === undefined) {
+      if (budgetPresent && actualPresent && Number(row.budget) === 0) percentText = '预算为 0，比例不可计算';
+    }
+    tr.append(textNode('td', row.period ?? '—'), textNode('td', row.category ?? '—'), textNode('td', budgetText, budgetPresent ? '' : 'variance-not-recorded'), textNode('td', actualText, actualPresent ? '' : 'variance-not-recorded'), textNode('td', row.amount_variance == null ? '—' : varianceValue(row.amount_variance)), textNode('td', percentText), textNode('td', favorableText, favorableClass));
+    tbody.append(tr);
+  });
+  const limit = $('variance-row-limit');
+  limit.hidden = sorted.length <= 500;
+  limit.textContent = `共 ${sorted.length} 个期间 / 分类组合；表格先显示差异最大的 500 项。CSV 导出包含完整结果。`;
+  if (data.chart_svg) {
+    if (varianceChartObjectUrl) URL.revokeObjectURL(varianceChartObjectUrl);
+    varianceChartObjectUrl = URL.createObjectURL(new Blob([data.chart_svg], {type: 'image/svg+xml'}));
+    $('variance-chart').src = varianceChartObjectUrl;
+    $('variance-chart').hidden = false;
+    $('variance-chart-empty').hidden = true;
+  } else {
+    $('variance-chart').hidden = true;
+    $('variance-chart-empty').hidden = false;
+  }
+  $('variance-result').hidden = false;
+}
+async function persistVarianceNotes() {
+  if (!varianceReport?.id || !varianceNotesDirty) return;
+  const owner = workspace, reportId = varianceReport.id;
+  $('variance-save-notes').disabled = true;
+  $('variance-save-status').textContent = '正在保存说明…';
+  try {
+    await api(`/api/budget-variance/${encodeURIComponent(reportId)}/notes`, {
+      method: 'PATCH', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({notes: $('variance-notes').value})
+    });
+    if (owner !== workspace || varianceReport?.id !== reportId) return;
+    varianceNotesDirty = false;
+    $('variance-save-status').textContent = '说明已保存';
+  } catch (error) {
+    if (owner !== workspace || varianceReport?.id !== reportId) return;
+    $('variance-save-status').textContent = '说明未保存';
+    throw error;
+  } finally {
+    if (owner === workspace && varianceReport?.id === reportId) updateVarianceControls();
+  }
+}
+$('variance-notes').oninput = () => {
+  varianceNotesDirty = true;
+  $('variance-save-status').textContent = '有未保存的说明';
+  updateVarianceControls();
+};
+$('variance-save-notes').onclick = async () => {
+  try { await persistVarianceNotes(); notice(); }
+  catch (error) { notice(error.message); }
+};
+$('variance-run').onclick = async () => {
+  if (!varianceBudgetFile || !varianceActualFile || !varianceColumns) return;
+  const version = ++varianceRequestVersion;
+  const retainedNotes = $('variance-notes').value;
+  $('variance-run').disabled = true;
+  $('variance-save-status').textContent = '正在配对并计算差异…';
+  try {
+    const form = new FormData();
+    form.append('budget_file', varianceBudgetFile);
+    form.append('actual_file', varianceActualFile);
+    for (const key of ['period', 'category', 'amount']) {
+      form.append(`budget_${key}`, $(`variance-budget-${key}`).value);
+      form.append(`actual_${key}`, $(`variance-actual-${key}`).value);
+    }
+    form.append('favorable', $('variance-favorable').value);
+    const response = await api('/api/budget-variance/preview', {method: 'POST', body: form});
+    const data = await response.json();
+    if (version !== varianceRequestVersion) return;
+    varianceReport = data;
+    varianceDirty = false;
+    if (data.id) localStorage.setItem(`budget-variance-report:${workspace}`, data.id);
+    $('variance-notes').value = data.notes ?? retainedNotes;
+    varianceNotesDirty = $('variance-notes').value !== (data.notes ?? '');
+    renderVariance(data);
+    $('variance-save-status').textContent = '';
+    if (varianceNotesDirty) await persistVarianceNotes();
+    updateVarianceControls();
+    notice();
+  } catch (error) {
+    if (version === varianceRequestVersion) {
+      $('variance-save-status').textContent = '';
+      notice(error.message);
+    }
+  } finally {
+    if (version === varianceRequestVersion) updateVarianceControls();
+  }
+};
+async function downloadVarianceReport(format) {
+  if (!varianceReport?.id || varianceDirty) return;
+  const owner = workspace, reportId = varianceReport.id;
+  const button = $(`variance-export-${format}`);
+  button.disabled = true;
+  try {
+    await persistVarianceNotes();
+    if (owner !== workspace || varianceReport?.id !== reportId) return;
+    const response = await api(`/api/budget-variance/${encodeURIComponent(reportId)}/export.${format}`);
+    const blob = await response.blob();
+    if (owner !== workspace || varianceReport?.id !== reportId) return;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `budget-variance.${format}`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    notice();
+  } catch (error) { notice(error.message); }
+  finally { if (owner === workspace && varianceReport?.id === reportId) updateVarianceControls(); }
+}
+$('variance-export-csv').onclick = () => downloadVarianceReport('csv');
+$('variance-export-html').onclick = () => downloadVarianceReport('html');
+function varianceStorageKey(owner = workspace) { return `budget-variance-report:${owner}`; }
+async function restoreBudgetVariance() {
+  const owner = workspace, reportId = localStorage.getItem(varianceStorageKey(owner));
+  if (!reportId) return;
+  try {
+    const response = await api(`/api/budget-variance/${encodeURIComponent(reportId)}`);
+    const data = await response.json();
+    if (owner !== workspace || localStorage.getItem(varianceStorageKey(owner)) !== reportId) return;
+    varianceReport = data;
+    varianceDirty = false;
+    varianceNotesDirty = false;
+    $('variance-notes').value = data.notes || '';
+    renderVariance(data);
+    $('variance-save-status').textContent = '已恢复上次保存的报告';
+    updateVarianceControls();
+  } catch (error) {
+    // Keep the saved ID if the service is temporarily unavailable; users can retry by reloading.
+  }
+}
+const priorVarianceWorkspaceSwitch = $('switch-workspace').onclick;
+$('switch-workspace').onclick = () => {
+  priorVarianceWorkspaceSwitch();
+  varianceRequestVersion += 1;
+  varianceBudgetFile = null;
+  varianceActualFile = null;
+  varianceColumns = null;
+  $('variance-budget-file').value = '';
+  $('variance-actual-file').value = '';
+  $('variance-budget-name').textContent = '尚未选择预算文件';
+  $('variance-actual-name').textContent = '尚未选择实际支出文件';
+  $('variance-mapping').hidden = true;
+  $('variance-source-previews').replaceChildren();
+  resetVarianceResult();
+  restoreBudgetVariance();
+};
+restoreBudgetVariance();

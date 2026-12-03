@@ -9,6 +9,7 @@ import json
 import os
 from collections import OrderedDict
 from contextlib import asynccontextmanager
+from decimal import Decimal
 from pathlib import Path
 from uuid import UUID, uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -17,9 +18,10 @@ from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFil
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from markdown_it import MarkdownIt
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from report_workbench_agent.weekly_brief import build_brief
+from report_workbench_agent.budget_variance import calculate_variance, inspect_csv
 
 from . import agent, engine
 from .charts import chart_specs, compare_reports, render_charts, render_svg
@@ -29,6 +31,113 @@ from .store import Store
 
 STATIC = Path(__file__).parent / "static"
 TERMINAL = {"completed", "failed", "cancelled"}
+
+
+class BudgetVarianceNotes(BaseModel):
+    notes: str = Field(max_length=10000)
+
+
+async def read_variance_csv(file: UploadFile):
+    filename = (file.filename or "").replace("\\", "/").split("/")[-1]
+    if Path(filename).suffix.lower() != ".csv":
+        await file.close()
+        raise HTTPException(415, "请选择 CSV 文件")
+    raw = await file.read(engine.MAX_SOURCE_BYTES + 1)
+    await file.close()
+    if len(raw) > engine.MAX_SOURCE_BYTES:
+        raise HTTPException(413, "CSV 文件不得超过 1 MiB")
+    try:
+        content = raw.decode("utf-8-sig")
+        inspect_csv(content)
+    except UnicodeDecodeError as exc:
+        raise HTTPException(422, "CSV 必须使用 UTF-8 编码") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return filename, content
+
+
+def variance_chart_svg(result: dict) -> str:
+    """Draw the largest category-period amount variances for the report."""
+    rows = sorted(result.get("rows", []),
+                  key=lambda row: abs(Decimal(row["amount_variance"])) if row.get("amount_variance") is not None else Decimal(-1),
+                  reverse=True)[:12]
+    width, label_width, right = 760, 240, 70
+    row_height, top = 34, 38
+    height = max(118, top + len(rows) * row_height + 22)
+    chart_width = width - label_width - right
+    values = [Decimal(row["amount_variance"]) for row in rows if row.get("amount_variance") is not None]
+    largest = max((abs(value) for value in values), default=Decimal(0)) or Decimal(1)
+    center = label_width + chart_width / 2
+    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" role="img" aria-label="Largest budget variances" style="width:100%;height:auto;font:12px system-ui,sans-serif">',
+             f'<line x1="{center:.1f}" y1="22" x2="{center:.1f}" y2="{height - 12}" stroke="#81958e"/>']
+    if not rows:
+        return parts[0] + f'<text x="{width/2:.1f}" y="65" text-anchor="middle" fill="#617579">No budget and actual rows to compare</text></svg>'
+    favorable = result.get("direction") == "lower"
+    for index, row in enumerate(rows):
+        y = top + index * row_height
+        label = html.escape(f"{row.get('period', '')} · {row.get('category', '')}")
+        raw = row.get("amount_variance")
+        if raw is None:
+            parts.append(f'<text x="{label_width - 10}" y="{y + 15}" text-anchor="end" fill="#617579">{label}</text><text x="{center + 8:.1f}" y="{y + 15}" fill="#81958e">unmatched</text>')
+            continue
+        value = Decimal(raw)
+        magnitude = float(abs(value) / largest) * (chart_width / 2 - 6)
+        # A positive actual-minus-budget change is unfavorable when lower is preferred.
+        is_favorable = value < 0 if favorable else value > 0
+        color = "#2c806e" if is_favorable else "#bb684a" if value else "#91a59d"
+        x = center if value >= 0 else center - magnitude
+        parts.append(f'<text x="{label_width - 10}" y="{y + 15}" text-anchor="end" fill="#344b4d">{label}</text>')
+        parts.append(f'<rect x="{x:.1f}" y="{y}" width="{max(magnitude, 1):.1f}" height="20" rx="3" fill="{color}"><title>{label}: {html.escape(str(raw))}</title></rect>')
+        amount_label = html.escape(str(raw))
+        label_x = min(width - right + 5, center + magnitude + 7) if value >= 0 else max(label_width, center - magnitude - 7)
+        anchor = "start" if value >= 0 else "end"
+        parts.append(f'<text x="{label_x:.1f}" y="{y + 15}" text-anchor="{anchor}" fill="#344b4d">{amount_label}</text>')
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def variance_html(result: dict) -> str:
+    def cell(value):
+        return "—" if value is None else html.escape(str(value))
+
+    def percent(row):
+        value = row.get("percent_variance")
+        if value is None:
+            return "未定义（预算为 0）" if row.get("percent_status") == "zero_budget" else "—"
+        return f"{cell(value)}%"
+
+    def favorable(row):
+        value = row.get("favorable")
+        return "有利" if value is True else "不利" if value is False else "不可比较"
+
+    rows = "".join(
+        "<tr>" + "".join(f"<td>{cell(row.get(key))}</td>" for key in
+        ("period", "category", "budget", "actual", "amount_variance")) +
+        f"<td>{percent(row)}</td><td>{favorable(row)}</td></tr>"
+        for row in result.get("rows", []))
+
+    def aggregate_table(collection, key):
+        rendered = []
+        for row in result.get(collection, []):
+            missing = f"{row.get('missing_budget_count', 0)} / {row.get('missing_actual_count', 0)}"
+            rendered.append("<tr>" + "".join(f"<td>{value}</td>" for value in (
+                cell(row.get(key)), cell(row.get("budget")), cell(row.get("actual")),
+                cell(row.get("amount_variance")), percent(row), cell(missing))) + "</tr>")
+        if not rendered:
+            rendered.append('<tr><td colspan="6">没有汇总数据</td></tr>')
+        return "".join(rendered)
+
+    notes = html.escape(result.get("notes", "")).replace("\n", "<br>") or "尚未添加说明。"
+    title = html.escape("预算与实际支出差异报告")
+    totals = result.get("totals", {})
+    budget_text = "金额越低越有利" if result.get("direction") == "lower" else "金额越高越有利"
+    summary = "".join(f"<tr><th>{label}</th><td>{cell(totals.get(key))}</td></tr>" for label, key in
+                      (("预算合计", "budget"), ("实际合计", "actual"),
+                       ("金额差异", "amount_variance")))
+    total_status = "；存在未配对组合，整体差异不可完整比较" if totals.get("percent_status") == "missing_side" else ""
+    summary += f"<tr><th>差异率</th><td>{percent(totals)}{total_status}</td></tr>"
+    presence = f"预算记录 {cell(totals.get('budget_record_count'))} 行，实际记录 {cell(totals.get('actual_record_count'))} 行；缺失预算组合 {cell(totals.get('missing_budget_count'))} 个，缺失实际组合 {cell(totals.get('missing_actual_count'))} 个。"
+    return f'''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>{title}</title><style>body{{font:15px system-ui,sans-serif;max-width:1100px;margin:40px auto;padding:0 24px;color:#203b41;line-height:1.6}}h1{{font-size:28px}}.chart{{margin:24px 0;padding:14px;border:1px solid #dce6e1;border-radius:8px}}table{{border-collapse:collapse;width:100%;font-size:13px;margin:12px 0 24px}}td,th{{text-align:left;padding:8px;border:1px solid #dce6e1}}th{{background:#eff5f2}}.notes{{white-space:normal;background:#f7faf8;padding:14px;border-radius:8px}}@media print{{body{{margin:0;max-width:none}}}}</style><main><h1>{title}</h1><p>{budget_text}；差异 = 实际 − 预算；差异率 = 差异 ÷ 预算。— 表示没有记录该组合，0 表示有记录且金额为零。{presence}</p><section class="chart">{result.get('chart_svg', '')}</section><h2>总计</h2><table><tbody>{summary}</tbody></table><h2>按分类汇总</h2><table><thead><tr><th>分类</th><th>预算</th><th>实际</th><th>差异</th><th>差异率</th><th>缺失预算 / 实际组合</th></tr></thead><tbody>{aggregate_table('category_totals', 'category')}</tbody></table><h2>按期间汇总</h2><table><thead><tr><th>期间</th><th>预算</th><th>实际</th><th>差异</th><th>差异率</th><th>缺失预算 / 实际组合</th></tr></thead><tbody>{aggregate_table('period_totals', 'period')}</tbody></table><h2>说明</h2><p class="notes">{notes}</p><h2>期间与分类明细</h2><table><thead><tr><th>期间</th><th>分类</th><th>预算</th><th>实际</th><th>差异</th><th>差异率</th><th>有利程度</th></tr></thead><tbody>{rows}</tbody></table></main></html>'''
 
 
 class BodyLimitMiddleware:
@@ -278,6 +387,113 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             )
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/budget-variance/columns")
+    async def budget_variance_columns(budget_file: UploadFile = File(...), actual_file: UploadFile = File(...)):
+        budget_name, budget_text = await read_variance_csv(budget_file)
+        actual_name, actual_text = await read_variance_csv(actual_file)
+        budget = await asyncio.to_thread(inspect_csv, budget_text)
+        actual = await asyncio.to_thread(inspect_csv, actual_text)
+        return {
+            "budget_filename": budget_name,
+            "actual_filename": actual_name,
+            "columns": {"budget": budget["columns"], "actual": actual["columns"]},
+            "budget_preview": budget["preview"],
+            "actual_preview": actual["preview"],
+            "budget_rows": budget["row_count"],
+            "actual_rows": actual["row_count"],
+        }
+
+    @app.post("/api/budget-variance/preview")
+    async def create_budget_variance_preview(
+        budget_file: UploadFile = File(...),
+        actual_file: UploadFile = File(...),
+        budget_period: str = Form(...),
+        budget_category: str = Form(...),
+        budget_amount: str = Form(...),
+        actual_period: str = Form(...),
+        actual_category: str = Form(...),
+        actual_amount: str = Form(...),
+        favorable: str = Form("lower"),
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        workspace = normalize_workspace(x_workspace_id)
+        budget_name, budget_text = await read_variance_csv(budget_file)
+        actual_name, actual_text = await read_variance_csv(actual_file)
+        columns = {
+            "budget": {"period": budget_period, "category": budget_category, "amount": budget_amount},
+            "actual": {"period": actual_period, "category": actual_category, "amount": actual_amount},
+        }
+        try:
+            result = await asyncio.to_thread(calculate_variance, budget_text, actual_text, columns, favorable)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        report_id = str(uuid4())
+        result.update({
+            "id": report_id,
+            "budget_filename": budget_name,
+            "actual_filename": actual_name,
+            "columns": columns,
+            "notes": "",
+        })
+        for row in result["rows"]:
+            row["budget_recorded"] = row["budget_present"]
+            row["actual_recorded"] = row["actual_present"]
+        result["chart_svg"] = variance_chart_svg(result)
+        app.state.store.save_budget_variance(report_id, workspace, result)
+        return result
+
+    @app.get("/api/budget-variance/{report_id}")
+    def get_budget_variance(report_id: str, x_workspace_id: str | None = Header(default=None)):
+        result = app.state.store.budget_variance(report_id, normalize_workspace(x_workspace_id))
+        if result is None:
+            raise HTTPException(404, "找不到该工作区的预算差异报告")
+        return result
+
+    @app.patch("/api/budget-variance/{report_id}/notes")
+    def update_budget_variance_notes(report_id: str, body: BudgetVarianceNotes,
+                                     x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        if not app.state.store.update_budget_variance_notes(report_id, workspace, body.notes):
+            raise HTTPException(404, "找不到该工作区的预算差异报告")
+        return {"id": report_id, "notes": body.notes}
+
+    @app.get("/api/budget-variance/{report_id}/export.csv")
+    def export_budget_variance_csv(report_id: str, x_workspace_id: str | None = Header(default=None)):
+        result = app.state.store.budget_variance(report_id, normalize_workspace(x_workspace_id))
+        if result is None:
+            raise HTTPException(404, "找不到该工作区的预算差异报告")
+        stream = io.StringIO(newline="")
+        writer = csv.writer(stream)
+        fields = ("scope", "period", "category", "budget", "actual", "amount_variance", "percent_variance",
+                  "percent_status", "favorable", "budget_present", "actual_present", "notes")
+        writer.writerow(fields)
+        def write_row(scope, row):
+            values = [scope, *(row.get(key) for key in fields[1:-1]), result.get("notes", "")]
+            for index in (1, 2, 11):
+                if isinstance(values[index], str) and values[index].lstrip().startswith(("=", "+", "-", "@", "\t", "\r")):
+                    values[index] = "'" + values[index]
+            writer.writerow(values)
+        for row in result.get("rows", []):
+            write_row("detail", row)
+        for scope, collection, key in (("category_total", "category_totals", "category"),
+                                       ("period_total", "period_totals", "period")):
+            for row in result.get(collection, []):
+                write_row(scope, row)
+        write_row("grand_total", result.get("totals", {}))
+        content = stream.getvalue()
+        return Response(content, media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="budget-variance-{report_id[:8]}.csv"',
+                                 "X-Content-Type-Options": "nosniff"})
+
+    @app.get("/api/budget-variance/{report_id}/export.html")
+    def export_budget_variance_html(report_id: str, x_workspace_id: str | None = Header(default=None)):
+        result = app.state.store.budget_variance(report_id, normalize_workspace(x_workspace_id))
+        if result is None:
+            raise HTTPException(404, "找不到该工作区的预算差异报告")
+        return Response(variance_html(result), media_type="text/html; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="budget-variance-{report_id[:8]}.html"',
+                                 "X-Content-Type-Options": "nosniff"})
 
     @app.post("/api/jobs", status_code=202)
     async def create_job(request: engine.ReportRequest, x_workspace_id: str | None = Header(default=None)):

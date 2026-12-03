@@ -33,6 +33,10 @@ class Store:
                 if name not in columns:
                     conn.execute(f'ALTER TABLE jobs ADD COLUMN {name} {definition}')
             conn.execute('CREATE TABLE IF NOT EXISTS batches (id TEXT PRIMARY KEY, workspace TEXT NOT NULL, title TEXT NOT NULL, created_at TEXT NOT NULL)')
+            conn.execute('''CREATE TABLE IF NOT EXISTS budget_variance (
+                id TEXT PRIMARY KEY, workspace TEXT NOT NULL, payload TEXT NOT NULL,
+                notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)''')
+            conn.execute('CREATE INDEX IF NOT EXISTS budget_variance_workspace ON budget_variance(workspace, created_at)')
             conn.execute("UPDATE jobs SET status='cancelled', stage='服务重启，任务已中止', updated_at=? WHERE status IN ('queued','running')", (now(),))
 
     @contextmanager
@@ -110,3 +114,23 @@ class Store:
         fields["updated_at"] = now()
         with self.connect() as conn:
             conn.execute(f"UPDATE jobs SET {','.join(k + '=?' for k in fields)} WHERE id=? AND status NOT IN ('completed','failed','cancelled')", (*fields.values(), job_id))
+
+    def save_budget_variance(self, report_id, workspace, payload):
+        timestamp = now()
+        with self.connect() as conn:
+            conn.execute('INSERT INTO budget_variance(id,workspace,payload,created_at,updated_at) VALUES(?,?,?,?,?)',
+                         (report_id, workspace, json.dumps(payload, ensure_ascii=False), timestamp, timestamp))
+
+    def budget_variance(self, report_id, workspace):
+        with self.connect() as conn:
+            row = conn.execute('SELECT payload,notes FROM budget_variance WHERE id=? AND workspace=?',
+                               (report_id, workspace)).fetchone()
+        if row is None:
+            return None
+        return {**json.loads(row['payload']), 'notes': row['notes']}
+
+    def update_budget_variance_notes(self, report_id, workspace, notes):
+        with self.connect() as conn:
+            cursor = conn.execute('UPDATE budget_variance SET notes=?,updated_at=? WHERE id=? AND workspace=?',
+                                  (notes, now(), report_id, workspace))
+        return cursor.rowcount == 1

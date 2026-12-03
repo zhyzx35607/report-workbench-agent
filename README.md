@@ -61,6 +61,10 @@ python -m report_workbench_agent.weekly_brief examples/weekly-sales.csv --date d
 
 用浏览器打开 `weekly-brief.html` 查看图表并编辑简报叙述。应用中的“每周简报”页面也支持上传 CSV、预览字段、选择日期/分类/指标/报告周，并下载 HTML 和 Markdown。
 
+## 预算与实际支出对比
+
+**Budget Variance** 页面支持分别上传预算和实际 CSV、独立映射期间/分类/金额列，并查看按分类与期间连接的差异、favorability 方向和可编辑说明。缺失记录与记录为零的金额会明确区分；零预算的百分比差异显示为未定义。报告可导出为独立 HTML 和 CSV。合成输入及从上传到导出的完整演示见 [预算差异 walkthrough](docs/budget-variance-walkthrough.md)，样例文件为 `examples/budget-plan.csv` 与 `examples/budget-actual.csv`。
+
 ## 模板、图表与批次
 
 | 模板 | 实际报告内容 |

@@ -19,6 +19,33 @@
 <main>
   <header><div><span class="eyebrow">从资料到可核验的报告</span><h1>让每个结论，都有来处。</h1><p>汇总多份表格、经营记录和项目资料。先计算可核验的证据，再选择是否让模型辅助解读。</p></div><span class="local-badge">● 本机工作台</span></header>
   <div id="notice" role="alert" hidden></div>
+  <section id="budget-variance" class="card budget-variance">
+    <div class="section-title"><h2>预算与实际支出</h2><span class="hint">上传两份 CSV，按期间和分类配对</span></div>
+    <div class="variance-files">
+      <label>预算 CSV<input id="variance-budget-file" type="file" accept=".csv,text/csv"></label>
+      <label>实际支出 CSV<input id="variance-actual-file" type="file" accept=".csv,text/csv"></label>
+      <button id="variance-load-columns" class="button secondary" disabled>读取列名</button>
+    </div>
+    <div class="variance-file-meta"><span id="variance-budget-name">尚未选择预算文件</span><span id="variance-actual-name">尚未选择实际支出文件</span></div>
+    <div id="variance-mapping" class="variance-mapping" hidden>
+      <div class="variance-fields">
+        <fieldset><legend>预算文件字段</legend><label>期间列<select id="variance-budget-period"></select></label><label>分类列<select id="variance-budget-category"></select></label><label>金额列<select id="variance-budget-amount"></select></label></fieldset>
+        <fieldset><legend>实际支出文件字段</legend><label>期间列<select id="variance-actual-period"></select></label><label>分类列<select id="variance-actual-category"></select></label><label>金额列<select id="variance-actual-amount"></select></label></fieldset>
+      </div>
+      <div class="variance-run-row"><label>有利方向<select id="variance-favorable"><option value="lower">低于预算更有利</option><option value="higher">高于预算更有利</option></select></label><button id="variance-run" class="button primary" disabled>生成差异预览</button><span id="variance-save-status" aria-live="polite"></span></div>
+      <div id="variance-source-previews" class="variance-source-previews"></div>
+    </div>
+    <div id="variance-result" class="variance-result" hidden>
+      <div class="variance-result-heading"><div><h3>按期间与分类配对</h3><p>“未记录”表示该组合在文件中不存在；已记录的 0 会显示为 0。</p></div><div class="exports"><button id="variance-export-csv" disabled>↓ CSV</button><button id="variance-export-html" disabled>↓ 独立 HTML</button></div></div>
+      <div id="variance-summary" class="variance-summary"></div>
+      <div class="variance-chart-wrap"><img id="variance-chart" alt="预算与实际差异图表" hidden><p id="variance-chart-empty" class="hint">差异图表会显示在这里。</p></div>
+      <div class="variance-rankings"><h4>最大差异</h4><ol id="variance-ranking-list"></ol></div>
+      <div class="variance-aggregate-tables"><section><h4>分类合计</h4><div class="variance-table-wrap"><table class="variance-table"><thead><tr><th>分类</th><th>预算</th><th>实际</th><th>差异</th><th>差异率</th><th>未配对组合</th></tr></thead><tbody id="variance-category-totals"></tbody></table></div></section><section><h4>期间合计</h4><div class="variance-table-wrap"><table class="variance-table"><thead><tr><th>期间</th><th>预算</th><th>实际</th><th>差异</th><th>差异率</th><th>未配对组合</th></tr></thead><tbody id="variance-period-totals"></tbody></table></div></section></div>
+      <div class="variance-table-wrap"><table class="variance-table"><thead><tr><th>期间</th><th>分类</th><th>预算</th><th>实际</th><th>差异</th><th>差异率</th><th>有利程度</th></tr></thead><tbody id="variance-rows"></tbody></table><p id="variance-row-limit" class="hint" hidden></p></div>
+      <label class="variance-notes">报告说明<textarea id="variance-notes" rows="4" maxlength="4000" placeholder="补充业务背景、已知的一次性支出或后续行动…"></textarea></label>
+      <button id="variance-save-notes" class="button secondary">保存说明</button>
+    </div>
+  </section>
   <section id="weekly-brief" class="card weekly-brief">
     <div class="section-title"><h2>每周经营简报</h2><span class="hint">上传 CSV 后选择字段和周起始日</span></div>
     <div class="weekly-layout">
