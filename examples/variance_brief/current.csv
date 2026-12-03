@@ -1,0 +1,9 @@
+period,product,region,team,units,revenue
+2026-Q2,Widget,North,Team A,12,120
+2026-Q2,Widget,North,Team A,8,80
+2026-Q2,Gadget,South,Team B,7,70
+2026-Q2,Gadget,South,Team B,3,30
+2026-Q2,Service,East,Team C,4,40
+2026-Q2,Service,East,Team C,3,35
+2026-Q2,Accessory,West,Team D,2,25
+2026-Q2,Accessory,West,Team D,1,15

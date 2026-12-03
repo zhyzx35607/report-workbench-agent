@@ -11,6 +11,7 @@
   <a class="brand" href="/" aria-label="纸页报告工作台"><span class="mark">▤</span><div>纸页<small>REPORT WORKBENCH</small></div></a>
   <button id="new-report" class="button secondary wide">＋ 新建报告</button>
   <nav class="primary-nav" aria-label="工作台导航"><a href="#client-packs">Client Packs</a></nav>
+  <nav class="workflow-nav" aria-label="分析工作流"><a href="#variance-brief">Variance Brief</a><a href="#budget-variance">预算与实际</a><a href="#weekly-brief">每周简报</a><a href="#scenario-forecast">情景预测</a></nav>
   <div class="history-label">最近报告 <button id="refresh" title="刷新历史" aria-label="刷新历史">↻</button></div>
   <div id="history" class="history"></div>
   <div class="history-label">多模板批次 <button id="refresh-batches" aria-label="刷新批次">↻</button></div>
@@ -78,6 +79,33 @@
       <div class="variance-table-wrap"><table class="variance-table"><thead><tr><th>期间</th><th>分类</th><th>预算</th><th>实际</th><th>差异</th><th>差异率</th><th>有利程度</th></tr></thead><tbody id="variance-rows"></tbody></table><p id="variance-row-limit" class="hint" hidden></p></div>
       <label class="variance-notes">报告说明<textarea id="variance-notes" rows="4" maxlength="4000" placeholder="补充业务背景、已知的一次性支出或后续行动…"></textarea></label>
       <button id="variance-save-notes" class="button secondary">保存说明</button>
+    </div>
+  </section>
+  <section id="variance-brief" class="card variance-brief">
+    <div class="section-title"><h2>Variance Brief · 期间 KPI 变化</h2><span class="hint">上传两个可比期间，查看各分组对变化的贡献</span></div>
+    <div class="variance-brief-files">
+      <label>基准期间 CSV<input id="vb-baseline-file" type="file" accept=".csv,text/csv"></label>
+      <label>当前期间 CSV<input id="vb-current-file" type="file" accept=".csv,text/csv"></label>
+      <button id="vb-load-columns" class="button secondary" disabled>读取列名</button>
+    </div>
+    <div class="variance-brief-file-meta"><span id="vb-baseline-name">尚未选择基准期间文件</span><span id="vb-current-name">尚未选择当前期间文件</span></div>
+    <div id="vb-mapping" class="vb-mapping" hidden>
+      <div class="vb-fields">
+        <fieldset><legend>基准期间字段</legend><label>KPI 数值列<select id="vb-baseline-metric"></select></label><label>分组列<select id="vb-baseline-group"></select></label></fieldset>
+        <fieldset><legend>当前期间字段</legend><label>KPI 数值列<select id="vb-current-metric"></select></label><label>分组列<select id="vb-current-group"></select></label></fieldset>
+      </div>
+      <div class="vb-run-row"><label>聚合方式<select id="vb-aggregation"><option value="sum">求和</option><option value="average">平均值</option><option value="count">记录数</option></select></label><button id="vb-compare" class="button primary" disabled>生成 Variance Brief</button><span id="vb-status" aria-live="polite"></span></div>
+      <div id="vb-previews" class="vb-previews"></div>
+    </div>
+    <div id="vb-result" class="vb-result" hidden>
+      <div class="vb-result-heading"><div><h3>变化与贡献</h3><p id="vb-reconciliation"></p></div><div class="exports"><button id="vb-export-md" disabled>↓ Markdown</button><button id="vb-export-html" disabled>↓ HTML</button><button id="vb-export-csv" disabled>↓ CSV 明细</button></div></div>
+      <div id="vb-totals" class="vb-totals"></div>
+      <div class="vb-waterfall"><img id="vb-waterfall" alt="KPI 期间变化贡献瀑布图" hidden><p id="vb-chart-empty" class="hint">贡献瀑布图会显示在这里。</p></div>
+      <div class="vb-rankings"><section><h4>正向贡献 · 推高 KPI</h4><ol id="vb-positive"></ol></section><section><h4>负向贡献 · 拉低 KPI</h4><ol id="vb-negative"></ol></section></div>
+      <div class="vb-segments"><h4>所有分组贡献</h4><div class="variance-table-wrap"><table class="variance-table"><thead><tr><th>分组</th><th>基准值</th><th>当前值</th><th>贡献</th><th>来源行</th><th>查看明细</th></tr></thead><tbody id="vb-segments"></tbody></table></div></div>
+      <section class="vb-drilldown"><h4 id="vb-drilldown-title">来源行明细</h4><div class="vb-drill-sides"><div><strong>基准期间</strong><div id="vb-baseline-rows" class="variance-table-wrap"></div></div><div><strong>当前期间</strong><div id="vb-current-rows" class="variance-table-wrap"></div></div></div></section>
+      <label class="vb-commentary">数值评论（可编辑）<textarea id="vb-commentary" rows="5" maxlength="10000"></textarea></label><div class="vb-save-row"><button id="vb-save-commentary" class="button secondary" disabled>保存评论</button><span id="vb-save-status" aria-live="polite"></span></div>
+      <p class="vb-cause-note">评论说明观察到的数值贡献；仅凭这两份数据无法证明业务原因。</p>
     </div>
   </section>
   <section id="weekly-brief" class="card weekly-brief">

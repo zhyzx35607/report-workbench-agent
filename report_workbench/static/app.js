@@ -1049,3 +1049,248 @@ $('switch-workspace').onclick = () => {
   restoreBudgetVariance();
 };
 restoreBudgetVariance();
+
+let vbBaselineFile = null, vbCurrentFile = null, vbColumns = null, vbReport = null;
+let vbDirty = true, vbCommentaryDirty = false, vbCommentaryEdited = false, vbVersion = 0, vbWaterfallUrl = null;
+const vbSelectIds = ['vb-baseline-metric', 'vb-baseline-group', 'vb-current-metric', 'vb-current-group'];
+function vbUpdateControls() {
+  const ready = Boolean(vbColumns && vbBaselineFile && vbCurrentFile);
+  $('vb-load-columns').disabled = !vbBaselineFile || !vbCurrentFile;
+  $('vb-compare').disabled = !ready || vbSelectIds.some(id => !$(id).value);
+  const current = Boolean(vbReport && !vbDirty);
+  for (const format of ['md', 'html', 'csv']) $(`vb-export-${format}`).disabled = !current;
+  $('vb-save-commentary').disabled = !vbReport || !vbCommentaryDirty;
+}
+function vbMarkDirty(message = '字段或文件已修改，请重新生成简报。') {
+  vbVersion += 1;
+  vbDirty = true;
+  if (vbReport) $('vb-status').textContent = message;
+  vbUpdateControls();
+}
+function vbSuggestColumn(columns, pattern, avoid = []) {
+  const match = columns.findIndex((column, index) => pattern.test(column) && !avoid.includes(index));
+  return match >= 0 ? match : columns.findIndex((_, index) => !avoid.includes(index));
+}
+function vbFillSelect(id, columns, selected) {
+  $(id).replaceChildren(...columns.map((column, index) => {
+    const option = textNode('option', column);
+    option.value = column;
+    option.selected = index === selected;
+    return option;
+  }));
+}
+function vbAppendPreview(host, label, columns, rows) {
+  const section = document.createElement('section'); section.className = 'vb-preview';
+  const wrap = document.createElement('div'); wrap.className = 'weekly-table-wrap';
+  const table = document.createElement('table'), head = document.createElement('thead'), header = document.createElement('tr');
+  columns.forEach(column => header.append(textNode('th', column)));
+  head.append(header);
+  const body = document.createElement('tbody');
+  (rows || []).slice(0, 5).forEach(values => {
+    const row = document.createElement('tr');
+    columns.forEach((_, index) => row.append(textNode('td', String(values[index] ?? ''))));
+    body.append(row);
+  });
+  table.append(head, body); wrap.append(table);
+  section.append(textNode('strong', label), wrap); host.append(section);
+}
+function vbMapColumns(data) {
+  vbColumns = data;
+  for (const side of ['baseline', 'current']) {
+    const columns = data.columns[side];
+    const metric = vbSuggestColumn(columns, /revenue|sales|amount|value|kpi|metric|收入|销售|金额|营收|指标|数量/i);
+    const group = vbSuggestColumn(columns, /region|product|team|category|segment|department|地区|区域|产品|团队|分类|部门/i, [metric]);
+    vbFillSelect(`vb-${side}-metric`, columns, metric);
+    vbFillSelect(`vb-${side}-group`, columns, group);
+  }
+  $('vb-mapping').hidden = false;
+  const previews = $('vb-previews'); previews.replaceChildren();
+  vbAppendPreview(previews, `${data.baseline_filename} · 基准期间`, data.columns.baseline, data.baseline_preview);
+  vbAppendPreview(previews, `${data.current_filename} · 当前期间`, data.columns.current, data.current_preview);
+  vbUpdateControls();
+}
+$('vb-baseline-file').onchange = event => {
+  vbVersion += 1; vbBaselineFile = event.target.files[0] || null; vbColumns = null;
+  $('vb-baseline-name').textContent = vbBaselineFile ? `${vbBaselineFile.name} · ${(vbBaselineFile.size / 1024).toFixed(1)} KiB` : '尚未选择基准期间文件';
+  $('vb-mapping').hidden = true; $('vb-previews').replaceChildren(); vbMarkDirty();
+};
+$('vb-current-file').onchange = event => {
+  vbVersion += 1; vbCurrentFile = event.target.files[0] || null; vbColumns = null;
+  $('vb-current-name').textContent = vbCurrentFile ? `${vbCurrentFile.name} · ${(vbCurrentFile.size / 1024).toFixed(1)} KiB` : '尚未选择当前期间文件';
+  $('vb-mapping').hidden = true; $('vb-previews').replaceChildren(); vbMarkDirty();
+};
+$('vb-load-columns').onclick = async () => {
+  const version = ++vbVersion;
+  if (!vbBaselineFile || !vbCurrentFile) return;
+  if (vbBaselineFile.size > 1048576 || vbCurrentFile.size > 1048576) { notice('每个期间 CSV 文件不得超过 1 MiB。'); return; }
+  $('vb-load-columns').disabled = true; $('vb-status').textContent = '正在读取两个期间的列名…';
+  try {
+    const form = new FormData(); form.append('baseline_file', vbBaselineFile); form.append('current_file', vbCurrentFile);
+    const data = await (await api('/api/variance-brief/columns', {method: 'POST', body: form})).json();
+    if (version !== vbVersion) return;
+    vbMapColumns(data); $('vb-status').textContent = ''; notice();
+  } catch (error) {
+    if (version === vbVersion) { $('vb-status').textContent = ''; notice(error.message); }
+  } finally { if (version === vbVersion) vbUpdateControls(); }
+};
+vbSelectIds.forEach(id => $(id).onchange = () => vbMarkDirty());
+$('vb-aggregation').onchange = () => vbMarkDirty();
+function vbValue(value) { return value === null || value === undefined || value === '' ? '—' : String(value); }
+function vbDecimalEqual(left, right) {
+  const parse = value => {
+    const match = String(value ?? '').match(/^([+-]?)(\d+)(?:\.(\d+))?$/);
+    if (!match) return null;
+    return {negative: match[1] === '-', whole: match[2].replace(/^0+(?=\d)/, ''), fraction: (match[3] || '').replace(/0+$/, '')};
+  };
+  const a = parse(left), b = parse(right); if (!a || !b) return false;
+  const scale = Math.max(a.fraction.length, b.fraction.length);
+  const integer = value => BigInt(value.whole + value.fraction.padEnd(scale, '0')) * (value.negative ? -1n : 1n);
+  return integer(a) === integer(b);
+}
+function vbRenderRanking(targetId, items, labelKey = 'segment') {
+  const host = $(targetId); host.replaceChildren();
+  (items || []).forEach(item => {
+    const row = document.createElement('li'), button = document.createElement('button');
+    button.append(textNode('span', String(item[labelKey] ?? item.group ?? '未命名分组')), textNode('strong', vbValue(item.contribution)));
+    button.onclick = () => vbSelectSegment(item[labelKey] ?? item.group);
+    row.append(button); host.append(row);
+  });
+  if (!items?.length) host.append(textNode('li', '没有此方向的分组贡献。'));
+}
+function vbRenderSourceRows(targetId, records, label) {
+  const host = $(targetId); host.replaceChildren();
+  if (!records.length) { host.append(textNode('p', `此期间没有“${label}”分组记录。`)); return; }
+  const fields = [...new Set(records.flatMap(record => Object.keys(record.values || {})))];
+  const wrap = document.createElement('div'), table = document.createElement('table');
+  wrap.className = 'variance-table-wrap'; table.className = 'variance-table';
+  const head = document.createElement('thead'), header = document.createElement('tr');
+  ['CSV 行', '分组', '指标原值', ...fields].forEach(value => header.append(textNode('th', value)));
+  head.append(header);
+  const body = document.createElement('tbody');
+  records.forEach(record => {
+    const row = document.createElement('tr'), values = record.values || {};
+    [record.row ?? '—', record.group ?? label, record.metric ?? '—', ...fields.map(field => values[field] ?? '')].forEach(value => row.append(textNode('td', String(value))));
+    body.append(row);
+  });
+  table.append(head, body); wrap.append(table); host.append(wrap);
+}
+function vbSelectSegment(segment) {
+  const name = String(segment ?? '');
+  $('vb-drilldown-title').textContent = `来源行明细 · ${name}`;
+  const rows = vbReport?.source_rows || {};
+  vbRenderSourceRows('vb-baseline-rows', (rows.baseline || []).filter(row => String(row.group) === name), name);
+  vbRenderSourceRows('vb-current-rows', (rows.current || []).filter(row => String(row.group) === name), name);
+}
+function vbRender(data) {
+  const baseline = data.baseline || {}, current = data.current || {};
+  const cards = [
+    [`${baseline.source_name || '基准期间'} · KPI 合计`, baseline.total],
+    [`${current.source_name || '当前期间'} · KPI 合计`, current.total],
+    ['总变化', data.change],
+    ['变化率', data.change_percent == null ? '—' : `${data.change_percent}%`],
+    ['分组贡献合计', data.contribution_total],
+  ];
+  $('vb-totals').replaceChildren(...cards.map(([label, value]) => {
+    const card = document.createElement('article'); card.append(textNode('span', label), textNode('strong', vbValue(value))); return card;
+  }));
+  const reconciled = vbDecimalEqual(data.contribution_total, data.change);
+  $('vb-reconciliation').textContent = `分组贡献 ${vbValue(data.contribution_total)} ${reconciled ? '=' : '≠'} 总变化 ${vbValue(data.change)} · ${reconciled ? '贡献已完整对账' : '请检查映射与聚合设置'}`;
+  if (data.waterfall_svg) {
+    if (vbWaterfallUrl) URL.revokeObjectURL(vbWaterfallUrl);
+    vbWaterfallUrl = URL.createObjectURL(new Blob([data.waterfall_svg], {type: 'image/svg+xml'}));
+    $('vb-waterfall').src = vbWaterfallUrl; $('vb-waterfall').hidden = false; $('vb-chart-empty').hidden = true;
+  } else { $('vb-waterfall').hidden = true; $('vb-chart-empty').hidden = false; }
+  const segments = data.segments || [];
+  const positives = data.positive_contributions || segments.filter(item => Number(item.contribution) > 0).sort((a,b) => Number(b.contribution) - Number(a.contribution));
+  const negatives = data.negative_contributions || segments.filter(item => Number(item.contribution) < 0).sort((a,b) => Number(a.contribution) - Number(b.contribution));
+  vbRenderRanking('vb-positive', positives); vbRenderRanking('vb-negative', negatives);
+  const tbody = $('vb-segments'); tbody.replaceChildren();
+  segments.forEach(item => {
+    const row = document.createElement('tr'), drill = textNode('button', '查看来源行');
+    drill.onclick = () => vbSelectSegment(item.segment ?? item.group);
+    const baselineRows = Array.isArray(item.baseline_rows) ? item.baseline_rows.length : (item.baseline_rows ?? 0);
+    const currentRows = Array.isArray(item.current_rows) ? item.current_rows.length : (item.current_rows ?? 0);
+    [item.segment ?? item.group, vbValue(item.baseline_value), vbValue(item.current_value), vbValue(item.contribution), `${baselineRows} / ${currentRows}`].forEach(value => row.append(textNode('td', String(value))));
+    const cell = document.createElement('td'); cell.append(drill); row.append(cell); tbody.append(row);
+  });
+  $('vb-commentary').value = data.commentary || '';
+  vbCommentaryDirty = false;
+  vbCommentaryEdited = Boolean(data.commentary_edited);
+  $('vb-result').hidden = false;
+  const first = segments[0]?.segment ?? segments[0]?.group;
+  if (first !== undefined) vbSelectSegment(first);
+  else { vbRenderSourceRows('vb-baseline-rows', [], ''); vbRenderSourceRows('vb-current-rows', [], ''); }
+  vbUpdateControls();
+}
+async function vbPersistCommentary() {
+  if (!vbReport?.id || !vbCommentaryDirty) return;
+  const owner = workspace, reportId = vbReport.id, commentary = $('vb-commentary').value;
+  $('vb-save-commentary').disabled = true; $('vb-save-status').textContent = '正在保存评论…';
+  try {
+    await api(`/api/variance-brief/${encodeURIComponent(reportId)}/commentary`, {
+      method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({commentary})
+    });
+    if (owner !== workspace || vbReport?.id !== reportId) return;
+    vbReport.commentary = commentary; vbReport.commentary_edited = true; vbCommentaryEdited = true;
+    vbCommentaryDirty = false; $('vb-save-status').textContent = '评论已保存';
+  } catch (error) {
+    if (owner !== workspace || vbReport?.id !== reportId) return;
+    $('vb-save-status').textContent = '评论未保存'; throw error;
+  } finally { if (owner === workspace && vbReport?.id === reportId) vbUpdateControls(); }
+}
+$('vb-commentary').oninput = () => {
+  vbCommentaryDirty = true; vbCommentaryEdited = true; $('vb-save-status').textContent = '有未保存的评论'; vbUpdateControls();
+};
+$('vb-save-commentary').onclick = async () => { try { await vbPersistCommentary(); notice(); } catch (error) { notice(error.message); } };
+$('vb-compare').onclick = async () => {
+  if (!vbBaselineFile || !vbCurrentFile || !vbColumns) return;
+  const version = ++vbVersion; $('vb-compare').disabled = true; $('vb-status').textContent = '正在汇总并对账分组贡献…';
+  try {
+    const form = new FormData();
+    form.append('baseline_file', vbBaselineFile); form.append('current_file', vbCurrentFile);
+    form.append('baseline_metric', $('vb-baseline-metric').value); form.append('baseline_group', $('vb-baseline-group').value);
+    form.append('current_metric', $('vb-current-metric').value); form.append('current_group', $('vb-current-group').value);
+    form.append('aggregation', $('vb-aggregation').value);
+    form.append('commentary', vbCommentaryEdited ? $('vb-commentary').value : '');
+    form.append('commentary_edited', String(vbCommentaryEdited));
+    const data = await (await api('/api/variance-brief/compare', {method: 'POST', body: form})).json();
+    if (version !== vbVersion) return;
+    vbReport = data; vbDirty = false; vbCommentaryDirty = false; vbCommentaryEdited = Boolean(data.commentary_edited);
+    localStorage.setItem(`variance-brief-report:${workspace}`, data.id);
+    vbRender(data); $('vb-status').textContent = ''; $('vb-save-status').textContent = '评论随简报保存'; notice();
+  } catch (error) { if (version === vbVersion) { $('vb-status').textContent = ''; notice(error.message); } }
+  finally { if (version === vbVersion) vbUpdateControls(); }
+};
+async function vbDownload(format) {
+  if (!vbReport?.id || vbDirty) return;
+  const owner = workspace, reportId = vbReport.id;
+  try {
+    await vbPersistCommentary();
+    if (owner !== workspace || vbReport?.id !== reportId) return;
+    const response = await api(`/api/variance-brief/${encodeURIComponent(reportId)}/export.${format}`);
+    const blob = await response.blob();
+    if (owner !== workspace || vbReport?.id !== reportId) return;
+    const url = URL.createObjectURL(blob), link = document.createElement('a');
+    link.href = url; link.download = `variance-brief.${format}`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); notice();
+  } catch (error) { notice(error.message); }
+  finally { if (owner === workspace && vbReport?.id === reportId) vbUpdateControls(); }
+}
+for (const format of ['md', 'html', 'csv']) $(`vb-export-${format}`).onclick = () => vbDownload(format);
+async function vbRestoreReport() {
+  const owner = workspace, reportId = localStorage.getItem(`variance-brief-report:${owner}`);
+  if (!reportId) return;
+  try {
+    const data = await (await api(`/api/variance-brief/${encodeURIComponent(reportId)}`)).json();
+    if (owner !== workspace || localStorage.getItem(`variance-brief-report:${owner}`) !== reportId) return;
+    vbReport = data; vbDirty = false; vbCommentaryDirty = false; vbRender(data); $('vb-save-status').textContent = '已恢复上次保存的简报';
+  } catch (error) { /* Keep the saved report ID so reload can retry when the service is available. */ }
+}
+const priorVarianceBriefWorkspaceSwitch = $('switch-workspace').onclick;
+$('switch-workspace').onclick = () => {
+  priorVarianceBriefWorkspaceSwitch(); vbVersion += 1; vbBaselineFile = null; vbCurrentFile = null; vbColumns = null; vbReport = null;
+  $('vb-baseline-file').value = ''; $('vb-current-file').value = '';
+  $('vb-baseline-name').textContent = '尚未选择基准期间文件'; $('vb-current-name').textContent = '尚未选择当前期间文件';
+  $('vb-mapping').hidden = true; $('vb-previews').replaceChildren(); $('vb-result').hidden = true;
+  vbDirty = true; vbCommentaryDirty = false; vbCommentaryEdited = false; vbUpdateControls(); vbRestoreReport();
+};
+vbRestoreReport();

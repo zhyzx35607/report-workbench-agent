@@ -37,6 +37,10 @@ class Store:
                 id TEXT PRIMARY KEY, workspace TEXT NOT NULL, payload TEXT NOT NULL,
                 notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)''')
             conn.execute('CREATE INDEX IF NOT EXISTS budget_variance_workspace ON budget_variance(workspace, created_at)')
+            conn.execute('''CREATE TABLE IF NOT EXISTS variance_briefs (
+                id TEXT PRIMARY KEY, workspace TEXT NOT NULL, payload TEXT NOT NULL,
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL)''')
+            conn.execute('CREATE INDEX IF NOT EXISTS variance_briefs_workspace ON variance_briefs(workspace, created_at)')
             conn.execute("UPDATE jobs SET status='cancelled', stage='服务重启，任务已中止', updated_at=? WHERE status IN ('queued','running')", (now(),))
 
     @contextmanager
@@ -133,4 +137,22 @@ class Store:
         with self.connect() as conn:
             cursor = conn.execute('UPDATE budget_variance SET notes=?,updated_at=? WHERE id=? AND workspace=?',
                                   (notes, now(), report_id, workspace))
+        return cursor.rowcount == 1
+
+    def save_variance_brief(self, report_id, workspace, payload):
+        timestamp = now()
+        with self.connect() as conn:
+            conn.execute('INSERT INTO variance_briefs(id,workspace,payload,created_at,updated_at) VALUES(?,?,?,?,?)',
+                         (report_id, workspace, json.dumps(payload, ensure_ascii=False), timestamp, timestamp))
+
+    def variance_brief(self, report_id, workspace):
+        with self.connect() as conn:
+            row = conn.execute('SELECT payload FROM variance_briefs WHERE id=? AND workspace=?',
+                               (report_id, workspace)).fetchone()
+        return json.loads(row['payload']) if row else None
+
+    def update_variance_brief(self, report_id, workspace, payload):
+        with self.connect() as conn:
+            cursor = conn.execute('UPDATE variance_briefs SET payload=?,updated_at=? WHERE id=? AND workspace=?',
+                                  (json.dumps(payload, ensure_ascii=False), now(), report_id, workspace))
         return cursor.rowcount == 1

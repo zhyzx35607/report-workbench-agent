@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field, ValidationError
 from report_workbench_agent.weekly_brief import build_brief
 from report_workbench_agent.budget_variance import calculate_variance, inspect_csv
 from report_workbench_agent.scenario_forecast import build_forecast, inspect_timeseries_csv
+from report_workbench_agent.variance_brief import build_variance_brief, with_commentary
 
 from . import agent, engine
 from .charts import chart_specs, compare_reports, render_charts, render_svg
@@ -36,6 +37,10 @@ TERMINAL = {"completed", "failed", "cancelled"}
 
 class BudgetVarianceNotes(BaseModel):
     notes: str = Field(max_length=10000)
+
+
+class VarianceBriefCommentary(BaseModel):
+    commentary: str = Field(max_length=10000)
 
 
 async def read_variance_csv(file: UploadFile):
@@ -697,6 +702,89 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         return Response(variance_html(result), media_type="text/html; charset=utf-8",
                         headers={"Content-Disposition": f'attachment; filename="budget-variance-{report_id[:8]}.html"',
                                  "X-Content-Type-Options": "nosniff"})
+
+    @app.post("/api/variance-brief/columns")
+    async def variance_brief_columns(baseline_file: UploadFile = File(...), current_file: UploadFile = File(...)):
+        baseline_name, baseline_text = await read_variance_csv(baseline_file)
+        current_name, current_text = await read_variance_csv(current_file)
+        baseline = inspect_csv(baseline_text)
+        current = inspect_csv(current_text)
+        return {
+            "baseline_filename": baseline_name, "current_filename": current_name,
+            "columns": {"baseline": baseline["columns"], "current": current["columns"]},
+            "baseline_preview": baseline["preview"], "current_preview": current["preview"],
+            "baseline_rows": baseline["row_count"], "current_rows": current["row_count"],
+        }
+
+    @app.post("/api/variance-brief/compare")
+    async def create_variance_brief(
+        baseline_file: UploadFile = File(...),
+        current_file: UploadFile = File(...),
+        baseline_metric: str = Form(...),
+        baseline_group: str = Form(...),
+        current_metric: str = Form(...),
+        current_group: str = Form(...),
+        aggregation: str = Form("sum"),
+        commentary: str = Form(""),
+        commentary_edited: bool = Form(False),
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        workspace = normalize_workspace(x_workspace_id)
+        baseline_name, baseline_text = await read_variance_csv(baseline_file)
+        current_name, current_text = await read_variance_csv(current_file)
+        columns = {
+            "baseline": {"metric": baseline_metric, "group": baseline_group},
+            "current": {"metric": current_metric, "group": current_group},
+        }
+        try:
+            result = await asyncio.to_thread(
+                build_variance_brief, baseline_text, current_text, columns, aggregation,
+                baseline_name=baseline_name, current_name=current_name,
+                narrative=commentary.strip() or None,
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        report_id = str(uuid4())
+        result.update({"id": report_id, "columns": columns, "aggregation": aggregation,
+                       "commentary_edited": commentary_edited})
+        app.state.store.save_variance_brief(report_id, workspace, result)
+        return result
+
+    @app.patch("/api/variance-brief/{report_id}/commentary")
+    def update_variance_brief_commentary(report_id: str, body: VarianceBriefCommentary,
+                                         x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        result = app.state.store.variance_brief(report_id, workspace)
+        if result is None:
+            raise HTTPException(404, "找不到该工作区的 Variance Brief")
+        updated = with_commentary(result, body.commentary)
+        updated["id"] = report_id
+        updated["commentary_edited"] = True
+        if not app.state.store.update_variance_brief(report_id, workspace, updated):
+            raise HTTPException(404, "找不到该工作区的 Variance Brief")
+        return {"id": report_id, "commentary": updated.get("commentary", "")}
+
+    @app.get("/api/variance-brief/{report_id}/export.{format}")
+    def export_variance_brief(report_id: str, format: str, x_workspace_id: str | None = Header(default=None)):
+        result = app.state.store.variance_brief(report_id, normalize_workspace(x_workspace_id))
+        if result is None:
+            raise HTTPException(404, "找不到该工作区的 Variance Brief")
+        exports = {"html": ("text/html; charset=utf-8", result.get("html", "")),
+                   "md": ("text/markdown; charset=utf-8", result.get("markdown", "")),
+                   "csv": ("text/csv; charset=utf-8", result.get("csv", ""))}
+        if format not in exports:
+            raise HTTPException(404, "只支持 HTML、Markdown 与 CSV 导出")
+        media_type, content = exports[format]
+        return Response(content, media_type=media_type,
+                        headers={"Content-Disposition": f'attachment; filename="variance-brief-{report_id[:8]}.{format}"',
+                                 "X-Content-Type-Options": "nosniff"})
+
+    @app.get("/api/variance-brief/{report_id}")
+    def get_variance_brief(report_id: str, x_workspace_id: str | None = Header(default=None)):
+        result = app.state.store.variance_brief(report_id, normalize_workspace(x_workspace_id))
+        if result is None:
+            raise HTTPException(404, "找不到该工作区的 Variance Brief")
+        return result
 
     @app.post("/api/jobs", status_code=202)
     async def create_job(request: engine.ReportRequest, x_workspace_id: str | None = Header(default=None)):
