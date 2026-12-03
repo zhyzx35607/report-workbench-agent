@@ -69,6 +69,28 @@ python -m report_workbench_agent.weekly_brief examples/weekly-sales.csv --date d
 
 **Scenario Forecast** 页面可以上传含日期和数值指标的 CSV，自动识别日、周或月频率，查看透明基线，并调整增长、季节性和成本假设，对比乐观与自定义情景。图表和假设表可加入报告构建器并导出为 Markdown 或 HTML。使用合成销售样例的完整流程见 [scenario forecast walkthrough](docs/scenario-forecast-walkthrough.md)，文件为 `examples/scenario-sales.csv`。
 
+## Refresh a saved report
+
+The `report_refresh` CLI reuses a JSON template containing source mappings, filters, KPI definitions, chart selections, narrative blocks, and export settings. The example keeps the prior period in `prior.csv` and refreshes it with `current.csv`:
+
+```bash
+python -m report_workbench_agent.report_refresh --template examples/report_refresh/template.json --input examples/report_refresh/current.csv --export /tmp/refreshed-report.html
+```
+
+The command previews added or removed columns and compares each KPI before exporting the side-by-side HTML. Add `--pdf /tmp/refreshed-report.pdf` for a PDF. The preview does not replace the saved baseline. Add `--confirm` after reviewing the preview to archive the prior version and promote the new period. A browser flow with column remapping, confirmation, comparison, and downloads is available with:
+
+```bash
+python -m report_workbench_agent.report_refresh --web --template examples/report_refresh/template.json
+```
+
+Run the complete example and open the HTML report with:
+
+```bash
+python -m report_workbench_agent.report_refresh --template examples/report_refresh/template.json --input examples/report_refresh/current.csv --export /tmp/refreshed-report.html --pdf /tmp/refreshed-report.pdf --open
+```
+
+The sample datasets and saved mapping are in `examples/report_refresh/`. The full walkthrough is in [docs/report-refresh-walkthrough.md](docs/report-refresh-walkthrough.md).
+
 ## 模板、图表与批次
 
 | 模板 | 实际报告内容 |

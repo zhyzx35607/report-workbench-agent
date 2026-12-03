@@ -1,0 +1,55 @@
+{
+  "name": "Monthly Revenue Review",
+  "prior_file": "prior.csv",
+  "source_mapping": {
+    "dimensions": {
+      "month": "month",
+      "product": "product",
+      "status": "status"
+    },
+    "metrics": {
+      "revenue": "revenue",
+      "orders": "orders"
+    }
+  },
+  "filters": [
+    {
+      "column": "status",
+      "equals": "closed"
+    }
+  ],
+  "kpis": [
+    {
+      "id": "total_revenue",
+      "label": "Total revenue",
+      "metric": "revenue",
+      "aggregation": "sum"
+    },
+    {
+      "id": "total_orders",
+      "label": "Total orders",
+      "metric": "orders",
+      "aggregation": "sum"
+    }
+  ],
+  "charts": [
+    {
+      "id": "revenue_by_product",
+      "title": "Revenue by product",
+      "type": "bar",
+      "dimension": "product",
+      "metric": "revenue",
+      "aggregation": "sum"
+    }
+  ],
+  "narrative_blocks": [
+    {
+      "title": "Executive summary",
+      "text": "Revenue changed from {total_revenue_previous} to {total_revenue_current}, a difference of {total_revenue_delta}."
+    }
+  ],
+  "export_settings": {
+    "title": "Monthly Revenue Review",
+    "subtitle": "Closed business for the selected month"
+  }
+}

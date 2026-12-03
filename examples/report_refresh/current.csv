@@ -1,0 +1,5 @@
+month,product,revenue,orders,status,region
+2026-11,Atlas,160,4,closed,west
+2026-11,Birch,100,2,closed,east
+2026-11,Cedar,45,1,closed,west
+2026-11,Draft,1200,10,open,north

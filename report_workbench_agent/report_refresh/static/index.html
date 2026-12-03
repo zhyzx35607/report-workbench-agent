@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Report refresh</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <main>
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">REPORT WORKBENCH</p>
+        <h1 id="report-name">Report refresh</h1>
+      </div>
+      <div class="template-status"><span class="status-dot"></span> Saved template</div>
+    </header>
+
+    <section class="panel upload-panel" aria-labelledby="upload-heading">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">NEW PERIOD</p>
+          <h2 id="upload-heading">Upload source data</h2>
+        </div>
+        <p class="muted">Your saved report layout, filters, charts, and narrative stay attached to this template.</p>
+      </div>
+      <label class="file-picker" for="csv-file">
+        <span class="file-icon" aria-hidden="true">↑</span>
+        <span><strong id="file-label">Choose a CSV file</strong><small>UTF-8 · comma-separated</small></span>
+        <input id="csv-file" type="file" accept=".csv,text/csv">
+      </label>
+      <div id="column-preview" class="column-preview" hidden></div>
+      <div id="mapping-panel" class="mapping-panel" hidden>
+        <div>
+          <p class="eyebrow">SOURCE MAPPING</p>
+          <h3>Match report fields to current columns</h3>
+        </div>
+        <div id="mapping-fields" class="mapping-fields"></div>
+      </div>
+      <button id="preview-button" class="button primary" disabled>Preview refresh</button>
+      <p id="status" class="status-message" role="status"></p>
+    </section>
+
+    <section id="preview-panel" class="panel preview-panel" hidden aria-labelledby="preview-heading">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">REVIEW CHANGES</p>
+          <h2 id="preview-heading">Prior period and current period</h2>
+        </div>
+        <div class="download-actions">
+          <a id="html-link" class="button secondary" target="_blank" rel="noopener">Open HTML</a>
+          <a id="pdf-link" class="button secondary">Download PDF</a>
+        </div>
+      </div>
+      <div id="kpi-comparison" class="kpi-grid"></div>
+      <div class="report-frame-wrap">
+        <iframe id="report-frame" title="Refreshed report preview"></iframe>
+      </div>
+      <div class="confirm-row">
+        <div>
+          <strong>Replace the saved baseline?</strong>
+          <p>The current CSV and report will be archived as a new version.</p>
+        </div>
+        <button id="confirm-button" class="button confirm">Confirm refresh</button>
+      </div>
+      <p id="confirm-status" class="status-message" role="status"></p>
+    </section>
+
+    <section class="history-section" aria-labelledby="history-heading">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">VERSION HISTORY</p>
+          <h2 id="history-heading">Saved report versions</h2>
+        </div>
+      </div>
+      <div id="history-list" class="history-list"><p class="muted">No confirmed refreshes yet.</p></div>
+    </section>
+  </main>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

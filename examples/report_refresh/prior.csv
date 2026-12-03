@@ -1,0 +1,5 @@
+month,product,revenue,orders,status
+2026-10,Atlas,120,3,closed
+2026-10,Birch,80,2,closed
+2026-10,Cedar,50,1,closed
+2026-10,Draft,999,9,open

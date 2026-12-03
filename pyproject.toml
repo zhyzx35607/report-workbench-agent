@@ -18,9 +18,11 @@ include = ["report_workbench*", "src.query_planner*"]
 
 [tool.setuptools.package-data]
 report_workbench = ["static/*"]
+"report_workbench_agent.report_refresh" = ["static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
 [project.scripts]
 sql-lineage = "report_workbench.sql_lineage.cli:main"
+report-refresh = "report_workbench_agent.report_refresh.__main__:main"
