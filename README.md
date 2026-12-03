@@ -49,7 +49,7 @@ python -m pip install -e '.[test]'
 python -m uvicorn report_workbench.app:app --host 127.0.0.1 --port 8767
 ```
 
-在页面添加 UTF-8 `.csv`、`.md` 或 `.txt` 文件，或直接粘贴内容；两个按钮提供明确标注的合成样例。生成后可以查看进度、取消任务、打开历史报告，并导出 Markdown 或可打印 HTML。打印预览打开独立报告页面，再使用浏览器打印功能保存为 PDF。
+在页面添加 UTF-8 `.csv`、`.md` 或 `.txt` 文件，或直接粘贴内容；两个按钮提供明确标注的合成样例。生成后可以查看进度、取消任务、打开历史报告，并导出 Markdown、可打印 HTML 或 PowerPoint 幻灯片。选中已完成报告后点击“↓ PowerPoint”下载精简 `.pptx` 文件；标题、章节、表格数据与来源说明会保留。打印预览打开独立报告页面，再使用浏览器打印功能保存为 PDF。
 
 ## 每周业务简报
 
@@ -59,7 +59,7 @@ python -m uvicorn report_workbench.app:app --host 127.0.0.1 --port 8767
 python -m report_workbench_agent.weekly_brief examples/weekly-sales.csv --date date --metric revenue --group category --week 2027-03-15 --output weekly-brief.html
 ```
 
-用浏览器打开 `weekly-brief.html` 查看图表并编辑简报叙述。应用中的“每周简报”页面也支持上传 CSV、预览字段、选择日期/分类/指标/报告周，并下载 HTML 和 Markdown。
+用浏览器打开 `weekly-brief.html` 查看图表并编辑简报叙述。应用中的“每周简报”页面也支持上传 CSV、预览字段、选择日期/分类/指标/报告周，并下载 HTML、Markdown 或 PowerPoint；幻灯片文件名为 `weekly-business-brief.pptx`，保留简报章节、关键数字与 CSV 来源说明。
 
 ## 预算与实际支出对比
 
@@ -170,7 +170,7 @@ flowchart TD
 
 核心文件：`connectors.py` 与 `sql_sandbox.py` 负责多源摄取和只读查询；`analytics.py` 实现统计；`faithfulness.py` 核验数字；`connectors.py` 与 `sql_sandbox.py` 负责多源摄取和只读查询；`analytics.py` 实现统计；`faithfulness.py` 核验模型数字；`report_workbench/agent.py` 实现工具协议与有限循环；`engine.py` 负责模板、输入、统计和模型网关；`charts.py` 从持久化证据生成 SVG 与指标对比；`store.py` 负责参数化 SQLite 存取；`app.py` 负责有界并发与 DAG 任务队列、批次、隔离、SSE、上传与导出；`static/` 包含界面。
 
-新增接口均使用 `X-Workspace-Id`：`POST/GET /api/batches`、`GET /api/batches/{id}`、`GET /api/batches/{id}/export/zip`、`GET /api/compare?left={id}&right={id}`、`GET /api/jobs/{id}/trace`。单份任务请求增加 `template`，批次请求使用不重复的 `templates` 列表。
+新增接口均使用 `X-Workspace-Id`：`POST/GET /api/batches`、`GET /api/batches/{id}`、`GET /api/batches/{id}/export/zip`、`GET /api/compare?left={id}&right={id}`、`GET /api/jobs/{id}/trace`。单份任务请求增加 `template`，批次请求使用不重复的 `templates` 列表。已完成报告还可通过 `GET /api/jobs/{id}/export/pptx` 下载 PowerPoint 文件。
 
 ## 验证
 
@@ -181,7 +181,7 @@ node --test tests/ui-races.test.cjs
 python scripts/evaluate_runtime.py
 ```
 
-当前 **168 项 Python 测试通过**，覆盖连接器、SQL 沙盒、统计精度、忠实度、六模板、图表、并发 DAG、取消、重试、持久化、API 与周度 CSV 简报 CLI/app smoke。模型测试使用 HTTP MockTransport，不访问真实供应商或消耗额度。GitHub Actions 在 Python 3.11 / 3.12 上运行测试。
+Python 测试覆盖连接器、SQL 沙盒、统计精度、忠实度、六模板、图表、并发 DAG、取消、重试、持久化、API、周度 CSV 简报与 PowerPoint 导出。模型测试使用 HTTP MockTransport，不访问真实供应商或消耗额度。GitHub Actions 在 Python 3.11 / 3.12 上运行测试。
 
 采用 MIT 许可证。
 

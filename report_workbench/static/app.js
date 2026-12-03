@@ -91,7 +91,7 @@ function renderJob(job) {
   $("agent-trace").hidden=job.mode!=="agent";$("trace-list").replaceChildren();
   (job.trace||[]).forEach(entry=>{const li=document.createElement("li");li.dataset.status=entry.status;const round=document.createElement("span");round.textContent=`第 ${entry.round} 轮`;const summary=document.createElement("span");summary.textContent=entry.summary+(entry.arguments?' · 参数 '+JSON.stringify(entry.arguments):'')+(entry.duration_ms!==undefined?` · ${entry.duration_ms} ms`:'')+(entry.kind==='model'&&entry.status==='completed'?' · tokens '+(entry.usage?JSON.stringify(entry.usage):'未提供'):'');li.append(round,summary);$("trace-list").append(li);});
   $("failure").hidden=done||running;$("failure").textContent=job.status==="cancelled"?"任务已取消，没有保存不完整报告。":job.error||"";
-  ["export-md","export-html","print"].forEach(id=>$(id).disabled=!done);
+  ["export-md","export-html","export-pptx","print"].forEach(id=>$(id).disabled=!done);
   $("preview").hidden=!done;
   if(done) { const url=`/api/jobs/${job.id}/preview?workspace=${encodeURIComponent(workspace)}`;if($("preview").getAttribute("src")!==url) $("preview").src=url; }
 }
@@ -113,7 +113,7 @@ async function selectJob(id) {
   const current = () => version === selectionVersion && activeId === id && requestedWorkspace === workspace;
   activeId=id;notice();if(stream){stream.close();stream=null;}
   activeJob=null;["preview","result-meta","cancel","progress-panel","agent-trace","failure"].forEach(panel=>$(panel).hidden=true);
-  ["export-md","export-html","print"].forEach(button=>$(button).disabled=true);
+  ["export-md","export-html","export-pptx","print"].forEach(button=>$(button).disabled=true);
   try {
     const job=await(await api(`/api/jobs/${id}`)).json();
     if(!current())return;
@@ -151,14 +151,14 @@ async function download(format) {
     const url=URL.createObjectURL(blob), link=document.createElement("a");link.href=url;link.download=`报告-${id.slice(0,8)}.${format}`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }catch(e){if(workspace===requestedWorkspace)notice(e.message);}
 }
-$("export-md").onclick=()=>download("md");$("export-html").onclick=()=>download("html");
+$("export-md").onclick=()=>download("md");$("export-html").onclick=()=>download("html");$("export-pptx").onclick=()=>download("pptx");
 $("print").onclick=()=>{if(activeJob?.id===activeId && activeJob?.status==="completed")window.open(`/api/jobs/${activeId}/preview?workspace=${encodeURIComponent(workspace)}`,"_blank","noopener,noreferrer");};
 function resetEditor() {
   selectionVersion++;
   batchVersion++;activeBatchId=null;compareVersion++;$('batch-panel').hidden=true;$('comparison').hidden=true;
   if(stream){stream.close();stream=null;}activeId=null;activeJob=null;sources=[];renderSources();notice();
   $("generate").disabled=false;$("progress-panel").hidden=true;$("result-empty").hidden=false;$("preview").hidden=true;$("failure").hidden=true;$("result-meta").hidden=true;$("agent-trace").hidden=true;
-  ["export-md","export-html","print"].forEach(id=>$(id).disabled=true);$("title").focus();
+  ["export-md","export-html","export-pptx","print"].forEach(id=>$(id).disabled=true);$("title").focus();
 }
 $("new-report").onclick=()=>{resetEditor();refreshHistory().catch(e=>notice(e.message));};
 $("refresh").onclick=()=>{if(activeId)selectJob(activeId).catch(e=>notice(e.message));else refreshHistory().catch(e=>notice(e.message));};
@@ -531,6 +531,7 @@ function weeklyChanged() {
     $('weekly-stale').hidden = false;
     $('weekly-export-md').disabled = true;
     $('weekly-export-html').disabled = true;
+    $('weekly-export-pptx').disabled = true;
   }
 }
 $('weekly-file').onchange = async event => {
@@ -539,6 +540,7 @@ $('weekly-file').onchange = async event => {
   weeklyFile = null;
   weeklyBrief = null;
   weeklyDirty = false;
+  ['weekly-export-md', 'weekly-export-html', 'weekly-export-pptx'].forEach(id => $(id).disabled = true);
   $('weekly-narrative').value = '';
   $('weekly-result').hidden = true;
   $('weekly-file-name').textContent = file ? file.name : '尚未选择文件';
@@ -611,6 +613,7 @@ $('weekly-generate').onclick = async () => {
     $('weekly-stale').hidden = true;
     $('weekly-export-md').disabled = false;
     $('weekly-export-html').disabled = false;
+    $('weekly-export-pptx').disabled = false;
     notice();
   } catch (error) {
     notice(error.message);
@@ -628,8 +631,27 @@ function signedWeeklyNumber(value) {
   if (!Number.isFinite(number)) return String(value ?? '—');
   return `${number > 0 ? '+' : ''}${formatWeeklyNumber(number)}`;
 }
-function downloadWeeklyBrief(format) {
+async function downloadWeeklyBrief(format) {
   if (!weeklyBrief || weeklyDirty) return;
+  if (format === 'pptx') {
+    const brief = weeklyBrief;
+    try {
+      const response = await api('/api/weekly-brief/export/pptx', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({markdown: brief.markdown, title: 'Weekly Business Brief', source_name: brief.source_name}),
+      });
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'weekly-business-brief.pptx';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      notice(error.message);
+    }
+    return;
+  }
   const content = format === 'md' ? weeklyBrief.markdown : weeklyBrief.html;
   const blob = new Blob([content], {type: format === 'md' ? 'text/markdown;charset=utf-8' : 'text/html;charset=utf-8'});
   const url = URL.createObjectURL(blob);
@@ -641,6 +663,7 @@ function downloadWeeklyBrief(format) {
 }
 $('weekly-export-md').onclick = () => downloadWeeklyBrief('md');
 $('weekly-export-html').onclick = () => downloadWeeklyBrief('html');
+$('weekly-export-pptx').onclick = () => downloadWeeklyBrief('pptx');
 
 let varianceBudgetFile = null, varianceActualFile = null, varianceColumns = null;
 let varianceReport = null, varianceDirty = true, varianceNotesDirty = false;

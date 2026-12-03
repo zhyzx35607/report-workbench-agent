@@ -24,6 +24,7 @@ from report_workbench_agent.weekly_brief import build_brief
 from report_workbench_agent.budget_variance import calculate_variance, inspect_csv
 from report_workbench_agent.scenario_forecast import build_forecast, inspect_timeseries_csv
 from report_workbench_agent.variance_brief import build_variance_brief, with_commentary
+from report_workbench_agent.slide_export import export_pptx
 
 from . import agent, engine
 from .charts import chart_specs, compare_reports, render_charts, render_svg
@@ -41,6 +42,12 @@ class BudgetVarianceNotes(BaseModel):
 
 class VarianceBriefCommentary(BaseModel):
     commentary: str = Field(max_length=10000)
+
+
+class WeeklyBriefSlideExport(BaseModel):
+    markdown: str = Field(min_length=1, max_length=30000)
+    title: str = Field(min_length=1, max_length=200)
+    source_name: str = Field(min_length=1, max_length=240)
 
 
 async def read_variance_csv(file: UploadFile):
@@ -563,6 +570,20 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 
+    @app.post("/api/weekly-brief/export/pptx")
+    def export_weekly_brief_pptx(body: WeeklyBriefSlideExport):
+        if not body.markdown.strip() or not body.title.strip() or not body.source_name.strip():
+            raise HTTPException(422, "简报标题、内容和来源名称均为必填项")
+        content = export_pptx(body.markdown, body.title, [{"name": body.source_name}])
+        return Response(
+            content,
+            media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            headers={
+                "Content-Disposition": 'attachment; filename="weekly-business-brief.pptx"',
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
     @app.post("/api/scenario-forecast/columns")
     async def scenario_forecast_columns(file: UploadFile = File(...)):
         filename, csv_text = await read_variance_csv(file)
@@ -951,11 +972,14 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         job = owned(job_id, normalize_workspace(x_workspace_id))
         if job['status'] != 'completed':
             raise HTTPException(409, "只有完成的报告可以导出")
-        if format not in {"md", "html"}:
-            raise HTTPException(400, "只支持 md 或 html 导出")
+        if format not in {"md", "html", "pptx"}:
+            raise HTTPException(400, "只支持 md、html 或 pptx 导出")
         headers = {"Content-Disposition": f'attachment; filename="report-{job_id[:8]}.{format}"', "X-Content-Type-Options": "nosniff"}
         if format == "md":
             return Response(job['markdown'], media_type="text/markdown; charset=utf-8", headers=headers)
+        if format == "pptx":
+            content = export_pptx(job['markdown'], job['title'], job['evidence'])
+            return Response(content, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation", headers=headers)
         return HTMLResponse(export_html(job['markdown'], job['title'], job['evidence']), headers=headers)
 
     @app.get("/api/jobs/{job_id}/preview")

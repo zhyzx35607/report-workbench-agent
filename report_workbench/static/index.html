@@ -129,7 +129,7 @@
       </div>
     </div>
     <div id="weekly-result" class="weekly-result" hidden>
-      <div class="weekly-result-heading"><h3>本周与上周</h3><div class="exports"><button id="weekly-export-md" disabled>↓ Markdown</button><button id="weekly-export-html" disabled>↓ HTML</button></div></div>
+      <div class="weekly-result-heading"><h3>本周与上周</h3><div class="exports"><button id="weekly-export-md" disabled>↓ Markdown</button><button id="weekly-export-html" disabled>↓ HTML</button><button id="weekly-export-pptx" title="包含周度比较、分类排名、图表和来源说明" disabled>↓ PowerPoint</button></div></div>
       <div class="weekly-summary">
         <article><span>本周合计</span><strong id="weekly-current-total">—</strong><small id="weekly-current-dates"></small></article>
         <article><span>上周合计</span><strong id="weekly-previous-total">—</strong><small id="weekly-previous-dates"></small></article>
@@ -191,7 +191,7 @@
   </section>
   <section id="batch-panel" class="card" hidden><div class="section-title"><h2>批次进度 <span id="batch-status"></span></h2><button id="export-batch" class="button secondary" disabled>下载完成报告 ZIP</button></div><h3 id="batch-title"></h3><div id="batch-jobs" class="batch-jobs"></div></section>
   <section class="card result">
-    <div class="section-title"><h2><span>02</span> 报告与证据</h2><div class="exports"><button id="export-md" disabled>↓ Markdown</button><button id="export-html" disabled>↓ HTML</button><button id="print" disabled>打印预览</button><button id="retry" hidden>重试报告</button></div></div>
+    <div class="section-title"><h2><span>02</span> 报告与证据</h2><div class="exports"><button id="export-md" disabled>↓ Markdown</button><button id="export-html" disabled>↓ HTML</button><button id="export-pptx" title="导出重点章节、关键数字、数据图表和来源说明" disabled>↓ PowerPoint</button><button id="print" disabled>打印预览</button><button id="retry" hidden>重试报告</button></div></div>
     <div id="progress-panel" hidden><div class="progress-label"><span id="stage">等待生成</span><button id="cancel" class="danger">取消任务</button></div><progress id="progress" max="100" value="0"></progress></div>
     <details id="agent-trace" hidden open><summary>Agent 执行步骤 <small>仅动作与结果摘要，不保存隐藏思维</small></summary><button id="export-trace" class="button secondary">导出公开轨迹 JSON</button><ol id="trace-list"></ol></details>
     <div id="result-empty"><span>▧</span><h3>你的第一份报告，从一份资料开始</h3><p>完成后，你会看到输入来源、统计证据、生成方式与完整报告。</p></div>
