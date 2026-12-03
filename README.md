@@ -61,6 +61,16 @@ python -m report_workbench_agent.weekly_brief examples/weekly-sales.csv --date d
 
 用浏览器打开 `weekly-brief.html` 查看图表并编辑简报叙述。应用中的“每周简报”页面也支持上传 CSV、预览字段、选择日期/分类/指标/报告周，并下载 HTML、Markdown 或 PowerPoint；幻灯片文件名为 `weekly-business-brief.pptx`，保留简报章节、关键数字与 CSV 来源说明。
 
+### 品牌邮件简报
+
+应用的“邮件简报”构建器可从已保存报告和周度简报中选择内容区块、品牌主题与收件人，预览桌面和手机布局，并下载包含 HTML 与纯文本替代内容的 `.eml`。可填写计划发送时间作为邮件元数据；配置 SMTP 后也可立即发送。配置项为 `REPORT_SMTP_HOST`、`REPORT_SMTP_PORT`、`REPORT_SMTP_USERNAME`、`REPORT_SMTP_PASSWORD`、`REPORT_SMTP_STARTTLS` 和 `REPORT_EMAIL_FROM`。
+
+可用合成报告运行端到端邮件生成与检查，命令会写出 `.eml` 并核验两种正文和来源链接：
+
+```bash
+python -m report_workbench_agent.email_digest --output email-digest.eml
+```
+
 ## 预算与实际支出对比
 
 **Budget Variance** 页面支持分别上传预算和实际 CSV、独立映射期间/分类/金额列，并查看按分类与期间连接的差异、favorability 方向和可编辑说明。缺失记录与记录为零的金额会明确区分；零预算的百分比差异显示为未定义。报告可导出为独立 HTML 和 CSV。合成输入及从上传到导出的完整演示见 [预算差异 walkthrough](docs/budget-variance-walkthrough.md)，样例文件为 `examples/budget-plan.csv` 与 `examples/budget-actual.csv`。

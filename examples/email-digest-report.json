@@ -1,0 +1,27 @@
+{
+  "title": "Weekly Sales Executive Brief",
+  "summary": "Revenue reached 1,100 this week, up 550 (100%) from the previous week. Clothing led category sales.",
+  "kpis": [
+    {"label": "Revenue this week", "value": "1,100", "detail": "6 recorded rows"},
+    {"label": "Change from prior week", "value": "+550", "detail": "+100%"},
+    {"label": "Leading category", "value": "Clothing", "detail": "450 revenue"}
+  ],
+  "current_period": {"start": "2027-03-15", "end": "2027-03-21", "total": "1100", "rows": 6},
+  "previous_period": {"start": "2027-03-08", "end": "2027-03-14", "total": "550", "rows": 5},
+  "change": "550",
+  "change_percent": "100",
+  "rankings": [
+    {"category": "Clothing", "total": "450"},
+    {"category": "Grocery", "total": "400"},
+    {"category": "Electronics", "total": "250"}
+  ],
+  "source_name": "weekly-sales.csv",
+  "sources": [
+    {
+      "name": "Weekly sales source data",
+      "url": "https://data.example.org/reports/weekly-sales.csv",
+      "note": "11 records covering the current and previous reporting weeks."
+    }
+  ],
+  "report_url": "https://reports.example.org/weekly-sales/2027-03-15"
+}

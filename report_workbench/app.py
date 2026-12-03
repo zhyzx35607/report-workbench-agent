@@ -7,20 +7,27 @@ import html
 import io
 import json
 import os
+import ssl
+import smtplib
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from decimal import Decimal
+from email import message_from_bytes
+from email.policy import default as email_policy
+from email.utils import getaddresses
 from pathlib import Path
+from typing import Literal
 from uuid import UUID, uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from markdown_it import MarkdownIt
 from pydantic import BaseModel, Field, ValidationError
 
 from report_workbench_agent.weekly_brief import build_brief
+from report_workbench_agent.email_digest import DEFAULT_SECTIONS, render_digest
 from report_workbench_agent.budget_variance import calculate_variance, inspect_csv
 from report_workbench_agent.scenario_forecast import build_forecast, inspect_timeseries_csv
 from report_workbench_agent.variance_brief import build_variance_brief, with_commentary
@@ -48,6 +55,15 @@ class WeeklyBriefSlideExport(BaseModel):
     markdown: str = Field(min_length=1, max_length=30000)
     title: str = Field(min_length=1, max_length=200)
     source_name: str = Field(min_length=1, max_length=240)
+
+
+class EmailDigestRequest(BaseModel):
+    report_id: str
+    report_type: Literal["job", "weekly_brief"] = "job"
+    sections: list[str] = Field(default_factory=lambda: list(DEFAULT_SECTIONS))
+    theme: str = "evergreen"
+    recipients: list[str] = Field(default_factory=list)
+    scheduled_at: str | None = None
 
 
 async def read_variance_csv(file: UploadFile):
@@ -412,6 +428,80 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             raise HTTPException(404, "找不到该工作区的报告")
         return job
 
+    def resolve_digest_report(report_id: str, report_type: str, workspace: str, request: Request):
+        if report_type == "weekly_brief":
+            report = app.state.store.weekly_brief(report_id, workspace)
+            if report is None:
+                raise HTTPException(404, "找不到该工作区的周度简报")
+            report_url = str(request.url_for("weekly_brief_preview", brief_id=report_id).include_query_params(workspace=workspace))
+            return report, report_url
+        report = owned(report_id, workspace)
+        if report["status"] != "completed":
+            raise HTTPException(409, "只有已完成的报告可以生成邮件摘要")
+        report_url = str(request.url_for("preview", job_id=report_id).include_query_params(workspace=workspace))
+        return report, report_url
+
+    def digest_document(report: dict, report_type: str, report_url: str) -> dict:
+        if report_type == "weekly_brief":
+            source_name = report.get("source_name") or "Weekly brief source"
+            return {
+                **report,
+                "sources": [{"name": source_name, "url": report_url, "note": "Source details in the saved brief"}],
+            }
+
+        sources = [
+            {
+                "name": source.get("name", "Source"),
+                "url": report_url,
+                "note": source.get("kind", "Evidence in saved report"),
+            }
+            for source in report.get("sources", [])
+        ]
+        kpis = {}
+        rankings = []
+        for source in report.get("evidence", []):
+            analysis = source.get("analysis", {})
+            source_name = source.get("source", {}).get("name", "")
+            for column in analysis.get("columns", []):
+                if column.get("type") == "numeric" and column.get("total") is not None:
+                    label = " · ".join(part for part in (source_name, column.get("name", "")) if part)
+                    kpis[label or "Total"] = column["total"]
+                    if len(kpis) == 4:
+                        break
+            if not rankings:
+                charts = analysis.get("charts", [])
+                if charts:
+                    rankings = [
+                        {"category": f"Row {point['row']}", "total": point["value"]}
+                        for point in charts[0].get("points", [])
+                        if point.get("value") is not None
+                    ]
+            if len(kpis) == 4:
+                break
+        return {
+            "title": report["title"],
+            "markdown": report["markdown"],
+            "sources": sources,
+            "kpis": kpis,
+            "rankings": rankings,
+        }
+
+    def render_email_digest(payload: EmailDigestRequest, workspace: str, request: Request):
+        report, report_url = resolve_digest_report(payload.report_id, payload.report_type, workspace, request)
+        document = digest_document(report, payload.report_type, report_url)
+        try:
+            return render_digest(
+                document,
+                sections=payload.sections,
+                theme=payload.theme,
+                report_url=report_url,
+                recipients=payload.recipients,
+                scheduled_at=payload.scheduled_at,
+                sender=os.getenv("REPORT_EMAIL_FROM", "Report Workbench <reports@localhost>"),
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
     @app.get("/api/config")
     def config():
         return {"model_available": engine.model_configured(), "max_source_bytes": engine.MAX_SOURCE_BYTES,
@@ -549,6 +639,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         group_column: str = Form(...),
         week_start: str = Form(...),
         narrative: str = Form(""),
+        x_workspace_id: str | None = Header(default=None),
     ):
         filename = (file.filename or "").replace("\\", "/").split("/")[-1]
         if Path(filename).suffix.lower() != ".csv":
@@ -563,12 +654,24 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         except UnicodeDecodeError as exc:
             raise HTTPException(422, "CSV 必须使用 UTF-8 编码") from exc
         try:
-            return await asyncio.to_thread(
+            brief = await asyncio.to_thread(
                 build_brief, csv_text, date_column, metric_column, group_column, week_start,
                 source_name=filename, narrative=narrative.strip() or None,
             )
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
+        workspace = normalize_workspace(x_workspace_id) if x_workspace_id else "00000000-0000-0000-0000-000000000000"
+        report_id = str(uuid4())
+        title = f"Weekly Business Brief · {brief['current_period']['start']}"
+        app.state.store.save_weekly_brief(report_id, workspace, title, brief)
+        return {**brief, "id": report_id, "title": title}
+
+    @app.get("/api/weekly-brief/{brief_id}/preview", name="weekly_brief_preview")
+    def weekly_brief_preview(brief_id: str, workspace: str = Query(...)):
+        brief = app.state.store.weekly_brief(brief_id, normalize_workspace(workspace))
+        if brief is None:
+            raise HTTPException(404, "找不到该工作区的周度简报")
+        return HTMLResponse(brief["html"])
 
     @app.post("/api/weekly-brief/export/pptx")
     def export_weekly_brief_pptx(body: WeeklyBriefSlideExport):
@@ -883,6 +986,86 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.get("/api/jobs")
     def history(x_workspace_id: str | None = Header(default=None)):
         return app.state.store.history(normalize_workspace(x_workspace_id))
+
+    @app.get("/api/email-digest/reports")
+    def email_digest_reports(x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        jobs = [
+            {"id": job["id"], "report_type": "job", "title": job["title"], "created_at": job["created_at"]}
+            for job in app.state.store.history(workspace)
+            if job["status"] == "completed"
+        ]
+        briefs = [
+            {"id": brief["id"], "report_type": "weekly_brief", "title": brief["title"], "created_at": brief["created_at"]}
+            for brief in app.state.store.weekly_briefs(workspace)
+        ]
+        reports = sorted(jobs + briefs, key=lambda report: report["created_at"], reverse=True)
+        return {"reports": reports, "smtp_enabled": bool(os.getenv("REPORT_SMTP_HOST", "").strip())}
+
+    @app.post("/api/email-digest/preview")
+    def email_digest_preview(
+        payload: EmailDigestRequest,
+        request: Request,
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        rendered = render_email_digest(payload, normalize_workspace(x_workspace_id), request)
+        return {
+            "subject": rendered["subject"],
+            "html": rendered["html"],
+            "text": rendered["text"],
+            "sections": rendered["sections"],
+            "theme": rendered["theme"],
+            "scheduled_at": rendered["scheduled_at"],
+        }
+
+    @app.post("/api/email-digest/eml")
+    def email_digest_eml(
+        payload: EmailDigestRequest,
+        request: Request,
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        rendered = render_email_digest(payload, normalize_workspace(x_workspace_id), request)
+        return Response(
+            rendered["eml"],
+            media_type="message/rfc822",
+            headers={"Content-Disposition": 'attachment; filename="report-digest.eml"', "X-Content-Type-Options": "nosniff"},
+        )
+
+    @app.post("/api/email-digest/send")
+    def email_digest_send(
+        payload: EmailDigestRequest,
+        request: Request,
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        host = os.getenv("REPORT_SMTP_HOST", "").strip()
+        if not host:
+            raise HTTPException(503, "SMTP 尚未配置")
+        try:
+            port = int(os.getenv("REPORT_SMTP_PORT", "587"))
+        except ValueError as exc:
+            raise HTTPException(503, "REPORT_SMTP_PORT 必须是有效端口") from exc
+        if not 1 <= port <= 65535:
+            raise HTTPException(503, "REPORT_SMTP_PORT 必须在 1 到 65535 之间")
+        rendered = render_email_digest(payload, normalize_workspace(x_workspace_id), request)
+        message = message_from_bytes(rendered["eml"], policy=email_policy)
+        recipients = [address for _, address in getaddresses(message.get_all("to", [])) if address]
+        if not recipients:
+            raise HTTPException(422, "请至少添加一位收件人")
+        starttls = os.getenv("REPORT_SMTP_STARTTLS", "true").strip().lower() not in {"0", "false", "no"}
+        username = os.getenv("REPORT_SMTP_USERNAME", "")
+        password = os.getenv("REPORT_SMTP_PASSWORD", "")
+        try:
+            with smtplib.SMTP(host, port, timeout=10) as server:
+                if starttls:
+                    server.starttls(context=ssl.create_default_context())
+                if username:
+                    server.login(username, password)
+                refused = server.send_message(message, to_addrs=recipients)
+        except (OSError, smtplib.SMTPException) as exc:
+            raise HTTPException(502, "SMTP delivery failed") from exc
+        if refused:
+            raise HTTPException(502, "SMTP 拒绝了一位或多位收件人")
+        return {"status": "sent", "recipient_count": len(recipients)}
 
     @app.get("/api/jobs/{job_id}")
     def get_job(job_id: str, x_workspace_id: str | None = Header(default=None)):

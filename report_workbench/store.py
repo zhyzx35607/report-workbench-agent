@@ -41,6 +41,11 @@ class Store:
                 id TEXT PRIMARY KEY, workspace TEXT NOT NULL, payload TEXT NOT NULL,
                 created_at TEXT NOT NULL, updated_at TEXT NOT NULL)''')
             conn.execute('CREATE INDEX IF NOT EXISTS variance_briefs_workspace ON variance_briefs(workspace, created_at)')
+
+            conn.execute('''CREATE TABLE IF NOT EXISTS weekly_briefs (
+                id TEXT PRIMARY KEY, workspace TEXT NOT NULL, title TEXT NOT NULL,
+                payload TEXT NOT NULL, created_at TEXT NOT NULL)''')
+            conn.execute('CREATE INDEX IF NOT EXISTS weekly_briefs_workspace ON weekly_briefs(workspace, created_at)')
             conn.execute("UPDATE jobs SET status='cancelled', stage='服务重启，任务已中止', updated_at=? WHERE status IN ('queued','running')", (now(),))
 
     @contextmanager
@@ -156,3 +161,23 @@ class Store:
             cursor = conn.execute('UPDATE variance_briefs SET payload=?,updated_at=? WHERE id=? AND workspace=?',
                                   (json.dumps(payload, ensure_ascii=False), now(), report_id, workspace))
         return cursor.rowcount == 1
+
+    def save_weekly_brief(self, report_id, workspace, title, payload):
+        timestamp = now()
+        with self.connect() as conn:
+            conn.execute('INSERT INTO weekly_briefs(id,workspace,title,payload,created_at) VALUES(?,?,?,?,?)',
+                         (report_id, workspace, title, json.dumps(payload, ensure_ascii=False, default=str), timestamp))
+
+    def weekly_brief(self, report_id, workspace):
+        with self.connect() as conn:
+            row = conn.execute('SELECT id,title,payload,created_at FROM weekly_briefs WHERE id=? AND workspace=?',
+                               (report_id, workspace)).fetchone()
+        if row is None:
+            return None
+        return {**dict(row), **json.loads(row['payload'])}
+
+    def weekly_briefs(self, workspace):
+        with self.connect() as conn:
+            rows = conn.execute('SELECT id,title,created_at FROM weekly_briefs WHERE workspace=? ORDER BY created_at DESC LIMIT 100',
+                                (workspace,)).fetchall()
+        return [dict(row) for row in rows]

@@ -80,6 +80,7 @@ async function refreshHistory() {
     const meta=document.createElement("small");meta.textContent=`${statusNames[job.status]} · ${new Date(job.created_at).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})}`;
     button.append(title,meta);button.onclick=()=>selectJob(job.id).catch(e=>notice(e.message));$("history").append(button);
   });
+  refreshDigestReports().catch(error=>{$("digest-status").textContent=error.message;});
 }
 function renderJob(job) {
   activeJob=job;
@@ -615,6 +616,7 @@ $('weekly-generate').onclick = async () => {
     $('weekly-export-html').disabled = false;
     $('weekly-export-pptx').disabled = false;
     notice();
+    refreshDigestReports(`weekly_brief:${result.id}`).catch(error=>{$('digest-status').textContent=error.message;});
   } catch (error) {
     notice(error.message);
   } finally {
@@ -1317,3 +1319,139 @@ $('switch-workspace').onclick = () => {
   vbDirty = true; vbCommentaryDirty = false; vbCommentaryEdited = false; vbUpdateControls(); vbRestoreReport();
 };
 vbRestoreReport();
+
+let digestReportsVersion = 0, digestPreviewVersion = 0, digestPreviewTimer = null;
+let digestSmtpEnabled = false, digestPreviewPayload = null, digestSending = false;
+async function refreshDigestReports(preferredValue = "") {
+  const version = ++digestReportsVersion, owner = workspace;
+  const previousValue = preferredValue || $('digest-report').value;
+  const response = await api('/api/email-digest/reports');
+  const data = await response.json();
+  if (version !== digestReportsVersion || owner !== workspace) return;
+  digestSmtpEnabled = data.smtp_enabled;
+  const placeholder = textNode('option', '选择已完成的报告');
+  placeholder.value = '';
+  const options = [placeholder, ...data.reports.map(report => {
+    const option = textNode('option', `${report.title} · ${report.report_type === 'weekly_brief' ? '周度简报' : '报告'}`);
+    option.value = `${report.report_type}:${report.id}`;
+    return option;
+  })];
+  $('digest-report').replaceChildren(...options);
+  $('digest-report').value = options.some(option => option.value === previousValue)
+    ? previousValue
+    : (data.reports.length ? options[1].value : '');
+  $('digest-send').disabled = !digestSmtpEnabled;
+  if (!digestSmtpEnabled) $('digest-status').textContent = '已生成预览后可下载 .eml；发送需配置 SMTP。';
+  queueDigestPreview();
+}
+function digestPayload() {
+  const [report_type, report_id] = $('digest-report').value.split(':', 2);
+  const localSchedule = $('digest-scheduled').value;
+  return {
+    report_id,
+    report_type,
+    sections: ['summary', 'kpis', 'chart', 'sources', 'report_link'].filter(section => $(`digest-section-${section}`).checked),
+    theme: $('digest-theme').value,
+    recipients: $('digest-recipients').value.split(/[;,\n]/).map(value => value.trim()).filter(Boolean),
+    scheduled_at: localSchedule ? new Date(localSchedule).toISOString() : null
+  };
+}
+function setDigestActions(enabled) {
+  $('digest-download').disabled = !enabled;
+  $('digest-send').disabled = !enabled || !digestSmtpEnabled || digestSending;
+}
+function queueDigestPreview() {
+  clearTimeout(digestPreviewTimer);
+  digestPreviewVersion += 1;
+  digestPreviewPayload = null;
+  setDigestActions(false);
+  const reportValue = $('digest-report').value;
+  if (!reportValue) {
+    digestPreviewVersion += 1;
+    $('digest-html-preview').hidden = true;
+    $('digest-text-preview').textContent = '选择已保存报告以生成预览。';
+    $('digest-status').textContent = '选择已保存报告以生成预览。';
+    return;
+  }
+  $('digest-status').textContent = '正在更新预览…';
+  digestPreviewTimer = setTimeout(renderDigestPreview, 250);
+}
+async function renderDigestPreview() {
+  const payload = digestPayload(), owner = workspace, version = ++digestPreviewVersion;
+  try {
+    const response = await api('/api/email-digest/preview', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload)
+    });
+    const data = await response.json();
+    if (owner !== workspace || version !== digestPreviewVersion) return;
+    $('digest-html-preview').srcdoc = data.html;
+    $('digest-html-preview').hidden = false;
+    $('digest-text-preview').textContent = data.text;
+    $('digest-status').textContent = `${data.subject}${data.scheduled_at ? ` · 计划时间 ${new Date(data.scheduled_at).toLocaleString()}` : ''}`;
+    digestPreviewPayload = payload;
+    setDigestActions(true);
+  } catch (error) {
+    if (owner !== workspace || version !== digestPreviewVersion) return;
+    $('digest-status').textContent = error.message;
+    $('digest-html-preview').hidden = true;
+    $('digest-text-preview').textContent = '预览生成失败。';
+    setDigestActions(false);
+  }
+}
+async function downloadDigestEml() {
+  if (!digestPreviewPayload) return;
+  const owner = workspace;
+  try {
+    const response = await api('/api/email-digest/eml', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(digestPreviewPayload)
+    });
+    const blob = await response.blob();
+    if (owner !== workspace) return;
+    const url = URL.createObjectURL(blob), link = document.createElement('a');
+    link.href = url;
+    link.download = 'report-digest.eml';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) {
+    if (owner === workspace) $('digest-status').textContent = error.message;
+  }
+}
+async function sendDigestNow() {
+  const payload = digestPreviewPayload;
+  if (!payload || digestSending) return;
+  const owner = workspace;
+  digestSending = true;
+  setDigestActions(Boolean(digestPreviewPayload));
+  $('digest-status').textContent = '正在通过 SMTP 发送…';
+  try {
+    const response = await api('/api/email-digest/send', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload)
+    });
+    const data = await response.json();
+    if (owner === workspace) $('digest-status').textContent = `已发送至 ${data.recipient_count} 位收件人。`;
+  } catch (error) {
+    if (owner === workspace) $('digest-status').textContent = error.message;
+  } finally {
+    digestSending = false;
+    if (owner === workspace) setDigestActions(Boolean(digestPreviewPayload));
+  }
+}
+$('digest-report').onchange = queueDigestPreview;
+['digest-theme', 'digest-scheduled'].forEach(id => $(id).onchange = queueDigestPreview);
+$('digest-recipients').oninput = queueDigestPreview;
+['summary', 'kpis', 'chart', 'sources', 'report_link'].forEach(section => $(`digest-section-${section}`).onchange = queueDigestPreview);
+$('digest-download').onclick = downloadDigestEml;
+$('digest-send').onclick = sendDigestNow;
+function setDigestPreviewWidth(mobile) {
+  $('digest-html-preview').classList.toggle('digest-mobile-preview', mobile);
+  $('digest-view-desktop').setAttribute('aria-pressed', String(!mobile));
+  $('digest-view-mobile').setAttribute('aria-pressed', String(mobile));
+}
+$('digest-view-desktop').onclick = () => setDigestPreviewWidth(false);
+$('digest-view-mobile').onclick = () => setDigestPreviewWidth(true);

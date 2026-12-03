@@ -141,6 +141,28 @@
       <p id="weekly-stale" class="weekly-stale" hidden>设置或叙述已修改，请重新生成简报后导出。</p>
     </div>
   </section>
+  <section id="email-digest" class="card email-digest">
+    <div class="section-title"><h2>高管邮件摘要</h2><span class="hint">选择已保存报告、定制内容并预览邮件</span></div>
+    <div class="digest-controls">
+      <label>已保存报告<select id="digest-report"><option value="">选择已完成的报告</option></select></label>
+      <label>品牌主题<select id="digest-theme"><option value="evergreen">常青绿</option><option value="ocean">海蓝</option><option value="plum">梅紫</option></select></label>
+      <label class="digest-recipients">收件人<input id="digest-recipients" type="text" placeholder="name@example.com, team@example.com"></label>
+      <label>计划发送时间（邮件元数据）<input id="digest-scheduled" type="datetime-local"></label>
+    </div>
+    <fieldset class="digest-sections"><legend>邮件内容</legend>
+      <label><input id="digest-section-summary" type="checkbox" name="digest-section" value="summary" checked> 执行摘要</label>
+      <label><input id="digest-section-kpis" type="checkbox" name="digest-section" value="kpis" checked> 关键指标</label>
+      <label><input id="digest-section-chart" type="checkbox" name="digest-section" value="chart" checked> 图表</label>
+      <label><input id="digest-section-sources" type="checkbox" name="digest-section" value="sources" checked> 来源</label>
+      <label><input id="digest-section-report_link" type="checkbox" name="digest-section" value="report_link" checked> 报告链接</label>
+    </fieldset>
+    <p class="digest-schedule-note">计划时间会写入邮件元数据。SMTP 配置后可立即发送，当前不提供自动排程。</p>
+    <div class="digest-actions"><span id="digest-status" aria-live="polite">选择已保存报告以生成预览。</span><div><button id="digest-download" class="button secondary" disabled>下载 .eml</button><button id="digest-send" class="button primary" disabled>立即发送</button></div></div>
+    <div class="digest-preview-grid">
+      <section class="digest-html-panel"><div class="digest-preview-heading"><strong>响应式 HTML 预览</strong><div><button id="digest-view-desktop" type="button" data-digest-width="desktop" aria-pressed="true">桌面</button><button id="digest-view-mobile" type="button" data-digest-width="mobile" aria-pressed="false">手机</button></div></div><iframe id="digest-html-preview" title="邮件摘要 HTML 预览" sandbox="" hidden></iframe></section>
+      <section class="digest-text-panel"><div class="digest-preview-heading"><strong>纯文本版本</strong></div><pre id="digest-text-preview">纯文本预览会显示在这里。</pre></section>
+    </div>
+  </section>
   <section id="scenario-forecast" class="card scenario-forecast">
     <div class="section-title"><h2>KPI 情景预测</h2><span class="hint">上传历史 CSV，比较基线、乐观与自定义假设</span></div>
     <div class="scenario-layout">
