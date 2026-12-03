@@ -57,6 +57,17 @@ async def read_variance_csv(file: UploadFile):
     return filename, content
 
 
+async def read_client_packs_csv(file: UploadFile):
+    filename, content = await read_variance_csv(file)
+    from report_workbench_agent.client_packs import inspect_csv
+
+    try:
+        inspected = await asyncio.to_thread(inspect_csv, content)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return filename, content, inspected
+
+
 def variance_chart_svg(result: dict) -> str:
     """Draw the largest category-period amount variances for the report."""
     rows = sorted(result.get("rows", []),
@@ -419,6 +430,77 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             message = "输入无效、为空或超过限制" if isinstance(exc, ValidationError) else str(exc)
             raise HTTPException(422, message) from exc
         return source.model_dump()
+
+    @app.post("/api/client-packs/columns")
+    async def client_pack_columns(file: UploadFile = File(...)):
+        filename, _, inspected = await read_client_packs_csv(file)
+        return {"filename": filename, **inspected}
+
+    async def build_client_pack_request(
+        file: UploadFile,
+        client_column: str,
+        project_column: str,
+        status_column: str,
+        note_column: str,
+        due_column: str,
+        introduction: str,
+    ):
+        filename, content, _ = await read_client_packs_csv(file)
+        from report_workbench_agent.client_packs import build_client_packs
+
+        try:
+            return await asyncio.to_thread(
+                build_client_packs,
+                content,
+                client_column=client_column,
+                project_column=project_column,
+                status_column=status_column,
+                note_column=note_column or None,
+                due_column=due_column or None,
+                introduction=introduction,
+                source_name=filename,
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/client-packs/preview")
+    async def client_pack_preview(
+        file: UploadFile = File(...),
+        client_column: str = Form(...),
+        project_column: str = Form(...),
+        status_column: str = Form(...),
+        note_column: str = Form(""),
+        due_column: str = Form(""),
+        introduction: str = Form(""),
+    ):
+        result = await build_client_pack_request(
+            file, client_column, project_column, status_column,
+            note_column, due_column, introduction,
+        )
+        return {"clients": result["clients"]}
+
+    @app.post("/api/client-packs/export.zip")
+    async def client_pack_export_zip(
+        file: UploadFile = File(...),
+        client_column: str = Form(...),
+        project_column: str = Form(...),
+        status_column: str = Form(...),
+        note_column: str = Form(""),
+        due_column: str = Form(""),
+        introduction: str = Form(""),
+    ):
+        result = await build_client_pack_request(
+            file, client_column, project_column, status_column,
+            note_column, due_column, introduction,
+        )
+        return Response(
+            result["zip_bytes"],
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": 'attachment; filename="client-packs.zip"',
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     @app.post("/api/weekly-brief/columns")
     async def weekly_brief_columns(file: UploadFile = File(...)):

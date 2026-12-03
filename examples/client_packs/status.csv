@@ -1,0 +1,6 @@
+client,project,status,note,due_date
+Northstar Studio,Website refresh,In progress,"Homepage review is underway; product copy is pending.",2026-12-12
+Northstar Studio,Analytics setup,Complete,Dashboard access was confirmed by the client.,2026-12-05
+Riverbank Labs,Data migration,At risk,"Source export arrived with missing account IDs; validation is in progress.",2026-12-18
+Juniper Goods,Inventory sync,In progress,,2026-12-20
+Juniper Goods,Order notifications,Not started,Waiting for the supplied email template.,

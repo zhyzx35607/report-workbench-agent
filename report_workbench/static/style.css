@@ -102,3 +102,26 @@
 .variance-notes textarea{display:block;margin-top:6px;font-size:12px}
 @media(max-width:900px){.variance-fields{grid-template-columns:1fr}.variance-source-previews{grid-template-columns:1fr}.variance-aggregate-tables{grid-template-columns:1fr}}
 @media(max-width:620px){.variance-files{grid-template-columns:1fr}.variance-file-meta{grid-template-columns:1fr;gap:3px}.variance-fields fieldset{grid-template-columns:1fr}.variance-run-row{align-items:stretch;flex-direction:column}.variance-run-row label{width:100%}.variance-result-heading{flex-direction:column}.variance-summary{grid-template-columns:1fr 1fr}.variance-table{min-width:620px}}
+
+.primary-nav{margin:7px 0 2px}
+.primary-nav a{display:block;padding:8px 10px;border-radius:7px;color:var(--teal);font-size:12px;font-weight:600}
+.primary-nav a:hover{background:#dceae3}
+.client-packs-layout{display:grid;grid-template-columns:minmax(260px,.85fr) minmax(0,1.15fr);gap:24px;align-items:start}
+.client-packs-controls{display:grid;gap:12px}
+.client-packs-upload{border:1px dashed #bdcfc8;border-radius:8px;padding:13px;background:#f8fbf9}
+.client-packs-upload input{display:block;margin-top:8px;border:0;padding:0;font-size:12px}
+.client-packs-file-name{margin:-7px 0 0;color:var(--muted);font-size:11px;overflow-wrap:anywhere}
+.client-packs-fields{display:grid;grid-template-columns:1fr 1fr;gap:11px}
+.client-packs-fields select{display:block;width:100%;margin-top:5px;font-size:11px}
+.client-packs-intro textarea{display:block;margin-top:5px;font-size:12px}
+.client-packs-controls>.button{justify-self:start}
+.client-packs-result{margin-top:22px;padding-top:18px;border-top:1px solid var(--line)}
+.client-packs-result-heading{display:flex;align-items:end;justify-content:space-between;gap:14px}
+.client-packs-result-heading>label{width:min(360px,55%)}
+.client-packs-result-heading select{display:block;width:100%;margin-top:5px}
+.client-packs-result-meta{font-size:10px;color:var(--muted)}
+#client-packs-preview{height:680px}
+.client-packs-source{margin-top:18px}
+.client-packs-source h3{font-size:12px;font-weight:600;margin:0}
+@media(max-width:900px){.client-packs-layout{grid-template-columns:1fr}}
+@media(max-width:560px){.client-packs-fields{grid-template-columns:1fr}.client-packs-result-heading{align-items:stretch;flex-direction:column}.client-packs-result-heading>label{width:100%}#client-packs-preview{height:560px}}

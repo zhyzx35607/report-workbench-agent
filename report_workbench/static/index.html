@@ -10,6 +10,7 @@
 <aside class="sidebar">
   <a class="brand" href="/" aria-label="纸页报告工作台"><span class="mark">▤</span><div>纸页<small>REPORT WORKBENCH</small></div></a>
   <button id="new-report" class="button secondary wide">＋ 新建报告</button>
+  <nav class="primary-nav" aria-label="工作台导航"><a href="#client-packs">Client Packs</a></nav>
   <div class="history-label">最近报告 <button id="refresh" title="刷新历史" aria-label="刷新历史">↻</button></div>
   <div id="history" class="history"></div>
   <div class="history-label">多模板批次 <button id="refresh-batches" aria-label="刷新批次">↻</button></div>
@@ -19,6 +20,39 @@
 <main>
   <header><div><span class="eyebrow">从资料到可核验的报告</span><h1>让每个结论，都有来处。</h1><p>汇总多份表格、经营记录和项目资料。先计算可核验的证据，再选择是否让模型辅助解读。</p></div><span class="local-badge">● 本机工作台</span></header>
   <div id="notice" role="alert" hidden></div>
+  <section id="client-packs" class="card client-packs">
+    <div class="section-title"><h2>Client Packs</h2><span class="hint">从一份项目状态 CSV 为每位客户生成进展简报</span></div>
+    <div class="client-packs-layout">
+      <div class="client-packs-controls">
+        <label class="client-packs-upload">项目状态 CSV<input id="client-packs-file" type="file" accept=".csv,text/csv"></label>
+        <p id="client-packs-file-name" class="client-packs-file-name">尚未选择文件</p>
+        <div id="client-packs-mapping" class="client-packs-mapping" hidden>
+          <div class="client-packs-fields">
+            <label>客户列<select id="client-packs-client"></select></label>
+            <label>项目列<select id="client-packs-project"></select></label>
+            <label>状态列<select id="client-packs-status"></select></label>
+            <label>备注列<select id="client-packs-note"></select></label>
+            <label>到期日列<select id="client-packs-due"></select></label>
+          </div>
+          <label class="client-packs-intro">简报介绍<textarea id="client-packs-intro" rows="3" maxlength="2000" placeholder="写一段面向客户的介绍。留空时不添加介绍。"></textarea></label>
+          <button id="client-packs-generate" class="button primary" disabled>生成客户简报预览</button>
+        </div>
+      </div>
+      <div class="client-packs-data-preview">
+        <div class="weekly-preview-heading"><strong>CSV 来源预览</strong><span id="client-packs-row-count"></span></div>
+        <div id="client-packs-table-wrap" class="weekly-table-wrap"><p>选择 CSV 后查看前 8 行。</p></div>
+      </div>
+    </div>
+    <div id="client-packs-result" class="client-packs-result" hidden>
+      <div class="client-packs-result-heading">
+        <label>预览客户<select id="client-packs-selected-client"></select></label>
+        <div class="exports"><button id="client-packs-export-zip" class="button secondary" disabled>↓ 下载全部 HTML + Markdown ZIP</button></div>
+      </div>
+      <p id="client-packs-result-meta" class="hint"></p>
+      <iframe id="client-packs-preview" title="客户进展简报预览" sandbox=""></iframe>
+      <div class="client-packs-source"><h3>此简报包含的来源行</h3><div id="client-packs-source-table" class="weekly-table-wrap"></div></div>
+    </div>
+  </section>
   <section id="budget-variance" class="card budget-variance">
     <div class="section-title"><h2>预算与实际支出</h2><span class="hint">上传两份 CSV，按期间和分类配对</span></div>
     <div class="variance-files">

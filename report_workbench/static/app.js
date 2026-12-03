@@ -310,6 +310,177 @@ $('diff-changed').onchange=()=>{
  for(const row of $('comparison').querySelectorAll?.('tr[data-changed]')||[])row.hidden=changed&&!row.dataset.changed.includes('true');
 };
 
+let clientPacksFile = null, clientPacksData = null, clientPacksResult = null;
+let clientPacksLoadVersion = 0, clientPacksRequestVersion = 0, clientPacksDirty = true;
+const clientPackMappings = ['client', 'project', 'status', 'note', 'due'];
+function clientPackColumnPattern(name) {
+  return {
+    client: /client|customer|account|客户|客户名称/i,
+    project: /project|initiative|workstream|项目|计划/i,
+    status: /status|state|阶段|状态|进展/i,
+    note: /note|comment|update|备注|说明|进展说明/i,
+    due: /due|deadline|target_date|due_date|到期|截止|交付日/i
+  }[name];
+}
+function setClientPackColumns(columns) {
+  clientPackMappings.forEach(name => {
+    const select = $(`client-packs-${name}`);
+    const optional = name === 'note' || name === 'due';
+    const options = [];
+    if (optional) {
+      const none = textNode('option', '不使用');
+      none.value = '';
+      options.push(none);
+    }
+    columns.forEach(column => {
+      const option = textNode('option', column);
+      option.value = column;
+      options.push(option);
+    });
+    select.replaceChildren(...options);
+    const match = columns.find(column => clientPackColumnPattern(name).test(column.trim()));
+    select.value = match || (optional ? '' : columns[0] || '');
+  });
+  $('client-packs-mapping').hidden = false;
+  updateClientPackControls();
+}
+function updateClientPackControls() {
+  const selected = clientPackMappings.filter(name => $(`client-packs-${name}`).value).map(name => $(`client-packs-${name}`).value);
+  const required = ['client', 'project', 'status'].every(name => $(`client-packs-${name}`).value);
+  $('client-packs-generate').disabled = !clientPacksFile || !required || new Set(selected).size !== selected.length;
+}
+function renderClientPackTable(host, columns, rows) {
+  const table = document.createElement('table');
+  const head = document.createElement('tr');
+  head.append(textNode('th', '来源行'));
+  columns.forEach(column => head.append(textNode('th', column)));
+  table.append(head);
+  rows.forEach(row => {
+    const line = document.createElement('tr');
+    line.append(textNode('td', row.source_row));
+    columns.forEach(column => line.append(textNode('td', row.values?.[column] ?? '')));
+    table.append(line);
+  });
+  host.replaceChildren(table);
+}
+function markClientPacksDirty() {
+  clientPacksRequestVersion += 1;
+  clientPacksDirty = true;
+  clientPacksResult = null;
+  $('client-packs-result').hidden = true;
+  $('client-packs-export-zip').disabled = true;
+  updateClientPackControls();
+}
+$('client-packs-file').onchange = async event => {
+  const file = event.target.files[0] || null;
+  const version = ++clientPacksLoadVersion;
+  clientPacksFile = null;
+  clientPacksData = null;
+  markClientPacksDirty();
+  $('client-packs-file-name').textContent = file ? file.name : '尚未选择文件';
+  $('client-packs-row-count').textContent = '';
+  $('client-packs-mapping').hidden = true;
+  $('client-packs-table-wrap').replaceChildren(textNode('p', file ? '正在读取 CSV…' : '选择 CSV 后查看前 8 行。'));
+  if (!file) return;
+  if (file.size > 1048576) {
+    notice('CSV 文件不得超过 1 MiB。');
+    event.target.value = '';
+    return;
+  }
+  try {
+    const form = new FormData();
+    form.append('file', file);
+    const data = await (await api('/api/client-packs/columns', {method: 'POST', body: form})).json();
+    if (version !== clientPacksLoadVersion) return;
+    clientPacksFile = file;
+    clientPacksData = data;
+    setClientPackColumns(data.columns);
+    renderClientPackTable($('client-packs-table-wrap'), data.columns, data.preview);
+    $('client-packs-row-count').textContent = `${data.row_count} 行`;
+    notice();
+  } catch (error) {
+    if (version === clientPacksLoadVersion) {
+      $('client-packs-table-wrap').replaceChildren(textNode('p', '无法读取此 CSV 文件。'));
+      notice(error.message);
+    }
+  } finally {
+    event.target.value = '';
+  }
+};
+clientPackMappings.forEach(name => $(`client-packs-${name}`).onchange = markClientPacksDirty);
+$('client-packs-intro').oninput = markClientPacksDirty;
+function clientPackForm() {
+  const form = new FormData();
+  form.append('file', clientPacksFile);
+  form.append('client_column', $('client-packs-client').value);
+  form.append('project_column', $('client-packs-project').value);
+  form.append('status_column', $('client-packs-status').value);
+  form.append('note_column', $('client-packs-note').value);
+  form.append('due_column', $('client-packs-due').value);
+  form.append('introduction', $('client-packs-intro').value);
+  return form;
+}
+function showClientPack(index) {
+  if (!clientPacksResult) return;
+  const client = clientPacksResult.clients[index];
+  if (!client) return;
+  $('client-packs-preview').srcdoc = client.html;
+  $('client-packs-result-meta').textContent = `${client.client} · ${client.row_count} 行 · ${client.filename}`;
+  renderClientPackTable($('client-packs-source-table'), clientPacksData.columns, client.rows);
+}
+$('client-packs-selected-client').onchange = () => showClientPack(Number($('client-packs-selected-client').value));
+$('client-packs-generate').onclick = async () => {
+  if (!clientPacksFile) return;
+  const version = ++clientPacksRequestVersion;
+  const button = $('client-packs-generate');
+  button.disabled = true;
+  button.textContent = '正在生成…';
+  try {
+    const data = await (await api('/api/client-packs/preview', {method: 'POST', body: clientPackForm()})).json();
+    if (version !== clientPacksRequestVersion) return;
+    clientPacksResult = data;
+    clientPacksDirty = false;
+    const options = data.clients.map((client, index) => {
+      const option = textNode('option', `${client.client} · ${client.row_count} 行`);
+      option.value = String(index);
+      return option;
+    });
+    $('client-packs-selected-client').replaceChildren(...options);
+    $('client-packs-result').hidden = !data.clients.length;
+    $('client-packs-export-zip').disabled = !data.clients.length;
+    if (data.clients.length) showClientPack(0);
+    notice();
+  } catch (error) {
+    if (version === clientPacksRequestVersion) notice(error.message);
+  } finally {
+    if (version === clientPacksRequestVersion) {
+      button.textContent = '生成客户简报预览';
+      updateClientPackControls();
+    }
+  }
+};
+$('client-packs-export-zip').onclick = async () => {
+  if (!clientPacksFile || !clientPacksResult || clientPacksDirty) return;
+  const version = clientPacksRequestVersion;
+  const button = $('client-packs-export-zip');
+  button.disabled = true;
+  try {
+    const response = await api('/api/client-packs/export.zip', {method: 'POST', body: clientPackForm()});
+    const blob = await response.blob();
+    if (version !== clientPacksRequestVersion) return;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'client-packs.zip';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) {
+    if (version === clientPacksRequestVersion) notice(error.message);
+  } finally {
+    if (version === clientPacksRequestVersion && clientPacksResult && !clientPacksDirty) button.disabled = false;
+  }
+};
+
 let weeklyFile = null, weeklyBrief = null, weeklyDirty = false, weeklyLoadVersion = 0;
 const weeklyDate = $('weekly-week');
 const today = new Date();
