@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import json
 import math
 import re
 from dataclasses import dataclass, field
@@ -152,6 +153,28 @@ def _summary(sections: list[Section], introduction: str) -> str:
     return candidate
 
 
+def _findings(sections: list[Section], introduction: str) -> list[str]:
+    findings = []
+    for section in sections:
+        if not any(
+            word in section.title.casefold()
+            for word in ("summary", "finding", "conclusion", "摘要", "结论", "发现")
+        ):
+            continue
+        findings.extend(
+            block.text for block in section.blocks
+            if block.kind in {"paragraph", "bullet"} and block.text
+        )
+    if not findings:
+        summary = _summary(sections, introduction)
+        return [summary] if summary else []
+    return [
+        finding[:162].rsplit(" ", 1)[0].rstrip("，。；,;:") + "…"
+        if len(finding) > 165 else finding
+        for finding in findings[:4]
+    ]
+
+
 def _add_text(
     slide,
     text: str,
@@ -258,12 +281,12 @@ def _block_height(text: str, size: int) -> float:
     return max(0.34, lines * (size / 72 * 1.45) + 0.1)
 
 
-def _add_table(slide, rows: list[list[str]], y: float) -> float:
+def _add_table(slide, rows: list[list[str]], y: float, *, compact: bool = False) -> float:
     columns = max(len(row) for row in rows)
     normalized = [row + [""] * (columns - len(row)) for row in rows]
     row_count = len(normalized)
     x, width = 0.9, 11.55
-    font_size = 11 if columns < 5 else 8
+    font_size = (10 if compact else 11) if columns < 5 else 8
     row_heights = [
         max(
             0.42,
@@ -301,11 +324,20 @@ def _add_table(slide, rows: list[list[str]], y: float) -> float:
 
 
 def _render_section(
-    prs: Presentation, section: Section, sources: list[str], page: int
+    prs: Presentation,
+    section: Section,
+    sources: list[str],
+    page: int,
+    *,
+    slide_title: str,
+    layout: str,
+    notes: str,
 ) -> int:
-    slide = _new_slide(prs, section.title, sources, page)
-    y = 1.78
-    content_bottom = 6.55
+    compact = layout in {"compact", "table"}
+    slide = _new_slide(prs, slide_title, sources, page)
+    _add_notes(slide, notes)
+    y = 1.72 if compact else 1.78
+    content_bottom = 6.7 if compact else 6.55
     for block in section.blocks:
         if block.kind == "table":
             header, *data = block.rows
@@ -318,19 +350,25 @@ def _render_section(
                 if y + estimated_height > content_bottom and y > 1.8:
                     page += 1
                     slide = _new_slide(
-                        prs, section.title + " · continued", sources, page
+                        prs, slide_title + " · continued", sources, page
                     )
-                    y = 1.78
-                y = _add_table(slide, rows, y)
+                    _add_notes(slide, notes)
+                    y = 1.72 if compact else 1.78
+                y = _add_table(slide, rows, y, compact=compact)
             continue
-        size = 18 if block.kind == "subheading" else 15
+        size = (
+            (16 if compact else 18)
+            if block.kind == "subheading"
+            else (13 if compact else 15)
+        )
         color = TEAL if block.kind == "subheading" else INK
         for chunk in _chunks(block.text):
             height = _block_height(chunk, size)
             if y + height > content_bottom and y > 1.8:
                 page += 1
-                slide = _new_slide(prs, section.title + " · continued", sources, page)
-                y = 1.78
+                slide = _new_slide(prs, slide_title + " · continued", sources, page)
+                _add_notes(slide, notes)
+                y = 1.72 if compact else 1.78
             _add_text(
                 slide,
                 chunk,
@@ -347,17 +385,173 @@ def _render_section(
     return page
 
 
-def export_pptx(markdown: str, title: str, evidence: list[dict] | None = None) -> bytes:
-    """Create a concise PowerPoint deck from a report's Markdown and evidence."""
-    _, sections, introduction = _parse(markdown)
-    sources = _source_names(evidence)
-    summary = _summary(sections, introduction)
-    prs = Presentation()
-    prs.slide_width = Inches(13.333)
-    prs.slide_height = Inches(7.5)
-    prs.core_properties.title = title
-    prs.core_properties.subject = "Business brief presentation"
+def _section_selection(parsed: list[Section], selected, default_layout: str):
+    if selected is None:
+        return [
+            (f"section-{index}", section, section.title, default_layout)
+            for index, section in enumerate(parsed)
+        ]
 
+    requested = []
+    for selection_index, item in enumerate(selected):
+        if isinstance(item, str):
+            section_id, title, included, slide_title, layout = (
+                f"section-{selection_index}", item, True, item, default_layout
+            )
+        else:
+            section_id = str(item.get("id") or f"section-{selection_index}")
+            title = str(item.get("title", ""))
+            included = item.get("included", True)
+            slide_title = str(item.get("slide_title") or title)
+            layout = str(item.get("layout") or default_layout)
+        if not included:
+            continue
+        index_match = re.fullmatch(r"section-(\d+)", section_id)
+        if index_match:
+            section_index = int(index_match.group(1))
+            section = parsed[section_index] if section_index < len(parsed) else None
+            if section is not None and section.title != title:
+                raise ValueError(f"Section id does not match report section: {title}")
+        else:
+            section = next((candidate for candidate in parsed if candidate.title == title), None)
+        if section is None:
+            raise ValueError(f"Unknown report section: {title}")
+        if layout not in {"standard", "compact", "table"}:
+            raise ValueError(f"Unknown slide layout: {layout}")
+        requested.append((section_id, section, slide_title, layout))
+    return requested
+
+
+def _note_value(value) -> str:
+    if isinstance(value, (dict, list, tuple)):
+        return json.dumps(value, ensure_ascii=False, sort_keys=True)
+    return str(value)
+
+
+def _notes_text(notes: dict | None, sources: list[str]) -> str:
+    notes = notes or {}
+    lines = []
+    if notes.get("report_dates"):
+        lines.append("Report dates: " + _note_value(notes["report_dates"]))
+    if notes.get("filters"):
+        lines.append("Filters: " + _note_value(notes["filters"]))
+    references = notes.get("sources") or sources
+    if references:
+        lines.append("Sources:")
+        for reference in references:
+            if isinstance(reference, dict):
+                name = reference.get("name") or reference.get("title") or "Source"
+                details = [reference.get(key) for key in ("kind", "url", "reference", "sha256")]
+                detail = ", ".join(str(value) for value in details if value)
+                lines.append(f"- {name}" + (f" ({detail})" if detail else ""))
+            else:
+                lines.append(f"- {reference}")
+    return "\n".join(lines)
+
+
+def _add_notes(slide, text: str):
+    if text:
+        slide.notes_slide.notes_text_frame.text = text
+
+
+def _native_chart_kind(kind: str):
+    from pptx.enum.chart import XL_CHART_TYPE
+
+    return {
+        "bar": XL_CHART_TYPE.COLUMN_CLUSTERED,
+        "line": XL_CHART_TYPE.LINE_MARKERS,
+        "grouped-bar": XL_CHART_TYPE.COLUMN_CLUSTERED,
+    }.get(kind)
+
+
+def _add_chart_slide(
+    prs: Presentation,
+    chart_spec: dict,
+    page: int,
+    sources: list[str],
+    notes: str,
+):
+    from pptx.chart.data import CategoryChartData
+
+    from report_workbench.charts import CHART_NAMES, render_svg
+
+    kind = chart_spec["kind"]
+    title = str(chart_spec.get("slide_title") or chart_spec.get("title") or "Chart")
+    slide = _new_slide(prs, title, sources, page)
+    _add_notes(slide, notes)
+    native_kind = _native_chart_kind(kind)
+    if native_kind is not None:
+        chart_data = CategoryChartData()
+        series = chart_spec.get("series", [])
+        categories = []
+        for _, points in series:
+            for point in points:
+                category = str(point["row"])
+                if category not in categories:
+                    categories.append(category)
+        chart_data.categories = categories
+        for name, points in series:
+            values = {str(point["row"]): point.get("value") for point in points}
+            chart_data.add_series(str(name), [values.get(category) for category in categories])
+        chart = slide.shapes.add_chart(
+            native_kind,
+            Inches(0.95),
+            Inches(1.78),
+            Inches(11.45),
+            Inches(4.35),
+            chart_data,
+        ).chart
+        chart.chart_style = 10
+        chart.has_legend = len(series) > 1
+        if chart.has_legend:
+            from pptx.enum.chart import XL_LEGEND_POSITION
+
+            chart.legend.position = XL_LEGEND_POSITION.BOTTOM
+            chart.legend.include_in_layout = False
+        chart.category_axis.tick_labels.font.name = "Aptos"
+        chart.value_axis.tick_labels.font.name = "Aptos"
+        label = "Editable native chart · " + CHART_NAMES[kind]
+    else:
+        import cairosvg
+
+        image = cairosvg.svg2png(
+            bytestring=render_svg(chart_spec).encode("utf-8"), scale=2
+        )
+        slide.shapes.add_picture(
+            io.BytesIO(image),
+            Inches(1.0),
+            Inches(1.72),
+            width=Inches(11.3),
+        )
+        label = "Chart exported as an image · " + CHART_NAMES.get(kind, kind)
+    _add_text(slide, label, 0.95, 6.28, 11.3, 0.25, size=10, color=MUTED)
+    chart_note = str(chart_spec.get("note") or "")
+    if chart_note:
+        _add_notes(slide, "\n".join(part for part in (notes, chart_note) if part))
+    return slide
+
+
+def _add_findings_slide(
+    prs: Presentation,
+    findings: list[str],
+    sources: list[str],
+    page: int,
+    notes: str,
+    slide_title: str,
+):
+    slide = _new_slide(prs, slide_title, sources, page)
+    y = 1.92
+    for finding in findings:
+        height = min(0.95, _block_height(finding, 17))
+        _add_text(slide, finding, 1.0, y, 11.15, height, size=17, color=INK, bullet=True)
+        y += height + 0.22
+    _add_notes(slide, notes)
+    return slide
+
+
+def _add_title_slide(
+    prs: Presentation, sources: list[str], notes: str, slide_title: str
+):
     cover = prs.slides.add_slide(prs.slide_layouts[6])
     cover.background.fill.solid()
     cover.background.fill.fore_color.rgb = NAVY
@@ -367,7 +561,7 @@ def export_pptx(markdown: str, title: str, evidence: list[dict] | None = None) -
     strip.line.fill.background()
     _add_text(
         cover,
-        "BUSINESS BRIEF",
+        "BUSINESS REPORT",
         0.9,
         1.15,
         10.9,
@@ -376,9 +570,7 @@ def export_pptx(markdown: str, title: str, evidence: list[dict] | None = None) -
         color=RGBColor(127, 201, 183),
         bold=True,
     )
-    _add_text(cover, title, 0.9, 1.75, 11.5, 1.35, size=36, color=WHITE, bold=True)
-    if summary:
-        _add_text(cover, summary, 0.95, 3.55, 10.9, 1.8, size=20, color=WHITE)
+    _add_text(cover, slide_title, 0.9, 1.75, 11.5, 1.65, size=36, color=WHITE, bold=True)
     if sources:
         _add_text(
             cover,
@@ -390,9 +582,101 @@ def export_pptx(markdown: str, title: str, evidence: list[dict] | None = None) -
             size=11,
             color=RGBColor(191, 211, 204),
         )
+    _add_notes(cover, notes)
+    return cover
+
+
+def export_pptx(
+    markdown: str,
+    title: str,
+    evidence: list[dict] | None = None,
+    *,
+    sections=None,
+    charts=None,
+    notes: dict | None = None,
+    layout: str = "standard",
+) -> bytes:
+    """Build an editable deck from report sections and selected evidence charts."""
+    if layout not in {"standard", "compact", "table"}:
+        raise ValueError(f"Unknown slide layout: {layout}")
+    _, parsed_sections, introduction = _parse(markdown)
+    sources = _source_names(evidence)
+    findings = _findings(parsed_sections, introduction)
+    section_slides = _section_selection(parsed_sections, sections, layout)
+    chart_slides = list(charts or [])
+    chart_ids = [
+        str(chart.get("id") or f"chart-{index}")
+        for index, chart in enumerate(chart_slides)
+    ]
+    section_by_order = {
+        f"section:{section_id}": (section, slide_title, section_layout)
+        for section_id, section, slide_title, section_layout in section_slides
+    }
+    chart_by_order = {
+        f"chart:{chart_id}": chart
+        for chart_id, chart in zip(chart_ids, chart_slides)
+    }
+    speaker_notes = _notes_text(notes, sources)
+    slide_titles = (notes or {}).get("slide_titles", {})
+    title_slide_title = str(slide_titles.get("title") or title)
+    findings_slide_title = str(slide_titles.get("findings") or "Key findings")
+    requested_order = (notes or {}).get("slide_order")
+    if requested_order:
+        order = [str(item) for item in requested_order]
+        order = [
+            item
+            for item in order
+            if item in {"title", "findings"}
+            or item in section_by_order
+            or item in chart_by_order
+        ]
+    else:
+        order = ["title", "findings", *section_by_order, *chart_by_order]
+    if (notes or {}).get("include_title") is False:
+        order = [item for item in order if item != "title"]
+    elif "title" not in order:
+        order.insert(0, "title")
+    if (notes or {}).get("include_findings") is False:
+        order = [item for item in order if item != "findings"]
+    elif "findings" not in order:
+        order.insert(1 if "title" in order else 0, "findings")
+    for key in (*section_by_order, *chart_by_order):
+        if key not in order:
+            order.append(key)
+    prs = Presentation()
+    prs.slide_width = Inches(13.333)
+    prs.slide_height = Inches(7.5)
+    prs.core_properties.title = title
+    prs.core_properties.subject = "Editable report presentation"
+
     page = 2
-    for section in sections:
-        page = _render_section(prs, section, sources, page) + 1
+    for item in order:
+        if item == "title":
+            _add_title_slide(prs, sources, speaker_notes, title_slide_title)
+        elif item == "findings":
+            _add_findings_slide(
+                prs,
+                findings,
+                sources,
+                page,
+                speaker_notes,
+                findings_slide_title,
+            )
+            page += 1
+        elif item in section_by_order:
+            section, slide_title, section_layout = section_by_order[item]
+            page = _render_section(
+                prs,
+                section,
+                sources,
+                page,
+                slide_title=slide_title,
+                layout=section_layout,
+                notes=speaker_notes,
+            ) + 1
+        elif item in chart_by_order:
+            _add_chart_slide(prs, chart_by_order[item], page, sources, speaker_notes)
+            page += 1
 
     output = io.BytesIO()
     prs.save(output)
