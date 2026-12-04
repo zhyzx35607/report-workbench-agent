@@ -41,9 +41,35 @@ def _plain(text: str) -> str:
 
 
 def _table_cells(line: str) -> list[str]:
-    return [
-        cell.strip().replace(r"\|", "|") for cell in line.strip().strip("|").split("|")
-    ]
+    line = line.strip()
+    if line.startswith("|"):
+        line = line[1:]
+    if line.endswith("|"):
+        preceding_slashes = len(line[:-1]) - len(line[:-1].rstrip("\\"))
+        if preceding_slashes % 2 == 0:
+            line = line[:-1]
+    cells: list[str] = []
+    current: list[str] = []
+    index = 0
+    while index < len(line):
+        character = line[index]
+        escaped_punctuation = (
+            character == "\\"
+            and index + 1 < len(line)
+            and line[index + 1] in {"\\", "|"}
+        )
+        if escaped_punctuation:
+            current.append(line[index + 1])
+            index += 2
+            continue
+        if character == "|":
+            cells.append("".join(current).strip())
+            current = []
+        else:
+            current.append(character)
+        index += 1
+    cells.append("".join(current).strip())
+    return cells
 
 
 def _is_table_rule(cells: list[str]) -> bool:
@@ -483,16 +509,28 @@ def _add_chart_slide(
     if native_kind is not None:
         chart_data = CategoryChartData()
         series = chart_spec.get("series", [])
-        categories = []
+        category_keys = []
+        category_labels = {}
+        series_values = []
         for _, points in series:
+            occurrences = {}
+            values = {}
             for point in points:
-                category = str(point["row"])
-                if category not in categories:
-                    categories.append(category)
+                label = str(point["row"])
+                occurrence = occurrences.get(label, 0)
+                occurrences[label] = occurrence + 1
+                key = (label, occurrence)
+                if key not in category_labels:
+                    category_keys.append(key)
+                    category_labels[key] = label
+                values[key] = point.get("value")
+            series_values.append(values)
+        categories = [category_labels[key] for key in category_keys]
         chart_data.categories = categories
-        for name, points in series:
-            values = {str(point["row"]): point.get("value") for point in points}
-            chart_data.add_series(str(name), [values.get(category) for category in categories])
+        for (name, _), values in zip(series, series_values):
+            chart_data.add_series(
+                str(name), [values.get(key) for key in category_keys]
+            )
         chart = slide.shapes.add_chart(
             native_kind,
             Inches(0.95),
