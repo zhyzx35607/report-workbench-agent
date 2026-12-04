@@ -7,6 +7,7 @@ import html
 import io
 import json
 import os
+import re
 import ssl
 import smtplib
 from collections import OrderedDict
@@ -55,6 +56,25 @@ class WeeklyBriefSlideExport(BaseModel):
     markdown: str = Field(min_length=1, max_length=30000)
     title: str = Field(min_length=1, max_length=200)
     source_name: str = Field(min_length=1, max_length=240)
+
+
+class PresentationSection(BaseModel):
+    id: str = Field(min_length=1, max_length=80)
+    included: bool = True
+    slide_title: str = Field(min_length=1, max_length=200)
+    layout: Literal["standard", "compact", "table"] = "standard"
+
+
+class PresentationExport(BaseModel):
+    sections: list[PresentationSection] = Field(default_factory=list, max_length=80)
+    chart_ids: list[str] = Field(default_factory=list, max_length=80)
+    chart_titles: dict[str, str] = Field(default_factory=dict)
+    slide_titles: dict[str, str] = Field(default_factory=dict)
+    slide_order: list[str] = Field(default_factory=list, max_length=164)
+    include_title: bool = True
+    include_findings: bool = True
+    filters: str = Field(default="", max_length=2000)
+    deck_title: str | None = Field(default=None, min_length=1, max_length=200)
 
 
 class EmailDigestRequest(BaseModel):
@@ -1070,6 +1090,168 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.get("/api/jobs/{job_id}")
     def get_job(job_id: str, x_workspace_id: str | None = Header(default=None)):
         return owned(job_id, normalize_workspace(x_workspace_id))
+
+    def presentation_sections(markdown: str) -> list[dict]:
+        sections = []
+        current = None
+        for line in markdown.splitlines():
+            match = re.match(r"^##\s+(.+?)\s*#*\s*$", line.strip())
+            if match:
+                title = match.group(1).strip()
+                title = re.sub(r"!\[([^]]*)\]\([^)]*\)", r"\1", title)
+                title = re.sub(r"\[([^]]+)\]\([^)]*\)", r"\1", title)
+                title = re.sub(r"[`*_~]", "", title).strip()
+                current = {
+                    "id": f"section-{len(sections)}",
+                    "title": title,
+                    "preview": "",
+                }
+                sections.append(current)
+            elif current and line.strip():
+                current["preview"] += " " + line.strip()
+        for section in sections:
+            preview = section["preview"]
+            preview = re.sub(r"!?\[([^]]*)\]\([^)]*\)", r"\1", preview)
+            preview = re.sub(r"[`*_>#]", "", preview)
+            preview = re.sub(r"\|(?:\s*:?-{3,}:?\s*\|)+", " ", preview)
+            section["preview"] = re.sub(r"\s+", " ", preview).strip()[:240]
+        return sections
+
+    def presentation_findings_preview(sections: list[dict]) -> str:
+        for section in sections:
+            is_finding = any(
+                word in section["title"].casefold()
+                for word in ("summary", "finding", "conclusion", "摘要", "结论", "发现")
+            )
+            if is_finding and section["preview"]:
+                return section["preview"]
+        return next((section["preview"] for section in sections if section["preview"]), "")
+
+    def presentation_report(job_id: str, workspace: str):
+        job = owned(job_id, workspace)
+        if job["status"] != "completed":
+            raise HTTPException(409, "只有完成的报告可以制作演示文稿")
+        return job
+
+    @app.get("/api/jobs/{job_id}/presentation")
+    def presentation(job_id: str, x_workspace_id: str | None = Header(default=None)):
+        job = presentation_report(job_id, normalize_workspace(x_workspace_id))
+        report_date = job["created_at"][:10]
+        sources = [
+            {"name": source.get("name", "Source"), "kind": source.get("kind", "")}
+            for source in job.get("sources", [])
+        ]
+        charts = [
+            {"id": spec["id"], "kind": spec["kind"], "title": spec["title"],
+             "native": spec["kind"] in {"bar", "line", "grouped-bar"}}
+            for spec in chart_specs(job["evidence"])
+        ]
+        sections = presentation_sections(job["markdown"])
+        return {
+            "id": job["id"], "title": job["title"], "created_at": job["created_at"],
+            "report_date": report_date, "sources": sources,
+            "sections": sections, "findings_preview": presentation_findings_preview(sections),
+            "charts": charts,
+        }
+
+    @app.post("/api/jobs/{job_id}/presentation/export")
+    def export_presentation(
+        job_id: str, body: PresentationExport,
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        job = presentation_report(job_id, normalize_workspace(x_workspace_id))
+        available_sections = presentation_sections(job["markdown"])
+        section_by_id = {section["id"]: section for section in available_sections}
+        requested_sections = {}
+        for selection in body.sections:
+            if selection.id not in section_by_id:
+                raise HTTPException(422, "演示文稿包含无效的报告章节")
+            if selection.id in requested_sections:
+                raise HTTPException(422, "报告章节不能重复")
+            requested_sections[selection.id] = selection
+
+        available_charts = chart_specs(job["evidence"])
+        chart_by_id = {chart["id"]: chart for chart in available_charts}
+        if len(body.chart_ids) != len(set(body.chart_ids)) or any(chart_id not in chart_by_id for chart_id in body.chart_ids):
+            raise HTTPException(422, "演示文稿包含无效或重复的图表")
+        if any(
+            chart_id not in chart_by_id or len(title) > 200
+            for chart_id, title in body.chart_titles.items()
+        ):
+            raise HTTPException(422, "图表标题无效")
+        if any(
+            key not in {"title", "findings"} or len(title) > 200
+            for key, title in body.slide_titles.items()
+        ):
+            raise HTTPException(422, "幻灯片标题无效")
+
+        section_order = [
+            f"section:{section_id}" for section_id, selection in requested_sections.items()
+            if selection.included
+        ]
+        chart_order = [f"chart:{chart_id}" for chart_id in body.chart_ids]
+        available_order = set(section_order + chart_order)
+        if body.include_title:
+            available_order.add("title")
+        if body.include_findings:
+            available_order.add("findings")
+        order = body.slide_order
+        if not order:
+            order = (["title"] if body.include_title else [])
+            if body.include_findings:
+                order.append("findings")
+            order.extend(section_order + chart_order)
+        if not available_order:
+            raise HTTPException(422, "请至少选择一张幻灯片")
+        if len(order) != len(set(order)) or set(order) != available_order:
+            raise HTTPException(422, "幻灯片顺序必须恰好包含所有已选内容")
+
+        ordered_sections = []
+        ordered_charts = []
+        for item in order:
+            if item.startswith("section:"):
+                section_id = item.removeprefix("section:")
+                selection = requested_sections[section_id]
+                ordered_sections.append({
+                    **section_by_id[section_id], "included": True,
+                    "slide_title": selection.slide_title.strip() or section_by_id[section_id]["title"],
+                    "layout": selection.layout,
+                })
+            elif item.startswith("chart:"):
+                chart_id = item.removeprefix("chart:")
+                spec = {**chart_by_id[chart_id]}
+                spec["id"] = chart_id
+                spec["title"] = body.chart_titles.get(chart_id, "").strip() or spec["title"]
+                ordered_charts.append(spec)
+
+        sources = [
+            {"name": source.get("name", "Source"), "kind": source.get("kind", "")}
+            for source in job.get("sources", [])
+        ]
+        report_date = job["created_at"][:10]
+        deck_title = (body.deck_title or "").strip() or job["title"]
+        slide_titles = {
+            "title": body.slide_titles.get("title", "").strip() or deck_title,
+            "findings": body.slide_titles.get("findings", "").strip() or "关键发现",
+        }
+        content = export_pptx(
+            job["markdown"], deck_title, job["evidence"],
+            sections=ordered_sections, charts=ordered_charts,
+            notes={
+                "report_dates": {"created": report_date}, "filters": body.filters,
+                "sources": sources, "slide_order": order,
+                "include_title": body.include_title, "include_findings": body.include_findings,
+                "slide_titles": slide_titles,
+            },
+        )
+        return Response(
+            content,
+            media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            headers={
+                "Content-Disposition": f'attachment; filename="presentation-{job_id[:8]}.pptx"',
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     @app.get('/api/jobs/{job_id}/trace')
     def trace_export(job_id: str, x_workspace_id: str | None = Header(default=None)):

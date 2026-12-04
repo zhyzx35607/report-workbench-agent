@@ -213,7 +213,7 @@
   </section>
   <section id="batch-panel" class="card" hidden><div class="section-title"><h2>批次进度 <span id="batch-status"></span></h2><button id="export-batch" class="button secondary" disabled>下载完成报告 ZIP</button></div><h3 id="batch-title"></h3><div id="batch-jobs" class="batch-jobs"></div></section>
   <section class="card result">
-    <div class="section-title"><h2><span>02</span> 报告与证据</h2><div class="exports"><button id="export-md" disabled>↓ Markdown</button><button id="export-html" disabled>↓ HTML</button><button id="export-pptx" title="导出重点章节、关键数字、数据图表和来源说明" disabled>↓ PowerPoint</button><button id="print" disabled>打印预览</button><button id="retry" hidden>重试报告</button></div></div>
+    <div class="section-title"><h2><span>02</span> 报告与证据</h2><div class="exports"><button id="export-md" disabled>↓ Markdown</button><button id="export-html" disabled>↓ HTML</button><button id="export-pptx" title="选择章节与图表，整理成可编辑演示文稿" disabled>制作演示文稿</button><button id="print" disabled>打印预览</button><button id="retry" hidden>重试报告</button></div></div>
     <div id="progress-panel" hidden><div class="progress-label"><span id="stage">等待生成</span><button id="cancel" class="danger">取消任务</button></div><progress id="progress" max="100" value="0"></progress></div>
     <details id="agent-trace" hidden open><summary>Agent 执行步骤 <small>仅动作与结果摘要，不保存隐藏思维</small></summary><button id="export-trace" class="button secondary">导出公开轨迹 JSON</button><ol id="trace-list"></ol></details>
     <div id="result-empty"><span>▧</span><h3>你的第一份报告，从一份资料开始</h3><p>完成后，你会看到输入来源、统计证据、生成方式与完整报告。</p></div>
@@ -223,6 +223,15 @@
     <iframe id="preview" title="报告预览" sandbox="" hidden></iframe>
     <div id="failure" role="status" hidden></div>
   </section>
+  <dialog id="presentation-dialog" class="presentation-dialog">
+    <form method="dialog" class="presentation-heading"><div><h2>制作演示文稿</h2><p id="presentation-report-title"></p></div><button class="presentation-close" aria-label="关闭">×</button></form>
+    <div class="presentation-settings"><label>演示文稿标题<input id="presentation-title" maxlength="200"></label><label>报告日期<input id="presentation-date" readonly></label><label class="presentation-filters">筛选条件与会议上下文<textarea id="presentation-filters" rows="2" maxlength="2000" placeholder="写入演讲者备注，例如范围、日期或所用筛选条件"></textarea></label></div>
+    <p class="presentation-instructions">选择内容并调整顺序。章节可更改标题和版式。</p>
+    <ol id="presentation-items" class="presentation-items"></ol>
+    <section class="presentation-preview"><div class="presentation-preview-heading"><h3>幻灯片预览</h3><span id="presentation-slide-count"></span></div><ol id="presentation-preview-list"></ol></section>
+    <p id="presentation-status" class="presentation-status" role="status"></p>
+    <div class="presentation-actions"><button id="presentation-cancel" class="button secondary" type="button">取消</button><button id="presentation-download" class="button primary" type="button">下载 .pptx</button></div>
+  </dialog>
   <section class="card"><div class="section-title"><h2><span>03</span> 已完成报告对比</h2><button id="compare" class="button secondary">比较指标</button></div><div class="compare-selects"><label>基线报告<select id="compare-left"><option value="">选择已完成报告</option></select></label><label>对照报告<select id="compare-right"><option value="">选择已完成报告</option></select></label></div><label class="diff-toggle"><input id="diff-changed" type="checkbox"> 只看变化指标</label><div id="comparison" hidden></div><p class="hint">比较持久化统计与来源哈希，差值为右侧减左侧；不会从模型文章抽取数值。</p></section>
   <footer>独立实现的个人报告工具 · 规则模式完全本地处理 · 模型模式只发送统计与有限摘录</footer>
 </main>

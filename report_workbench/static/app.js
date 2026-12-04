@@ -5,6 +5,7 @@ localStorage.setItem("report-workspace", workspace);
 let sources = [], activeId = null, stream = null, activeJob = null;
 let selectionVersion = 0, historyVersion = 0;
 let activeBatchId = null, batchVersion = 0, batchHistoryVersion = 0, compareVersion = 0;
+let presentationReport = null, presentationRequestVersion = 0;
 const templateNames = {study:'学习复盘', comparison:'数据对比', overview:'资料综述'};
 const statusNames = {queued:"等待中", running:"生成中", completed:"已完成", failed:"失败", cancelled:"已取消"};
 const modeNames = {rules:"规则模式", model:"直接模型解读", agent:"报告 Agent"};
@@ -152,7 +153,172 @@ async function download(format) {
     const url=URL.createObjectURL(blob), link=document.createElement("a");link.href=url;link.download=`报告-${id.slice(0,8)}.${format}`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }catch(e){if(workspace===requestedWorkspace)notice(e.message);}
 }
-$("export-md").onclick=()=>download("md");$("export-html").onclick=()=>download("html");$("export-pptx").onclick=()=>download("pptx");
+$("export-md").onclick=()=>download("md");$("export-html").onclick=()=>download("html");
+function presentationItem(kind, id, title, checked = true) {
+  const item = document.createElement('li');
+  item.className = 'presentation-item'; item.dataset.kind = kind;
+  if (id) item.dataset.id = id;
+  const include = document.createElement('input'); include.type = 'checkbox'; include.checked = checked;
+  include.setAttribute('aria-label', `包含${title}`);
+  const titleInput = document.createElement('input');
+  titleInput.className = 'presentation-item-title'; titleInput.value = title; titleInput.maxLength = 200;
+  titleInput.setAttribute('aria-label', `${title}的幻灯片标题`);
+  const heading = document.createElement('div'); heading.className = 'presentation-item-heading';
+  heading.append(textNode('span', kind === 'section' ? '章节' : kind === 'chart' ? '图表' : kind === 'title' ? '标题页' : '关键发现'), titleInput);
+  const controls = document.createElement('div'); controls.className = 'presentation-item-controls';
+  if (kind === 'section') {
+    const layout = document.createElement('select'); layout.className = 'presentation-item-layout';
+    layout.setAttribute('aria-label', `${title}的版式`);
+    [['standard', '标准'], ['compact', '紧凑'], ['table', '表格']].forEach(([value, label]) => {
+      const option = textNode('option', label); option.value = value; layout.append(option);
+    });
+    controls.append(layout);
+  }
+  if (kind === 'chart') {
+    const chart = presentationReport?.charts.find(value => value.id === id);
+    controls.append(textNode('span', chart?.native ? '可编辑图表' : '图表以图片呈现', chart?.native ? 'presentation-chart-native' : 'presentation-chart-image'));
+  }
+  const up = textNode('button', '↑'); up.type = 'button'; up.className = 'presentation-move'; up.setAttribute('aria-label', `上移${title}`);
+  const down = textNode('button', '↓'); down.type = 'button'; down.className = 'presentation-move'; down.setAttribute('aria-label', `下移${title}`);
+  controls.append(up, down);
+  const row = document.createElement('div'); row.className = 'presentation-item-row'; row.append(include, heading, controls);
+  item.append(row); return item;
+}
+
+function refreshPresentationPreview() {
+  const items = [...$('presentation-items').children];
+  const selected = items.filter(item => item.querySelector('input[type="checkbox"]').checked);
+  const preview = $('presentation-preview-list'); preview.replaceChildren();
+  selected.forEach((item, index) => {
+    const kind = item.dataset.kind;
+    const chart = kind === 'chart' ? presentationReport?.charts.find(value => value.id === item.dataset.id) : null;
+    const section = kind === 'section' ? presentationReport?.sections.find(value => value.id === item.dataset.id) : null;
+    const slide = document.createElement('li'); slide.className = 'presentation-preview-slide';
+    slide.append(textNode('small', `${index + 1} · ${kind === 'chart' ? '图表' : kind === 'section' ? '章节' : kind === 'title' ? '标题页' : '关键发现'}`));
+    slide.append(textNode('strong', item.querySelector('.presentation-item-title').value.trim() || '未命名幻灯片'));
+    if (kind === 'title') slide.append(textNode('span', $('presentation-date').value));
+    if (kind === 'findings' && presentationReport?.findings_preview) slide.append(textNode('span', presentationReport.findings_preview));
+    if (kind === 'section' && section?.preview) slide.append(textNode('span', section.preview));
+    if (kind === 'chart') {
+      slide.append(textNode('span', chart?.title || ''));
+      slide.append(textNode('span', chart?.native ? '可编辑图表' : '图表以图片呈现', chart?.native ? 'presentation-chart-native' : 'presentation-chart-image'));
+    }
+    if (kind === 'section') {
+      const layout = item.querySelector('.presentation-item-layout');
+      slide.append(textNode('span', `版式 · ${layout.options[layout.selectedIndex].text}`));
+    }
+    preview.append(slide);
+  });
+  $('presentation-slide-count').textContent = `${selected.length} 张`;
+  $('presentation-download').disabled = selected.length === 0;
+  items.forEach((item, index) => {
+    item.querySelector('[aria-label^="上移"]').disabled = index === 0;
+    item.querySelector('[aria-label^="下移"]').disabled = index === items.length - 1;
+  });
+}
+
+function renderPresentation(metadata) {
+  presentationReport = metadata;
+  $('presentation-report-title').textContent = metadata.title;
+  $('presentation-title').value = metadata.title;
+  $('presentation-date').value = metadata.report_date;
+  $('presentation-items').replaceChildren(
+    presentationItem('title', '', metadata.title),
+    presentationItem('findings', '', '关键发现'),
+    ...metadata.sections.map(section => presentationItem('section', section.id, section.title)),
+    ...metadata.charts.map(chart => presentationItem('chart', chart.id, chart.title)),
+  );
+  $('presentation-filters').value = '';
+  $('presentation-status').textContent = `${metadata.sections.length} 个章节 · ${metadata.charts.length} 张图表 · 来源 ${metadata.sources.map(source => source.name).join('、') || '无'}`;
+  refreshPresentationPreview();
+}
+
+async function openPresentation() {
+  if (activeJob?.id !== activeId || activeJob?.status !== 'completed') return;
+  const id = activeId, owner = workspace, version = ++presentationRequestVersion;
+  presentationReport = null;
+  $('presentation-items').replaceChildren();
+  $('presentation-preview-list').replaceChildren();
+  $('presentation-dialog').showModal();
+  $('presentation-status').textContent = '正在读取保存的报告…';
+  $('presentation-download').disabled = true;
+  try {
+    const metadata = await (await api(`/api/jobs/${id}/presentation`)).json();
+    if (owner !== workspace || id !== activeId || version !== presentationRequestVersion) return;
+    renderPresentation(metadata);
+  } catch (error) {
+    if (owner === workspace && version === presentationRequestVersion) $('presentation-status').textContent = error.message;
+  }
+}
+
+$("export-pptx").onclick = openPresentation;
+$("presentation-cancel").onclick = () => $('presentation-dialog').close();
+$("presentation-items").oninput = event => {
+  if (event.target.matches('.presentation-item-title') && event.target.closest('.presentation-item')?.dataset.kind === 'title') {
+    $('presentation-title').value = event.target.value;
+  }
+  refreshPresentationPreview();
+};
+$("presentation-items").onchange = refreshPresentationPreview;
+$("presentation-title").oninput = () => {
+  const titleSlide = $('presentation-items').querySelector('.presentation-item[data-kind="title"] .presentation-item-title');
+  if (titleSlide) titleSlide.value = $('presentation-title').value;
+  refreshPresentationPreview();
+};
+$("presentation-items").onclick = event => {
+  const button = event.target.closest('.presentation-move'); if (!button) return;
+  const item = button.closest('.presentation-item');
+  if (button.getAttribute('aria-label').startsWith('上移')) {
+    if (item.previousElementSibling) item.parentElement.insertBefore(item, item.previousElementSibling);
+  } else if (item.nextElementSibling) item.parentElement.insertBefore(item.nextElementSibling, item);
+  refreshPresentationPreview();
+};
+$("presentation-download").onclick = async () => {
+  const id = activeId, owner = workspace, version = presentationRequestVersion;
+  if (!presentationReport || id !== presentationReport.id) return;
+  const items = [...$('presentation-items').children];
+  const selected = items.filter(item => item.querySelector('input[type="checkbox"]').checked);
+  const order = selected.map(item => ['section', 'chart'].includes(item.dataset.kind)
+    ? `${item.dataset.kind}:${item.dataset.id}` : item.dataset.kind);
+  const sections = items.filter(item => item.dataset.kind === 'section').map(item => ({
+    id: item.dataset.id,
+    title: presentationReport.sections.find(section => section.id === item.dataset.id)?.title,
+    included: item.querySelector('input[type="checkbox"]').checked,
+    slide_title: item.querySelector('.presentation-item-title').value.trim(),
+    layout: item.querySelector('.presentation-item-layout').value,
+  }));
+  const charts = selected.filter(item => item.dataset.kind === 'chart');
+  const slideTitles = Object.fromEntries(selected.filter(item => ['title', 'findings'].includes(item.dataset.kind)).map(item => [
+    item.dataset.kind, item.querySelector('.presentation-item-title').value.trim(),
+  ]));
+  const payload = {
+    sections, chart_ids: charts.map(item => item.dataset.id),
+    chart_titles: Object.fromEntries(charts.map(item => [item.dataset.id, item.querySelector('.presentation-item-title').value.trim()])),
+    slide_titles: slideTitles,
+    slide_order: order,
+    include_title: selected.some(item => item.dataset.kind === 'title'),
+    include_findings: selected.some(item => item.dataset.kind === 'findings'),
+    filters: $('presentation-filters').value,
+    deck_title: $('presentation-title').value.trim(),
+  };
+  try {
+    $('presentation-download').disabled = true;
+    $('presentation-status').textContent = '正在生成演示文稿…';
+    const response = await api(`/api/jobs/${id}/presentation/export`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
+    });
+    if (owner !== workspace || version !== presentationRequestVersion || id !== activeId) return;
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob), link = document.createElement('a');
+    link.href = url; link.download = `演示文稿-${id.slice(0, 8)}.pptx`; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    $('presentation-status').textContent = '演示文稿已下载。';
+  } catch (error) {
+    if (owner === workspace && version === presentationRequestVersion) $('presentation-status').textContent = error.message;
+  } finally {
+    if (owner === workspace && version === presentationRequestVersion) refreshPresentationPreview();
+  }
+};
 $("print").onclick=()=>{if(activeJob?.id===activeId && activeJob?.status==="completed")window.open(`/api/jobs/${activeId}/preview?workspace=${encodeURIComponent(workspace)}`,"_blank","noopener,noreferrer");};
 function resetEditor() {
   selectionVersion++;
