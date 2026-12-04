@@ -42,16 +42,23 @@ def request(base_url: str, path: str, *, method: str = "GET", payload=None):
 
 
 def wait_for_app(base_url: str, process: subprocess.Popen, log_path: Path):
-    deadline = time.monotonic() + 20
+    def application_log():
+        return log_path.read_text(encoding="utf-8", errors="replace").strip()
+
+    deadline = time.monotonic() + 45
+    last_error = ""
     while time.monotonic() < deadline:
         if process.poll() is not None:
-            raise RuntimeError(f"Application exited early. Log: {log_path}")
+            raise RuntimeError(f"Application exited early.\n{application_log()}")
         try:
             request(base_url, "/api/config")
             return
-        except (OSError, RuntimeError):
+        except (OSError, RuntimeError) as error:
+            last_error = str(error)
             time.sleep(0.2)
-    raise RuntimeError(f"Application did not start. Log: {log_path}")
+    raise RuntimeError(
+        f"Application did not start. Last request error: {last_error}\n{application_log()}"
+    )
 
 
 def pick_chart(charts, native: bool):
@@ -231,7 +238,7 @@ def main() -> int:
 
             # The browser renders preview cards from this metadata and selection
             # before download. Keep its chosen preview order explicit here too.
-            preview_titles = [payload["deck_title"], "Key findings"]
+            preview_titles = [payload["deck_title"], "关键发现"]
             preview_titles.extend(section["slide_title"] for section in selected)
             preview_titles.extend((native_chart["title"], image_chart["title"]))
             if edited_section_title not in preview_titles or len(preview_titles) != len(slide_order):
@@ -257,7 +264,7 @@ def main() -> int:
                 "deck_title": payload["deck_title"],
                 "edited_section_title": edited_section_title,
                 "ordered_titles": [
-                    payload["deck_title"], "Key findings", *section_titles,
+                    payload["deck_title"], "关键发现", *section_titles,
                     native_chart["title"], image_chart["title"],
                 ],
                 "report_date": report_date,
