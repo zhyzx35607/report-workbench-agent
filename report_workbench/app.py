@@ -65,7 +65,7 @@ class WeeklyBriefSlideExport(BaseModel):
 class PresentationSection(BaseModel):
     id: str = Field(min_length=1, max_length=80)
     included: bool = True
-    slide_title: str = Field(min_length=1, max_length=200)
+    slide_title: str = Field(max_length=200)
     layout: Literal["standard", "compact", "table"] = "standard"
 
 
@@ -78,7 +78,7 @@ class PresentationExport(BaseModel):
     include_title: bool = True
     include_findings: bool = True
     filters: str = Field(default="", max_length=2000)
-    deck_title: str | None = Field(default=None, min_length=1, max_length=200)
+    deck_title: str | None = Field(default=None, max_length=200)
 
 
 class EmailDigestRequest(BaseModel):
@@ -1301,14 +1301,22 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             raise HTTPException(409, "只有完成的报告可以制作演示文稿")
         return job
 
+    def presentation_sources(job: dict) -> list[dict]:
+        """Keep stable source fingerprints with the names shown in deck notes."""
+        return [
+            {
+                "name": source.get("name", "Source"),
+                "kind": source.get("kind", ""),
+                "sha256": source.get("sha256", ""),
+            }
+            for source in job.get("sources", [])
+        ]
+
     @app.get("/api/jobs/{job_id}/presentation")
     def presentation(job_id: str, x_workspace_id: str | None = Header(default=None)):
         job = presentation_report(job_id, normalize_workspace(x_workspace_id))
         report_date = job["created_at"][:10]
-        sources = [
-            {"name": source.get("name", "Source"), "kind": source.get("kind", "")}
-            for source in job.get("sources", [])
-        ]
+        sources = presentation_sources(job)
         charts = [
             {"id": spec["id"], "kind": spec["kind"], "title": spec["title"],
              "native": spec["kind"] in {"bar", "line", "grouped-bar"}}
@@ -1392,10 +1400,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 spec["title"] = body.chart_titles.get(chart_id, "").strip() or spec["title"]
                 ordered_charts.append(spec)
 
-        sources = [
-            {"name": source.get("name", "Source"), "kind": source.get("kind", "")}
-            for source in job.get("sources", [])
-        ]
+        sources = presentation_sources(job)
         report_date = job["created_at"][:10]
         deck_title = (body.deck_title or "").strip() or job["title"]
         slide_titles = {
