@@ -3,12 +3,12 @@ from __future__ import annotations
 import html
 import math
 import re
+from collections.abc import Mapping, Sequence
+from email.headerregistry import Address
 from email.message import EmailMessage
 from email.policy import SMTP
-from email.headerregistry import Address
-from typing import Any, Mapping, Sequence
+from typing import Any
 from urllib.parse import urlsplit
-
 
 DEFAULT_SECTIONS = ("summary", "kpis", "chart", "sources", "report_link")
 THEMES = {
@@ -212,7 +212,7 @@ def _section_html(
                 if detail else ""
             )
             cards.append(
-                '<td style="padding:12px 14px;background:' + soft + ';border-radius:6px;vertical-align:top">'
+                '<td class="digest-kpi-card" style="padding:12px 14px;background:' + soft + ';border-radius:6px;vertical-align:top">'
                 f'<div style="font-size:12px;color:#53636c">{html.escape(label)}</div>'
                 f'<strong style="display:block;margin-top:5px;color:{ink};font-size:20px">{html.escape(value)}</strong>'
                 f'{detail_html}</td>'
@@ -308,7 +308,7 @@ def render_digest(
 ) -> dict[str, str | bytes | tuple[str, ...]]:
     """Render responsive email alternatives and an RFC 5322 ``.eml`` message."""
     if not isinstance(report, Mapping):
-        raise ValueError("report must be a mapping")
+        raise TypeError("report must be a mapping")
     if theme not in THEMES:
         raise ValueError(f"Unknown theme: {theme}")
     selected = tuple(dict.fromkeys(section for section in sections if section in {
@@ -332,7 +332,7 @@ def render_digest(
 </td></tr>{chunks}
 <tr><td style="padding:14px 24px;background:#f8fafb;color:#66757c;font-size:12px">Prepared as an executive report digest.</td></tr>
 </table></td></tr></table>
-<style>@media only screen and (max-width:600px) {{ table[role="presentation"] {{ width:100% !important; }} td {{ box-sizing:border-box; }} }}</style>
+<style>@media only screen and (max-width:600px) {{ table[role="presentation"] {{ width:100% !important; }} td {{ box-sizing:border-box; }} td.digest-kpi-card {{ display:block !important;width:100% !important;margin:0 0 8px !important; }} }}</style>
 </body></html>'''
     plain_text = "\n\n".join([title, *plain_parts]).strip()
 

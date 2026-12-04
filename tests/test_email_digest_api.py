@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+import time
 from email import policy
 from email.parser import BytesParser
 from pathlib import Path
-import time
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -115,3 +115,33 @@ def test_weekly_brief_digest_persists_previews_and_exports_eml(tmp_path, monkeyp
         monkeypatch.setenv("REPORT_SMTP_PORT", "70000")
         invalid_port = client.post("/api/email-digest/send", headers=headers, json=digest_request)
         assert invalid_port.status_code == 503
+
+        sent_messages = []
+
+        class SMTPStub:
+            def __init__(self, host, port, timeout):
+                assert (host, port, timeout) == ("localhost", 587, 10)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def starttls(self, context):
+                assert context is not None
+
+            def send_message(self, message, to_addrs):
+                sent_messages.append((message, to_addrs))
+                return {}
+
+        monkeypatch.setenv("REPORT_SMTP_PORT", "587")
+        monkeypatch.setattr("report_workbench.app.smtplib.SMTP", SMTPStub)
+        send_payload = {**digest_request, "recipients": ["owner@example.org"]}
+        sent = client.post("/api/email-digest/send", headers=headers, json=send_payload)
+        assert sent.status_code == 200, sent.text
+        assert sent.json() == {"status": "sent", "recipient_count": 1}
+        delivered_message, delivered_recipients = sent_messages[0]
+        assert delivered_recipients == ["owner@example.org"]
+        assert delivered_message.get("X-Report-Workbench-Scheduled-At") == payload["scheduled_at"]
+        assert delivered_message.is_multipart()
