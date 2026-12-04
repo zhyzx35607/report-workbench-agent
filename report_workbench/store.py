@@ -46,6 +46,10 @@ class Store:
                 id TEXT PRIMARY KEY, workspace TEXT NOT NULL, title TEXT NOT NULL,
                 payload TEXT NOT NULL, created_at TEXT NOT NULL)''')
             conn.execute('CREATE INDEX IF NOT EXISTS weekly_briefs_workspace ON weekly_briefs(workspace, created_at)')
+            conn.execute('''CREATE TABLE IF NOT EXISTS report_templates (
+                id TEXT PRIMARY KEY, workspace TEXT NOT NULL, payload TEXT NOT NULL,
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL)''')
+            conn.execute('CREATE INDEX IF NOT EXISTS report_templates_workspace ON report_templates(workspace, updated_at)')
             conn.execute("UPDATE jobs SET status='cancelled', stage='服务重启，任务已中止', updated_at=? WHERE status IN ('queued','running')", (now(),))
 
     @contextmanager
@@ -123,6 +127,48 @@ class Store:
         fields["updated_at"] = now()
         with self.connect() as conn:
             conn.execute(f"UPDATE jobs SET {','.join(k + '=?' for k in fields)} WHERE id=? AND status NOT IN ('completed','failed','cancelled')", (*fields.values(), job_id))
+
+    def save_report_template(self, template_id, workspace, payload):
+        timestamp = now()
+        with self.connect() as conn:
+            conn.execute('INSERT INTO report_templates VALUES (?,?,?,?,?)',
+                         (template_id, workspace, json.dumps(payload, ensure_ascii=False), timestamp, timestamp))
+
+    def report_template(self, template_id, workspace):
+        with self.connect() as conn:
+            row = conn.execute('SELECT payload FROM report_templates WHERE id=? AND workspace=?',
+                               (template_id, workspace)).fetchone()
+        return json.loads(row['payload']) if row else None
+
+    def report_templates(self, workspace):
+        with self.connect() as conn:
+            rows = conn.execute('SELECT payload FROM report_templates WHERE workspace=? ORDER BY updated_at DESC',
+                                (workspace,)).fetchall()
+        return [json.loads(row['payload']) for row in rows]
+
+    def update_report_template(self, template_id, workspace, payload):
+        with self.connect() as conn:
+            cursor = conn.execute('UPDATE report_templates SET payload=?,updated_at=? WHERE id=? AND workspace=?',
+                                  (json.dumps(payload, ensure_ascii=False), now(), template_id, workspace))
+        return cursor.rowcount == 1
+
+    def create_template_report(self, report_id, workspace, title, markdown, template_id):
+        timestamp = now()
+        with self.connect() as conn:
+            conn.execute('''INSERT INTO jobs(
+                id,workspace,title,mode,status,stage,progress,sources,markdown,error,
+                created_at,updated_at,template,batch_id,trace,evidence,faithfulness,dependencies,attempt,retry_of
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''', (
+                report_id, workspace, title, 'rules', 'completed', '报告已保存', 100, '[]', markdown, '',
+                timestamp, timestamp, f'report-template:{template_id}', None, '[]', '[]', 'null', '[]', 0, None,
+            ))
+
+    def update_completed_report(self, report_id, workspace, title, markdown):
+        with self.connect() as conn:
+            cursor = conn.execute('''UPDATE jobs SET title=?,markdown=?,updated_at=?
+                WHERE id=? AND workspace=? AND status='completed' ''',
+                                  (title, markdown, now(), report_id, workspace))
+        return cursor.rowcount == 1
 
     def save_budget_variance(self, report_id, workspace, payload):
         timestamp = now()

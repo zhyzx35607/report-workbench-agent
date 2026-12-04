@@ -10,7 +10,7 @@
 <aside class="sidebar">
   <a class="brand" href="/" aria-label="纸页报告工作台"><span class="mark">▤</span><div>纸页<small>REPORT WORKBENCH</small></div></a>
   <button id="new-report" class="button secondary wide">＋ 新建报告</button>
-  <nav class="primary-nav" aria-label="工作台导航"><a href="#client-packs">Client Packs</a></nav>
+  <nav class="primary-nav" aria-label="工作台导航"><a href="#client-packs">Client Packs</a><a href="#report-templates">报告模板</a></nav>
   <nav class="workflow-nav" aria-label="分析工作流"><a href="#variance-brief">Variance Brief</a><a href="#budget-variance">预算与实际</a><a href="#weekly-brief">每周简报</a><a href="#scenario-forecast">情景预测</a></nav>
   <div class="history-label">最近报告 <button id="refresh" title="刷新历史" aria-label="刷新历史">↻</button></div>
   <div id="history" class="history"></div>
@@ -198,6 +198,11 @@
       <iframe id="scenario-preview" title="KPI 情景预测 HTML 报告预览" sandbox="" hidden></iframe>
     </div>
   </section>
+  <section id="report-templates" class="card report-templates">
+    <div class="section-title"><div><h2>报告模板</h2><p class="template-gallery-copy">选择模板并填写字段，生成一份可独立编辑的报告。</p></div><div class="template-gallery-actions"><label class="button secondary template-import-button">导入 JSON<input id="template-import-file" type="file" accept=".json,application/json" hidden></label><button id="template-refresh" class="button secondary" type="button">刷新</button></div></div>
+    <p id="template-gallery-status" class="template-status" role="status"></p>
+    <div id="template-gallery" class="template-gallery"><p class="hint">正在读取模板…</p></div>
+  </section>
   <section id="editor" class="card editor">
     <div class="section-title"><h2><span>01</span> 准备资料</h2><span class="hint">文本 UTF-8 · 单个 1 MiB · 合计 4 MiB · 最多 8 份</span></div>
     <div class="title-row"><label>报告标题<input id="title" maxlength="120" value="本周学习投入分析" placeholder="为这份报告起个名字"></label><label>生成方式<select id="mode"><option value="rules">规则模式 · 无需 API Key</option><option value="agent" disabled>报告 Agent · 尚未配置模型</option><option value="model" disabled>直接模型解读 · 尚未配置</option></select></label></div>
@@ -213,16 +218,49 @@
   </section>
   <section id="batch-panel" class="card" hidden><div class="section-title"><h2>批次进度 <span id="batch-status"></span></h2><button id="export-batch" class="button secondary" disabled>下载完成报告 ZIP</button></div><h3 id="batch-title"></h3><div id="batch-jobs" class="batch-jobs"></div></section>
   <section class="card result">
-    <div class="section-title"><h2><span>02</span> 报告与证据</h2><div class="exports"><button id="export-md" disabled>↓ Markdown</button><button id="export-html" disabled>↓ HTML</button><button id="export-pptx" title="选择章节与图表，整理成可编辑演示文稿" disabled>制作演示文稿</button><button id="print" disabled>打印预览</button><button id="retry" hidden>重试报告</button></div></div>
+    <div class="section-title"><h2><span>02</span> 报告与证据</h2><div class="exports"><button id="save-report-template" disabled>保存为模板</button><button id="export-md" disabled>↓ Markdown</button><button id="export-html" disabled>↓ HTML</button><button id="export-pptx" title="选择章节与图表，整理成可编辑演示文稿" disabled>制作演示文稿</button><button id="print" disabled>打印预览</button><button id="retry" hidden>重试报告</button></div></div>
     <div id="progress-panel" hidden><div class="progress-label"><span id="stage">等待生成</span><button id="cancel" class="danger">取消任务</button></div><progress id="progress" max="100" value="0"></progress></div>
     <details id="agent-trace" hidden open><summary>Agent 执行步骤 <small>仅动作与结果摘要，不保存隐藏思维</small></summary><button id="export-trace" class="button secondary">导出公开轨迹 JSON</button><ol id="trace-list"></ol></details>
     <div id="result-empty"><span>▧</span><h3>你的第一份报告，从一份资料开始</h3><p>完成后，你会看到输入来源、统计证据、生成方式与完整报告。</p></div>
     <div id="result-meta" hidden></div>
+    <details id="report-editor" class="report-editor" hidden>
+      <summary>编辑报告 Markdown</summary>
+      <label for="report-markdown-editor">报告内容</label>
+      <textarea id="report-markdown-editor" rows="18" spellcheck="false"></textarea>
+      <div class="report-editor-actions"><button id="save-report-edits" class="button secondary" type="button">保存编辑</button><span id="report-editor-status" role="status"></span></div>
+    </details>
     <details id="claim-panel" hidden><summary>模型数值核验 <span id="claim-count"></span></summary><ul id="claim-list"></ul></details>
     <div class="chart-toolbar" id="chart-toolbar" hidden><label>图表主题<select id="chart-theme"><option value="light">浅色</option><option value="dark">深色</option></select></label><button id="load-charts" class="button secondary">列出可导出的 SVG</button><label>独立图表<select id="chart-choice" disabled><option value="">选择图表</option></select></label><button id="export-svg" class="button secondary" disabled>下载 SVG</button></div>
     <iframe id="preview" title="报告预览" sandbox="" hidden></iframe>
     <div id="failure" role="status" hidden></div>
   </section>
+  <dialog id="template-save-dialog" class="template-dialog">
+    <form method="dialog" class="presentation-heading"><div><h2 id="template-save-heading">保存为可复用模板</h2><p id="template-source-title"></p></div><button class="presentation-close" aria-label="关闭">×</button></form>
+    <div class="template-save-fields">
+      <label>模板名称<input id="template-name" maxlength="120" placeholder="例如：月度客户进展报告"></label>
+      <fieldset id="template-section-picker" class="template-section-picker"><legend>包含的章节</legend><div id="template-section-list"></div></fieldset>
+      <div id="template-edit-sections" class="template-edit-sections" hidden></div>
+      <p id="template-instructions" class="template-instructions">模板仅保存选中的章节和填入字段，不复制原报告附件、客户数据或分析输出。定义字段后，可在 Markdown 中插入标记，相同标记可重复出现。</p>
+      <div class="template-field-builder">
+        <label>字段名称<input id="template-field-name" maxlength="40" placeholder="client"></label>
+        <label>表单标签<input id="template-field-label" maxlength="100" placeholder="客户名称"></label>
+        <label>类型<select id="template-field-type"><option value="text">文本</option><option value="date">日期</option><option value="choice">选项</option></select></label>
+        <label class="template-field-required"><input id="template-field-required" type="checkbox" checked> 必填</label>
+        <label id="template-field-options-wrap" hidden>选项（逗号分隔）<input id="template-field-options" maxlength="500" placeholder="计划中,进行中,已完成"></label>
+        <button id="template-add-field" class="button secondary" type="button">添加字段</button>
+      </div>
+      <ul id="template-field-list" class="template-field-list"></ul>
+      <label id="template-source-label" class="template-source-label">模板 Markdown<textarea id="template-source-markdown" rows="14" spellcheck="false"></textarea></label>
+    </div>
+    <p id="template-save-status" class="template-status" role="status"></p>
+    <div class="template-dialog-actions"><button id="template-save-cancel" class="button secondary" type="button">取消</button><button id="template-save-submit" class="button primary" type="button">保存模板</button></div>
+  </dialog>
+  <dialog id="template-create-dialog" class="template-dialog">
+    <form method="dialog" class="presentation-heading"><div><h2 id="template-create-heading">新建报告</h2><p id="template-create-description"></p></div><button class="presentation-close" aria-label="关闭">×</button></form>
+    <div class="template-create-layout"><div class="template-create-form"><label>报告标题<input id="template-report-title" maxlength="120"></label><div id="template-value-fields"></div></div><section class="template-live-preview"><div class="presentation-preview-heading"><h3>填写预览</h3><span id="template-preview-state"></span></div><pre id="template-preview-markdown"></pre></section></div>
+    <p id="template-create-status" class="template-status" role="status"></p>
+    <div class="template-dialog-actions"><button id="template-create-cancel" class="button secondary" type="button">取消</button><button id="template-create-submit" class="button primary" type="button">创建报告</button></div>
+  </dialog>
   <dialog id="presentation-dialog" class="presentation-dialog">
     <form method="dialog" class="presentation-heading"><div><h2>制作演示文稿</h2><p id="presentation-report-title"></p></div><button class="presentation-close" aria-label="关闭">×</button></form>
     <div class="presentation-settings"><label>演示文稿标题<input id="presentation-title" maxlength="200"></label><label>报告日期<input id="presentation-date" readonly></label><label class="presentation-filters">筛选条件与会议上下文<textarea id="presentation-filters" rows="2" maxlength="2000" placeholder="写入演讲者备注，例如范围、日期或所用筛选条件"></textarea></label></div>

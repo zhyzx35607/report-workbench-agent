@@ -33,6 +33,10 @@ from report_workbench_agent.budget_variance import calculate_variance, inspect_c
 from report_workbench_agent.scenario_forecast import build_forecast, inspect_timeseries_csv
 from report_workbench_agent.variance_brief import build_variance_brief, with_commentary
 from report_workbench_agent.slide_export import export_pptx
+from report_workbench_agent.report_templates import (
+    built_in_templates, capture_sections, create_template, export_template,
+    import_template, render_template, validate_template,
+)
 
 from . import agent, engine
 from .charts import chart_specs, compare_reports, render_charts, render_svg
@@ -84,6 +88,37 @@ class EmailDigestRequest(BaseModel):
     theme: str = "evergreen"
     recipients: list[str] = Field(default_factory=list)
     scheduled_at: str | None = None
+
+
+class SaveReportTemplate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    report_id: str
+    markdown: str | None = Field(default=None, max_length=30000)
+    sections: list[str] = Field(min_length=1, max_length=40)
+    fields: list[dict[str, object]] = Field(default_factory=list, max_length=40)
+
+
+class ReportTemplateUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    sections: list[dict[str, object]] = Field(min_length=1, max_length=40)
+    fields: list[dict[str, object]] = Field(default_factory=list, max_length=40)
+
+
+class TemplateValues(BaseModel):
+    values: dict[str, str] = Field(default_factory=dict)
+
+
+class NewTemplateReport(TemplateValues):
+    title: str = Field(min_length=1, max_length=120)
+
+
+class ImportReportTemplate(BaseModel):
+    template: dict[str, object]
+
+
+class EditSavedReport(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    markdown: str = Field(min_length=1, max_length=30000)
 
 
 async def read_variance_csv(file: UploadFile):
@@ -447,6 +482,22 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if job is None:
             raise HTTPException(404, "找不到该工作区的报告")
         return job
+
+    def built_in_report_templates():
+        ids = {
+            "Client project status": "builtin-client-project-status",
+            "Client KPI review": "builtin-client-kpi-review",
+        }
+        return [{**template, "id": ids[template["name"]], "built_in": True}
+                for template in built_in_templates()]
+
+    def report_template(template_id: str, workspace: str):
+        template = next((item for item in built_in_report_templates() if item["id"] == template_id), None)
+        if template is None:
+            template = app.state.store.report_template(template_id, workspace)
+        if template is None:
+            raise HTTPException(404, "找不到该工作区的报告模板")
+        return template
 
     def resolve_digest_report(report_id: str, report_type: str, workspace: str, request: Request):
         if report_type == "weekly_brief":
@@ -1006,6 +1057,123 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.get("/api/jobs")
     def history(x_workspace_id: str | None = Header(default=None)):
         return app.state.store.history(normalize_workspace(x_workspace_id))
+
+    @app.get("/api/report-templates")
+    def list_report_templates(x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        return built_in_report_templates() + app.state.store.report_templates(workspace)
+
+    @app.post("/api/report-templates", status_code=201)
+    def save_report_template(body: SaveReportTemplate, x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        source = owned(body.report_id, workspace)
+        if source["status"] != "completed":
+            raise HTTPException(409, "只有已完成的报告可以保存为模板")
+        source_markdown = body.markdown if body.markdown is not None else source["markdown"]
+        try:
+            sections = capture_sections(source_markdown, body.sections)
+            template = create_template(body.name, sections, body.fields)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        section_text = "\n".join(section["markdown"] for section in sections)
+        for field in template["fields"]:
+            marker = "{{field:" + field["name"] + "}}"
+            if marker not in section_text:
+                raise HTTPException(422, f"字段 {field['label']} 尚未插入所选章节")
+        template.update({"id": str(uuid4()), "built_in": False})
+        app.state.store.save_report_template(template["id"], workspace, template)
+        return template
+
+    @app.post("/api/report-templates/import", status_code=201)
+    def import_report_template(body: ImportReportTemplate,
+                               x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        try:
+            template = import_template(json.dumps(body.template, ensure_ascii=False))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        template.update({"id": str(uuid4()), "built_in": False})
+        app.state.store.save_report_template(template["id"], workspace, template)
+        return template
+
+    @app.get("/api/report-templates/{template_id}/export")
+    def export_report_template(template_id: str, x_workspace_id: str | None = Header(default=None)):
+        template = report_template(template_id, normalize_workspace(x_workspace_id))
+        content = export_template(template)
+        return Response(content, media_type="application/json; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="report-template.json"',
+                                 "X-Content-Type-Options": "nosniff"})
+
+    @app.get("/api/report-templates/{template_id}")
+    def get_report_template(template_id: str, x_workspace_id: str | None = Header(default=None)):
+        return report_template(template_id, normalize_workspace(x_workspace_id))
+
+    @app.put("/api/report-templates/{template_id}")
+    def update_report_template(template_id: str, body: ReportTemplateUpdate,
+                               x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        current = report_template(template_id, workspace)
+        if current.get("built_in"):
+            raise HTTPException(409, "内置模板不能直接修改")
+        try:
+            updated = validate_template(body.model_dump())
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        updated.update({"id": template_id, "built_in": False})
+        if not app.state.store.update_report_template(template_id, workspace, updated):
+            raise HTTPException(404, "找不到该工作区的报告模板")
+        return updated
+
+    @app.post("/api/report-templates/{template_id}/preview")
+    def preview_report_template(template_id: str, body: TemplateValues,
+                               x_workspace_id: str | None = Header(default=None)):
+        template = report_template(template_id, normalize_workspace(x_workspace_id))
+        try:
+            return render_template(template, body.values)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/report-templates/{template_id}/reports", status_code=201)
+    def create_report_from_template(template_id: str, body: NewTemplateReport,
+                                    x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        template = report_template(template_id, workspace)
+        if not body.title.strip():
+            raise HTTPException(422, "请填写报告标题")
+        try:
+            rendered = render_template(template, body.values)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if rendered["missing"]:
+            missing = ", ".join(field["label"] for field in rendered["missing"])
+            raise HTTPException(422, f"请填写必填字段：{missing}")
+        report_id = str(uuid4())
+        app.state.store.create_template_report(report_id, workspace, body.title.strip(),
+                                               rendered["markdown"], template_id)
+        return {"id": report_id}
+
+    @app.get("/api/jobs/{job_id}/template-sections")
+    def get_template_sections(job_id: str, x_workspace_id: str | None = Header(default=None)):
+        job = owned(job_id, normalize_workspace(x_workspace_id))
+        if job["status"] != "completed":
+            raise HTTPException(409, "只有已完成的报告可以保存为模板")
+        try:
+            return capture_sections(job["markdown"])
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.patch("/api/jobs/{job_id}")
+    def edit_saved_report(job_id: str, body: EditSavedReport,
+                          x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        job = owned(job_id, workspace)
+        if job["status"] != "completed":
+            raise HTTPException(409, "只有已完成的报告可以编辑")
+        if not body.title.strip() or not body.markdown.strip():
+            raise HTTPException(422, "报告标题和 Markdown 内容不能为空")
+        if not app.state.store.update_completed_report(job_id, workspace, body.title.strip(), body.markdown):
+            raise HTTPException(409, "报告状态已变化，请重新打开后再保存")
+        return owned(job_id, workspace)
 
     @app.get("/api/email-digest/reports")
     def email_digest_reports(x_workspace_id: str | None = Header(default=None)):

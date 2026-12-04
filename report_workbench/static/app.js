@@ -3,6 +3,7 @@ const $ = id => document.getElementById(id);
 let workspace = localStorage.getItem("report-workspace") || crypto.randomUUID();
 localStorage.setItem("report-workspace", workspace);
 let sources = [], activeId = null, stream = null, activeJob = null;
+let reportEditorSourceId = null, reportEditorDirty = false;
 let selectionVersion = 0, historyVersion = 0;
 let activeBatchId = null, batchVersion = 0, batchHistoryVersion = 0, compareVersion = 0;
 let presentationReport = null, presentationRequestVersion = 0;
@@ -84,12 +85,21 @@ async function refreshHistory() {
   refreshDigestReports().catch(error=>{$("digest-status").textContent=error.message;});
 }
 function renderJob(job) {
+  const newReport = job.id !== reportEditorSourceId;
+  if (newReport) {
+    reportEditorSourceId = job.id;
+    reportEditorDirty = false;
+    $('report-markdown-editor').value = job.markdown || '';
+  }
   activeJob=job;
   const running=["queued","running"].includes(job.status), done=job.status==="completed";
   $("progress-panel").hidden=false;$("progress").value=job.progress;$("stage").textContent=job.stage;$("cancel").hidden=!running;
   $("generate").disabled=running;$("result-empty").hidden=true;
   $("result-meta").hidden=!done;
   $("result-meta").textContent=`${job.title} · ${modeNames[job.mode]} · ${job.sources.length} 份输入 · ${new Date(job.created_at).toLocaleString("zh-CN")}`;
+  $('report-editor').hidden = !done;
+  $('save-report-template').disabled = !done;
+  if (!reportEditorDirty && job.markdown !== undefined) $('report-markdown-editor').value = job.markdown;
   $("agent-trace").hidden=job.mode!=="agent";$("trace-list").replaceChildren();
   (job.trace||[]).forEach(entry=>{const li=document.createElement("li");li.dataset.status=entry.status;const round=document.createElement("span");round.textContent=`第 ${entry.round} 轮`;const summary=document.createElement("span");summary.textContent=entry.summary+(entry.arguments?' · 参数 '+JSON.stringify(entry.arguments):'')+(entry.duration_ms!==undefined?` · ${entry.duration_ms} ms`:'')+(entry.kind==='model'&&entry.status==='completed'?' · tokens '+(entry.usage?JSON.stringify(entry.usage):'未提供'):'');li.append(round,summary);$("trace-list").append(li);});
   $("failure").hidden=done||running;$("failure").textContent=job.status==="cancelled"?"任务已取消，没有保存不完整报告。":job.error||"";
@@ -114,7 +124,7 @@ async function selectJob(id) {
   const version = ++selectionVersion, requestedWorkspace = workspace;
   const current = () => version === selectionVersion && activeId === id && requestedWorkspace === workspace;
   activeId=id;notice();if(stream){stream.close();stream=null;}
-  activeJob=null;["preview","result-meta","cancel","progress-panel","agent-trace","failure"].forEach(panel=>$(panel).hidden=true);
+  activeJob=null;reportEditorDirty=false;["preview","result-meta","cancel","progress-panel","agent-trace","failure","report-editor"].forEach(panel=>$(panel).hidden=true);
   ["export-md","export-html","export-pptx","print"].forEach(button=>$(button).disabled=true);
   try {
     const job=await(await api(`/api/jobs/${id}`)).json();
@@ -323,13 +333,14 @@ $("print").onclick=()=>{if(activeJob?.id===activeId && activeJob?.status==="comp
 function resetEditor() {
   selectionVersion++;
   batchVersion++;activeBatchId=null;compareVersion++;$('batch-panel').hidden=true;$('comparison').hidden=true;
-  if(stream){stream.close();stream=null;}activeId=null;activeJob=null;sources=[];renderSources();notice();
+  if(stream){stream.close();stream=null;}activeId=null;activeJob=null;reportEditorSourceId=null;reportEditorDirty=false;sources=[];renderSources();notice();
   $("generate").disabled=false;$("progress-panel").hidden=true;$("result-empty").hidden=false;$("preview").hidden=true;$("failure").hidden=true;$("result-meta").hidden=true;$("agent-trace").hidden=true;
+  $('report-editor').hidden=true;$('save-report-template').disabled=true;
   ["export-md","export-html","export-pptx","print"].forEach(id=>$(id).disabled=true);$("title").focus();
 }
 $("new-report").onclick=()=>{resetEditor();refreshHistory().catch(e=>notice(e.message));};
 $("refresh").onclick=()=>{if(activeId)selectJob(activeId).catch(e=>notice(e.message));else refreshHistory().catch(e=>notice(e.message));};
-$("switch-workspace").onclick=()=>{workspace=crypto.randomUUID();localStorage.setItem("report-workspace",workspace);$("workspace-id").textContent=workspace.slice(0,8);resetEditor();$("history").replaceChildren();$('batch-history').replaceChildren();refreshHistory().catch(e=>notice(e.message));refreshBatches().catch(e=>notice(e.message));};
+$("switch-workspace").onclick=()=>{workspace=crypto.randomUUID();localStorage.setItem("report-workspace",workspace);$("workspace-id").textContent=workspace.slice(0,8);resetEditor();$("history").replaceChildren();$('batch-history').replaceChildren();refreshHistory().catch(e=>notice(e.message));refreshBatches().catch(e=>notice(e.message));refreshReportTemplates().catch(e=>setTemplateGalleryStatus(e.message));};
 
 async function refreshBatches() {
   const version=++batchHistoryVersion, owner=workspace;
@@ -1621,3 +1632,454 @@ function setDigestPreviewWidth(mobile) {
 }
 $('digest-view-desktop').onclick = () => setDigestPreviewWidth(false);
 $('digest-view-mobile').onclick = () => setDigestPreviewWidth(true);
+
+let reportTemplates = [];
+let templateSectionChoices = [];
+let templateFieldDefinitions = [];
+let selectedReportTemplate = null;
+let editingReportTemplateId = null;
+let activeTemplateSectionEditor = null;
+let templatePreviewVersion = 0;
+let templatePreviewTimer = null;
+
+function setTemplateGalleryStatus(message = '') {
+  $('template-gallery-status').textContent = message;
+}
+
+async function refreshReportTemplates() {
+  const response = await api('/api/report-templates');
+  reportTemplates = await response.json();
+  const gallery = $('template-gallery');
+  gallery.replaceChildren();
+  if (!reportTemplates.length) {
+    gallery.append(textNode('p', '还没有模板。打开一份已完成报告，选择“保存为模板”。', 'hint'));
+    return;
+  }
+  reportTemplates.forEach(template => {
+    const card = document.createElement('article');
+    card.className = 'template-card';
+    const heading = document.createElement('div');
+    heading.className = 'template-card-heading';
+    heading.append(textNode('h3', template.name));
+    if (template.built_in) heading.append(textNode('span', '内置', 'template-built-in'));
+    const details = textNode('p', `${(template.sections || []).length} 个章节 · ${(template.fields || []).length} 个填入字段`, 'template-card-meta');
+    const fieldLabels = (template.fields || []).map(field => field.label).join('、');
+    const fields = textNode('p', fieldLabels || '没有填入字段', 'template-card-fields');
+    const actions = document.createElement('div');
+    actions.className = 'template-card-actions';
+    const create = textNode('button', '新建报告', 'button primary');
+    create.type = 'button';
+    create.onclick = () => openTemplateCreate(template.id);
+    if (!template.built_in) {
+      const edit = textNode('button', '编辑', 'button secondary');
+      edit.type = 'button';
+      edit.onclick = () => openTemplateEditDialog(template.id);
+      actions.append(edit);
+    }
+    const exportButton = textNode('button', '导出 JSON', 'button secondary');
+    exportButton.type = 'button';
+    exportButton.onclick = () => exportReportTemplate(template.id, template.name);
+    actions.append(create, exportButton);
+    card.append(heading, details, fields, actions);
+    gallery.append(card);
+  });
+}
+
+function renderTemplateFields() {
+  const list = $('template-field-list');
+  list.replaceChildren();
+  templateFieldDefinitions.forEach((field, index) => {
+    const row = document.createElement('li');
+    row.className = 'template-field-row';
+    const summary = document.createElement('div');
+    summary.append(textNode('strong', field.label), textNode('code', `{{field:${field.name}}}`));
+    const typeLabel = field.type === 'date' ? '日期' : field.type === 'choice' ? `选项 · ${(field.choices || []).join('、')}` : '文本';
+    summary.append(textNode('small', `${typeLabel} · ${field.required ? '必填' : '选填'}`));
+    const controls = document.createElement('div');
+    controls.className = 'template-field-controls';
+    const insert = textNode('button', '插入标记', 'button secondary');
+    insert.type = 'button';
+    insert.onclick = () => insertTemplateToken(field.name);
+    const remove = textNode('button', '移除');
+    remove.type = 'button';
+    remove.onclick = () => {
+      templateFieldDefinitions.splice(index, 1);
+      renderTemplateFields();
+    };
+    controls.append(insert, remove);
+    row.append(summary, controls);
+    list.append(row);
+  });
+}
+
+function insertTemplateToken(name) {
+  const editor = editingReportTemplateId
+    ? (activeTemplateSectionEditor || $('template-edit-sections').querySelector('textarea'))
+    : $('template-source-markdown');
+  if (!editor) return;
+  const token = `{{field:${name}}}`;
+  const start = editor.selectionStart;
+  const end = editor.selectionEnd;
+  editor.setRangeText(token, start, end, 'end');
+  editor.focus();
+}
+
+async function openTemplateSaveDialog() {
+  if (!activeJob || activeJob.id !== activeId || activeJob.status !== 'completed') return;
+  const reportId = activeId;
+  editingReportTemplateId = null;
+  activeTemplateSectionEditor = null;
+  $('template-save-heading').textContent = '保存为可复用模板';
+  $('template-instructions').textContent = '模板仅保存选中的章节和填入字段，不复制原报告附件、客户数据或分析输出。定义字段后，可在 Markdown 中插入标记，相同标记可重复出现。';
+  $('template-section-picker').hidden = false;
+  $('template-edit-sections').hidden = true;
+  $('template-source-label').hidden = false;
+  $('template-save-status').textContent = '正在读取报告章节…';
+  $('template-name').value = `${activeJob.title} 模板`;
+  $('template-source-title').textContent = activeJob.title;
+  $('template-source-markdown').value = $('report-markdown-editor').value || activeJob.markdown || '';
+  templateFieldDefinitions = [];
+  $('template-field-name').value = '';
+  $('template-field-label').value = '';
+  $('template-field-options').value = '';
+  $('template-field-type').value = 'text';
+  $('template-field-required').checked = true;
+  $('template-field-options-wrap').hidden = true;
+  renderTemplateFields();
+  $('template-section-list').replaceChildren();
+  $('template-save-submit').disabled = true;
+  $('template-save-dialog').showModal();
+  try {
+    const result = await (await api(`/api/jobs/${encodeURIComponent(reportId)}/template-sections`)).json();
+    if (activeId !== reportId || activeJob?.id !== reportId) return;
+    templateSectionChoices = Array.isArray(result) ? result : result.sections || [];
+    if (!templateSectionChoices.length) {
+      $('template-section-list').append(textNode('p', '这份报告没有可选章节。', 'hint'));
+    } else {
+      templateSectionChoices.forEach(section => {
+        const label = document.createElement('label');
+        label.className = 'template-section-option';
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = false;
+        checkbox.value = section.id;
+        const title = document.createElement('span');
+        title.textContent = section.title;
+        label.append(checkbox, title);
+        $('template-section-list').append(label);
+      });
+    }
+    $('template-save-status').textContent = '';
+    $('template-save-submit').disabled = !templateSectionChoices.length;
+  } catch (error) {
+    $('template-save-status').textContent = error.message;
+  }
+}
+
+function addTemplateField() {
+  const name = $('template-field-name').value.trim();
+  const label = $('template-field-label').value.trim() || name;
+  const type = $('template-field-type').value;
+  const required = $('template-field-required').checked;
+  if (!/^[a-z][a-z0-9_]{0,39}$/.test(name)) throw new Error('字段名称需以小写字母开头，只能包含小写字母、数字和下划线，最多 40 个字符。');
+  if (!label) throw new Error('请填写表单标签。');
+  if (templateFieldDefinitions.some(field => field.name === name)) throw new Error('字段名称不能重复。');
+  const choices = type === 'choice' ? $('template-field-options').value.split(',').map(value => value.trim()).filter(Boolean) : [];
+  if (type === 'choice' && choices.length < 2) throw new Error('选项字段至少需要两个选项。');
+  templateFieldDefinitions.push({name, label, type, required, ...(type === 'choice' ? {choices} : {})});
+  $('template-field-name').value = '';
+  $('template-field-label').value = '';
+  $('template-field-options').value = '';
+  renderTemplateFields();
+}
+
+async function saveReportTemplate() {
+  const name = $('template-name').value.trim();
+  if (!name) throw new Error('请填写模板名称。');
+  let method = 'POST';
+  let path = '/api/report-templates';
+  let body;
+  if (editingReportTemplateId) {
+    const sections = [...$('template-edit-sections').querySelectorAll('.template-edit-section')].map(section => ({
+      id: section.dataset.sectionId,
+      title: section.querySelector('.template-edit-section-title').value.trim(),
+      markdown: section.querySelector('textarea').value,
+    }));
+    if (!sections.length) throw new Error('模板至少需要一个章节。');
+    if (sections.some(section => !section.title)) throw new Error('请为每个章节填写标题。');
+    const contents = sections.map(section => section.markdown).join('\n');
+    const missingTokens = templateFieldDefinitions.filter(field => !contents.includes(`{{field:${field.name}}}`));
+    if (missingTokens.length) throw new Error(`请在章节中插入字段标记：${missingTokens.map(field => `{{field:${field.name}}}`).join('、')}`);
+    method = 'PUT';
+    path = `/api/report-templates/${encodeURIComponent(editingReportTemplateId)}`;
+    body = {version: 1, name, sections, fields: templateFieldDefinitions};
+  } else {
+    const selectedSections = [...$('template-section-list').querySelectorAll('input:checked')].map(input => input.value);
+    const markdown = $('template-source-markdown').value;
+    if (!selectedSections.length) throw new Error('至少选择一个章节。');
+    const missingTokens = templateFieldDefinitions.filter(field => !markdown.includes(`{{field:${field.name}}}`));
+    if (missingTokens.length) throw new Error(`请在 Markdown 中插入字段标记：${missingTokens.map(field => `{{field:${field.name}}}`).join('、')}`);
+    body = {name, report_id: activeId, markdown, sections: selectedSections, fields: templateFieldDefinitions};
+  }
+  $('template-save-submit').disabled = true;
+  $('template-save-status').textContent = '正在保存模板…';
+  try {
+    await api(path, {
+      method,
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body),
+    });
+    $('template-save-dialog').close();
+    editingReportTemplateId = null;
+    setTemplateGalleryStatus('模板已保存。');
+    await refreshReportTemplates();
+  } finally {
+    $('template-save-submit').disabled = false;
+  }
+}
+
+async function openTemplateEditDialog(templateId) {
+  editingReportTemplateId = null;
+  activeTemplateSectionEditor = null;
+  $('template-save-submit').disabled = true;
+  $('template-save-status').textContent = '正在读取模板…';
+  $('template-save-dialog').showModal();
+  try {
+    const template = await (await api(`/api/report-templates/${encodeURIComponent(templateId)}`)).json();
+    if (template.built_in) throw new Error('内置模板不能直接修改。');
+    editingReportTemplateId = template.id;
+    activeTemplateSectionEditor = null;
+    $('template-save-heading').textContent = '编辑报告模板';
+    $('template-source-title').textContent = template.name;
+    $('template-name').value = template.name;
+    $('template-instructions').textContent = '调整字段和章节内容。填入报告已经保存为独立副本，模板后续改动不会覆盖它。';
+    $('template-section-picker').hidden = true;
+    $('template-source-label').hidden = true;
+    const sectionList = $('template-edit-sections');
+    sectionList.replaceChildren();
+    sectionList.hidden = false;
+    template.sections.forEach(section => {
+      const item = document.createElement('section');
+      item.className = 'template-edit-section';
+      item.dataset.sectionId = section.id;
+      const title = document.createElement('label');
+      title.append(textNode('span', '章节标题'));
+      const titleInput = document.createElement('input');
+      titleInput.className = 'template-edit-section-title';
+      titleInput.value = section.title;
+      title.append(titleInput);
+      const content = document.createElement('label');
+      content.append(textNode('span', '章节内容'));
+      const textarea = document.createElement('textarea');
+      textarea.rows = 8;
+      textarea.spellcheck = false;
+      textarea.value = section.markdown;
+      textarea.onfocus = () => { activeTemplateSectionEditor = textarea; };
+      content.append(textarea);
+      item.append(title, content);
+      sectionList.append(item);
+    });
+    templateFieldDefinitions = template.fields.map(field => ({...field, choices: [...(field.choices || [])]}));
+    renderTemplateFields();
+    $('template-save-submit').disabled = false;
+    $('template-save-status').textContent = '';
+  } catch (error) {
+    $('template-save-status').textContent = error.message;
+  }
+}
+
+function fieldValues(template) {
+  return Object.fromEntries((template.fields || []).map(field => [field.name, $(`template-value-${field.name}`)?.value || '']));
+}
+
+function missingTemplateFields(template, values) {
+  return (template.fields || []).filter(field => field.required && !String(values[field.name] || '').trim());
+}
+
+function renderTemplateValueFields(template) {
+  const container = $('template-value-fields');
+  container.replaceChildren();
+  (template.fields || []).forEach(field => {
+    const label = document.createElement('label');
+    label.className = 'template-value-field';
+    label.append(textNode('span', `${field.label}${field.required ? ' · 必填' : ''}`));
+    let input;
+    if (field.type === 'choice') {
+      input = document.createElement('select');
+      const placeholder = textNode('option', '选择一项');
+      placeholder.value = '';
+      input.append(placeholder);
+      (field.choices || field.options || []).forEach(choice => {
+        const option = textNode('option', choice);
+        option.value = choice;
+        input.append(option);
+      });
+    } else {
+      input = document.createElement('input');
+      input.type = field.type === 'date' ? 'date' : 'text';
+      if (field.type !== 'date') input.maxLength = 500;
+    }
+    input.value = field.default || '';
+    input.id = `template-value-${field.name}`;
+    input.dataset.field = field.name;
+    input.required = Boolean(field.required);
+    label.append(input);
+    container.append(label);
+  });
+}
+
+async function updateTemplatePreview() {
+  const template = selectedReportTemplate;
+  if (!template) return;
+  const version = ++templatePreviewVersion;
+  const owner = workspace;
+  const values = fieldValues(template);
+  const locallyMissing = missingTemplateFields(template, values);
+  $('template-create-submit').disabled = true;
+  $('template-preview-state').textContent = locallyMissing.length
+    ? `需要填写：${locallyMissing.map(field => field.label).join('、')}`
+    : '正在更新';
+  try {
+    const response = await api(`/api/report-templates/${encodeURIComponent(template.id)}/preview`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({values}),
+    });
+    const preview = await response.json();
+    if (owner !== workspace || version !== templatePreviewVersion || selectedReportTemplate?.id !== template.id) return;
+    $('template-preview-markdown').textContent = preview.markdown || '';
+    const missing = Array.isArray(preview.missing) ? preview.missing : locallyMissing.map(field => field.name);
+    const missingLabels = missing.map(field => {
+      if (typeof field === 'string') return field;
+      return field.label || field.name || String(field);
+    });
+    const hasMissing = missingLabels.length || locallyMissing.length;
+    $('template-preview-state').textContent = hasMissing
+      ? `需要填写：${locallyMissing.map(field => field.label).join('、') || missingLabels.join('、')}`
+      : '所有必填字段已填写';
+    $('template-create-submit').disabled = Boolean(hasMissing);
+  } catch (error) {
+    if (owner === workspace && version === templatePreviewVersion) {
+      $('template-preview-state').textContent = error.message;
+      $('template-create-submit').disabled = true;
+    }
+  }
+}
+
+async function openTemplateCreate(templateId) {
+  $('template-create-status').textContent = '';
+  $('template-preview-markdown').textContent = '';
+  $('template-create-submit').disabled = true;
+  $('template-create-dialog').showModal();
+  try {
+    selectedReportTemplate = await (await api(`/api/report-templates/${encodeURIComponent(templateId)}`)).json();
+    $('template-create-heading').textContent = `新建自「${selectedReportTemplate.name}」`;
+    $('template-create-description').textContent = `${selectedReportTemplate.sections.length} 个章节 · ${(selectedReportTemplate.fields || []).length} 个填入字段`;
+    $('template-report-title').value = selectedReportTemplate.name;
+    renderTemplateValueFields(selectedReportTemplate);
+    await updateTemplatePreview();
+  } catch (error) {
+    $('template-create-status').textContent = error.message;
+  }
+}
+
+function queueTemplatePreview() {
+  clearTimeout(templatePreviewTimer);
+  templatePreviewTimer = setTimeout(() => updateTemplatePreview(), 180);
+}
+
+async function createReportFromTemplate() {
+  const template = selectedReportTemplate;
+  if (!template) return;
+  const values = fieldValues(template);
+  const missing = missingTemplateFields(template, values);
+  const title = $('template-report-title').value.trim();
+  if (!title) throw new Error('请填写报告标题。');
+  if (missing.length) throw new Error(`请填写必填字段：${missing.map(field => field.label).join('、')}`);
+  $('template-create-submit').disabled = true;
+  $('template-create-status').textContent = '正在创建独立报告…';
+  try {
+    const response = await api(`/api/report-templates/${encodeURIComponent(template.id)}/reports`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({title, values}),
+    });
+    const report = await response.json();
+    $('template-create-dialog').close();
+    selectedReportTemplate = null;
+    await selectJob(report.id);
+    location.hash = '#editor';
+  } catch (error) {
+    $('template-create-status').textContent = error.message;
+    $('template-create-submit').disabled = false;
+  }
+}
+
+async function exportReportTemplate(id, name) {
+  try {
+    const response = await api(`/api/report-templates/${encodeURIComponent(id)}/export`);
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${name.replace(/[^\p{L}\p{N}_-]+/gu, '-') || 'report-template'}.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) {
+    setTemplateGalleryStatus(error.message);
+  }
+}
+
+$('template-refresh').onclick = () => refreshReportTemplates().catch(error => setTemplateGalleryStatus(error.message));
+$('template-import-file').onchange = async event => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  try {
+    const template = JSON.parse(await file.text());
+    await api('/api/report-templates/import', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({template}),
+    });
+    setTemplateGalleryStatus('模板已导入。');
+    await refreshReportTemplates();
+  } catch (error) {
+    setTemplateGalleryStatus(error instanceof SyntaxError ? '所选文件不是有效的 JSON。' : error.message);
+  }
+};
+$('save-report-template').onclick = () => openTemplateSaveDialog().catch(error => $('template-save-status').textContent = error.message);
+$('template-add-field').onclick = () => {
+  try { addTemplateField(); }
+  catch (error) { $('template-save-status').textContent = error.message; }
+};
+$('template-field-type').onchange = () => { $('template-field-options-wrap').hidden = $('template-field-type').value !== 'choice'; };
+$('template-save-submit').onclick = () => saveReportTemplate().catch(error => $('template-save-status').textContent = error.message);
+$('template-save-cancel').onclick = () => $('template-save-dialog').close();
+$('template-create-cancel').onclick = () => { selectedReportTemplate = null; $('template-create-dialog').close(); };
+$('template-create-submit').onclick = () => createReportFromTemplate();
+$('template-value-fields').oninput = queueTemplatePreview;
+$('template-value-fields').onchange = queueTemplatePreview;
+$('template-report-title').oninput = () => { if (selectedReportTemplate) $('template-create-submit').disabled = missingTemplateFields(selectedReportTemplate, fieldValues(selectedReportTemplate)).length > 0 || !$('template-report-title').value.trim(); };
+$('report-markdown-editor').oninput = () => {
+  reportEditorDirty = Boolean(activeJob && activeJob.id === activeId && $('report-markdown-editor').value !== (activeJob.markdown || ''));
+  $('report-editor-status').textContent = reportEditorDirty ? '有未保存编辑' : '';
+};
+$('save-report-edits').onclick = async () => {
+  if (!activeJob || activeJob.id !== activeId || activeJob.status !== 'completed') return;
+  const id = activeId, owner = workspace;
+  $('save-report-edits').disabled = true;
+  $('report-editor-status').textContent = '正在保存…';
+  try {
+    const response = await api(`/api/jobs/${encodeURIComponent(id)}`, {
+      method: 'PATCH', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({title: activeJob.title, markdown: $('report-markdown-editor').value}),
+    });
+    const updated = await response.json();
+    if (owner !== workspace || activeId !== id) return;
+    reportEditorDirty = false;
+    renderJob(updated);
+    $('report-editor-status').textContent = '报告已保存。';
+    $('preview').src = `/api/jobs/${encodeURIComponent(id)}/preview?workspace=${encodeURIComponent(workspace)}&revision=${Date.now()}`;
+    refreshHistory().catch(error => notice(error.message));
+  } catch (error) {
+    if (owner === workspace && activeId === id) $('report-editor-status').textContent = error.message;
+  } finally {
+    if (owner === workspace && activeId === id) $('save-report-edits').disabled = false;
+  }
+};
+refreshReportTemplates().catch(error => setTemplateGalleryStatus(error.message));
