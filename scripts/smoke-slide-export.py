@@ -484,13 +484,14 @@ def main() -> int:
                 expected["edited_section_title"],
                 "revenue",
                 "1650",
+                "Chart exported as an image",
             ]:
                 if value not in rendered_text:
                     raise RuntimeError(
                         f"LibreOffice-rendered PDF is missing expected content: {value}"
                     )
             print(
-                "Rendered PDF content inspected: edited title, editable table values, and deck title present"
+                "Rendered PDF content inspected: edited title, editable table values, deck title, and image-fallback label present"
             )
             print("Saved-report presentation export smoke: PASS")
             return 0
