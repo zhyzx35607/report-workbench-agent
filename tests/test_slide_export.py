@@ -74,3 +74,57 @@ def test_weekly_brief_api_downloads_powerpoint(tmp_path):
     assert 'filename="weekly-business-brief.pptx"' in response.headers["content-disposition"]
     with ZipFile(BytesIO(response.content)) as archive:
         assert "ppt/presentation.xml" in archive.namelist()
+
+
+def test_saved_report_export_preserves_escaped_table_pipes_and_duplicate_categories():
+    markdown = """# Regional sales
+## Regions
+| Region | Sales |
+| --- | ---: |
+| North\\|East | 10 |
+"""
+    charts = [{
+        "id": "repeated-regions",
+        "kind": "bar",
+        "title": "Sales by region",
+        "series": [
+            ("Actual", [{"row": "North", "value": 10}, {"row": "North", "value": 15}]),
+            ("Plan", [{"row": "North", "value": 20}, {"row": "North", "value": 30}]),
+        ],
+    }]
+
+    deck = export_pptx(markdown, "Regional sales", charts=charts)
+    chart_ns = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
+    drawing_ns = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main"}
+    with ZipFile(BytesIO(deck)) as archive:
+        names = archive.namelist()
+        slide_names = sorted(
+            name for name in names
+            if name.startswith("ppt/slides/slide") and name.endswith(".xml")
+        )
+        slides = [ET.fromstring(archive.read(name)) for name in slide_names]
+        table_values = {
+            node.text or ""
+            for slide in slides
+            for node in slide.findall(".//a:tbl//a:t", drawing_ns)
+        }
+        chart_name = next(
+            name for name in names
+            if name.startswith("ppt/charts/chart") and name.endswith(".xml")
+        )
+        chart = ET.fromstring(archive.read(chart_name))
+
+    series = chart.findall(".//c:ser", chart_ns)
+    assert "North|East" in table_values
+    assert len(series) == 2
+    for exported_series, expected_values in zip(series, (["10", "15"], ["20", "30"])):
+        categories = [
+            node.text or ""
+            for node in exported_series.findall(".//c:cat//c:pt/c:v", chart_ns)
+        ]
+        values = [
+            node.text or ""
+            for node in exported_series.findall(".//c:val//c:numCache/c:pt/c:v", chart_ns)
+        ]
+        assert categories == ["North", "North"]
+        assert values == expected_values
