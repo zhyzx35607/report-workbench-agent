@@ -121,6 +121,12 @@ class EditSavedReport(BaseModel):
     markdown: str = Field(min_length=1, max_length=30000)
 
 
+class EditionCompareRequest(BaseModel):
+    previous_id: str = Field(min_length=1, max_length=80)
+    current_id: str = Field(min_length=1, max_length=80)
+    section_matches: dict[str, str] = Field(default_factory=dict, max_length=80)
+
+
 async def read_variance_csv(file: UploadFile):
     filename = (file.filename or "").replace("\\", "/").split("/")[-1]
     if Path(filename).suffix.lower() != ".csv":
@@ -1053,6 +1059,46 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if not a['evidence'] or not b['evidence']:
             raise HTTPException(409, '旧版报告缺少指标快照，请重新生成后比较')
         return compare_reports(a, b)
+
+    def edition_comparison(body: EditionCompareRequest, workspace: str, request: Request):
+        if body.previous_id == body.current_id:
+            raise HTTPException(422, '请选择两份不同的报告版本')
+        previous = owned(body.previous_id, workspace)
+        current = owned(body.current_id, workspace)
+        if previous['status'] != 'completed' or current['status'] != 'completed':
+            raise HTTPException(409, '只能比较已完成的报告版本')
+        from report_workbench_agent.edition_compare import compare_reports as compare_editions
+
+        def comparison_report(job):
+            url = str(request.url_for('preview', job_id=job['id']).include_query_params(workspace=workspace))
+            return {'id': job['id'], 'title': job['title'], 'markdown': job['markdown'], 'url': url}
+
+        try:
+            previous_report = comparison_report(previous)
+            current_report = comparison_report(current)
+            result = compare_editions(previous_report, current_report, body.section_matches or None)
+            result.setdefault('previous_report', {key: previous_report[key] for key in ('id', 'title', 'url')})
+            result.setdefault('current_report', {key: current_report[key] for key in ('id', 'title', 'url')})
+            return result
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post('/api/edition-compare')
+    def compare_editions(body: EditionCompareRequest, request: Request,
+                         x_workspace_id: str | None = Header(default=None)):
+        return edition_comparison(body, normalize_workspace(x_workspace_id), request)
+
+    @app.post('/api/edition-compare/export')
+    def export_edition_comparison(body: EditionCompareRequest, request: Request,
+                                  x_workspace_id: str | None = Header(default=None)):
+        from report_workbench_agent.edition_compare import export_html as export_edition_html
+
+        result = edition_comparison(body, normalize_workspace(x_workspace_id), request)
+        content = export_edition_html(result)
+        filename = f'edition-comparison-{body.previous_id[:8]}-{body.current_id[:8]}.html'
+        return Response(content, media_type='text/html; charset=utf-8',
+                        headers={'Content-Disposition': f'attachment; filename="{filename}"',
+                                 'X-Content-Type-Options': 'nosniff'})
 
     @app.get("/api/jobs")
     def history(x_workspace_id: str | None = Header(default=None)):
