@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import csv
+import hashlib
 import html
 import io
 import json
@@ -45,6 +46,7 @@ from report_workbench_agent.chart_blocks import (
     render_chart_block_svg,
     validate_chart_block,
 )
+from report_workbench_agent.docx_import import convert_docx
 
 from . import agent, engine
 from .charts import chart_specs, compare_reports, render_charts, render_svg
@@ -54,6 +56,12 @@ from .store import Store
 
 STATIC = Path(__file__).parent / "static"
 TERMINAL = {"completed", "failed", "cancelled"}
+MAX_DOCX_BYTES = 6 * 1024 * 1024
+MAX_REPORT_IMAGE_BYTES = 4 * 1024 * 1024
+REPORT_IMAGE_TYPES = {
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+    ".gif": "image/gif", ".webp": "image/webp", ".bmp": "image/bmp",
+}
 
 
 class BudgetVarianceNotes(BaseModel):
@@ -380,8 +388,17 @@ def export_html(
 ) -> str:
     rendered = MarkdownIt("commonmark", {"html": False, "linkify": False}).enable("table").render(markdown)
     return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:">
 <title>{html.escape(title)}</title><style>body{{font-family:system-ui,sans-serif;max-width:960px;margin:48px auto;padding:0 24px;color:#172a35;line-height:1.75}}table{{border-collapse:collapse;width:100%;font-size:.88rem;display:block;overflow:auto}}td,th{{padding:8px 12px;border:1px solid #ccd8dc;text-align:left}}th{{background:#eef5f5}}pre{{white-space:pre-wrap}}code{{overflow-wrap:anywhere}}blockquote{{border-left:3px solid #2e8b85;padding-left:18px;color:#475d67}}.data-chart,.report-chart-block{{margin:20px 0;border:1px solid #dce6e1;padding:16px;border-radius:10px;break-inside:avoid}}.data-chart svg,.report-chart-block svg{{width:100%;height:auto}}figcaption{{font-size:12px;color:#61756c}}@media print{{body{{margin:0;max-width:none}}table{{font-size:9pt}}}}</style><article>{render_charts(evidence or [])}{rendered}{chart_blocks_html(chart_blocks)}</article></html>"""
+
+
+def inline_report_resources(markdown: str, report_id: str, workspace: str, resources: list[dict]) -> str:
+    for resource in resources:
+        path = f"/api/jobs/{report_id}/resources/{resource['id']}?workspace={workspace}"
+        image = base64.b64encode(resource["content"]).decode("ascii")
+        data_uri = f"data:{resource['media_type']};base64,{image}"
+        markdown = markdown.replace(f"]({path})", f"]({data_uri})")
+    return markdown
 
 
 def chart_blocks_markdown(blocks: list[dict] | None) -> str:
@@ -649,6 +666,91 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             message = "输入无效、为空或超过限制" if isinstance(exc, ValidationError) else str(exc)
             raise HTTPException(422, message) from exc
         return source.model_dump()
+
+    @app.post("/api/docx-import", status_code=201)
+    async def import_docx(file: UploadFile = File(...), x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        filename = (file.filename or "Word 报告.docx").replace("\\", "/").split("/")[-1]
+        if Path(filename).suffix.lower() != ".docx":
+            await file.close()
+            raise HTTPException(415, "请选择 DOCX 格式的 Word 文件")
+        raw = await file.read(MAX_DOCX_BYTES + 1)
+        await file.close()
+        if len(raw) > MAX_DOCX_BYTES:
+            raise HTTPException(413, "Word 文件不得超过 6 MiB")
+        try:
+            document = await asyncio.to_thread(convert_docx, raw)
+        except (ValueError, KeyError, TypeError) as exc:
+            raise HTTPException(422, f"无法读取 Word 文件：{exc}") from exc
+        markdown = document["markdown"]
+        if not markdown.strip():
+            raise HTTPException(422, "Word 文件中没有可导入的正文")
+        if len(markdown) > 30000:
+            raise HTTPException(422, "转换后的报告超过 30000 字符，请拆分文档后再导入")
+
+        report_id = str(uuid4())
+        resources = []
+        for index, image in enumerate(document["images"]):
+            resource_id = str(uuid4())
+            resource = {
+                "id": resource_id,
+                "filename": Path(image["filename"]).name or f"图片-{index + 1}",
+                "media_type": image["media_type"],
+                "content": image["content"],
+            }
+            resources.append(resource)
+            resource_url = f"/api/jobs/{report_id}/resources/{resource_id}?workspace={workspace}"
+            markdown = markdown.replace(f"](docx-image:{index})", f"]({resource_url})")
+
+        title = (document.get("title") or "").strip() or Path(filename).stem or "导入的 Word 报告"
+        title = title[:120]
+        source = {
+            "name": filename[:240], "kind": "docx", "bytes": len(raw),
+            "sha256": hashlib.sha256(raw).hexdigest(),
+        }
+        app.state.store.create_imported_report(
+            report_id, workspace, title, markdown, source, document["summary"], resources,
+        )
+        return {"id": report_id, "title": title, "summary": document["summary"]}
+
+    @app.get("/api/jobs/{job_id}/resources/{resource_id}")
+    def report_resource(job_id: str, resource_id: str, workspace: str = Query(...)):
+        workspace_id = normalize_workspace(workspace)
+        owned(job_id, workspace_id)
+        resource = app.state.store.report_resource(job_id, resource_id, workspace_id)
+        if resource is None:
+            raise HTTPException(404, "找不到该报告图片")
+        return Response(
+            resource["content"], media_type=resource["media_type"],
+            headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=3600"},
+        )
+
+    @app.post("/api/jobs/{job_id}/resources", status_code=201)
+    async def upload_report_image(
+        job_id: str, file: UploadFile = File(...), x_workspace_id: str | None = Header(default=None),
+    ):
+        workspace = normalize_workspace(x_workspace_id)
+        job = owned(job_id, workspace)
+        if job["status"] != "completed":
+            raise HTTPException(409, "只有已完成的报告可以插入图片")
+        filename = (file.filename or "").replace("\\", "/").split("/")[-1]
+        media_type = REPORT_IMAGE_TYPES.get(Path(filename).suffix.lower())
+        if media_type is None:
+            await file.close()
+            raise HTTPException(415, "支持 PNG、JPEG、GIF、WebP 与 BMP 图片")
+        raw = await file.read(MAX_REPORT_IMAGE_BYTES + 1)
+        await file.close()
+        if not raw:
+            raise HTTPException(422, "图片文件不能为空")
+        if len(raw) > MAX_REPORT_IMAGE_BYTES:
+            raise HTTPException(413, "图片文件不得超过 4 MiB")
+        resource = {
+            "id": str(uuid4()), "filename": filename[:240],
+            "media_type": media_type, "content": raw,
+        }
+        app.state.store.save_report_resource(job_id, workspace, resource)
+        resource_url = f"/api/jobs/{job_id}/resources/{resource['id']}?workspace={workspace}"
+        return {"id": resource["id"], "markdown": f"![新插入的图片]({resource_url})"}
 
     @app.post("/api/client-packs/columns")
     async def client_pack_columns(file: UploadFile = File(...)):
@@ -1664,14 +1766,19 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             content = export_pptx(markdown, job['title'], job['evidence'],
                                   charts=chart_blocks_for_presentation(job.get('chart_blocks', [])))
             return Response(content, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation", headers=headers)
-        return HTMLResponse(export_html(job['markdown'], job['title'], job['evidence'], job.get('chart_blocks', [])), headers=headers)
+        resources = app.state.store.report_resources(job_id, normalize_workspace(x_workspace_id))
+        markdown_with_images = inline_report_resources(job['markdown'], job_id, normalize_workspace(x_workspace_id), resources)
+        return HTMLResponse(export_html(markdown_with_images, job['title'], job['evidence'], job.get('chart_blocks', [])), headers=headers)
 
     @app.get("/api/jobs/{job_id}/preview")
     def preview(job_id: str, workspace: str = Query(...)):
-        job = owned(job_id, normalize_workspace(workspace))
+        workspace_id = normalize_workspace(workspace)
+        job = owned(job_id, workspace_id)
         if job['status'] != 'completed':
             raise HTTPException(409, "报告尚未完成")
-        return HTMLResponse(export_html(job['markdown'], job['title'], job['evidence'], job.get('chart_blocks', [])))
+        resources = app.state.store.report_resources(job_id, workspace_id)
+        markdown = inline_report_resources(job['markdown'], job_id, workspace_id, resources)
+        return HTMLResponse(export_html(markdown, job['title'], job['evidence'], job.get('chart_blocks', [])))
 
     @app.get("/")
     def index():

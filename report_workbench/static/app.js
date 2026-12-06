@@ -55,6 +55,31 @@ function renderSources() {
     chip.append(name, size, remove); $("sources").append(chip);
   });
 }
+function renderDocxImportSummary(job) {
+  const panel = $('docx-import-summary');
+  const summary = job.import_summary;
+  if (job.template !== 'docx-import' || !summary) {
+    panel.hidden = true;
+    panel.replaceChildren();
+    return;
+  }
+  panel.hidden = false;
+  const counts = [
+    ['标题', summary.headings], ['段落', summary.paragraphs], ['列表项', summary.list_items],
+    ['表格', summary.tables], ['图片', summary.images],
+  ].filter(([, value]) => Number.isFinite(value));
+  const countText = counts.map(([label, value]) => `${label} ${value}`).join('、');
+  panel.replaceChildren(
+    textNode('h3', 'Word 导入摘要'),
+    textNode('p', `已转换 ${countText || '文档正文'}。可在下方编辑区继续修改并保存。`),
+  );
+  if (Array.isArray(summary.limitations) && summary.limitations.length) {
+    panel.append(textNode('p', '以下复杂排版未保留'));
+    const list = document.createElement('ul');
+    summary.limitations.forEach(item => list.append(textNode('li', item)));
+    panel.append(list);
+  }
+}
 function addSource(source) {
   const bytes = text => new TextEncoder().encode(text).length;
   if (sources.length >= 8) throw new Error("最多添加 8 份资料");
@@ -71,6 +96,23 @@ $("files").onchange = async event => {
       addSource(await (await api("/api/uploads", {method:"POST", body:form})).json());
     }
   } catch (error) { notice(error.message); } finally { event.target.value = ""; }
+};
+$("docx-import-file").onchange = async event => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  try {
+    notice('正在导入 Word 报告…');
+    const form = new FormData();
+    form.append('file', file);
+    const result = await (await api('/api/docx-import', {method: 'POST', body: form})).json();
+    await selectJob(result.id);
+    $('result-meta').scrollIntoView({behavior: 'smooth', block: 'start'});
+    notice();
+  } catch (error) {
+    notice(error.message);
+  } finally {
+    event.target.value = '';
+  }
 };
 $("add-paste").onclick = () => { try {
   const kind = $("paste-kind").value;
@@ -120,6 +162,8 @@ function renderJob(job) {
   $("result-meta").hidden=!done;
   $("result-meta").textContent=`${job.title} · ${modeNames[job.mode]} · ${job.sources.length} 份输入 · ${new Date(job.created_at).toLocaleString("zh-CN")}`;
   $('report-editor').hidden = !done;
+  $('report-editor').open = job.template === 'docx-import';
+  renderDocxImportSummary(job);
   $('save-report-template').disabled = !done;
   if (!reportEditorDirty && job.markdown !== undefined) {
     $('report-markdown-editor').value = job.markdown;
@@ -2220,6 +2264,30 @@ $('template-value-fields').onchange = queueTemplatePreview;
 $('template-report-title').oninput = () => { if (selectedReportTemplate) $('template-create-submit').disabled = missingTemplateFields(selectedReportTemplate, fieldValues(selectedReportTemplate)).length > 0 || !$('template-report-title').value.trim(); };
 $('report-markdown-editor').oninput = () => {
   refreshReportEditorDirty();
+};
+$('report-image-file').onchange = async event => {
+  const file = event.target.files?.[0];
+  if (!file || !activeJob || activeJob.id !== activeId || activeJob.status !== 'completed') return;
+  const id = activeId, owner = workspace, editor = $('report-markdown-editor');
+  try {
+    $('report-editor-status').textContent = '正在上传图片…';
+    const form = new FormData();
+    form.append('file', file);
+    const result = await (await api(`/api/jobs/${encodeURIComponent(id)}/resources`, {method: 'POST', body: form})).json();
+    if (owner !== workspace || activeId !== id) return;
+    const focused = document.activeElement === editor;
+    const start = focused ? editor.selectionStart : editor.value.length;
+    const end = focused ? editor.selectionEnd : editor.value.length;
+    const prefix = start > 0 && editor.value[start - 1] !== '\n' ? '\n\n' : '';
+    const suffix = end < editor.value.length && editor.value[end] !== '\n' ? '\n\n' : '';
+    editor.setRangeText(`${prefix}${result.markdown}${suffix}`, start, end, 'end');
+    refreshReportEditorDirty();
+    $('report-editor-status').textContent = '图片已插入，保存报告后生效。';
+  } catch (error) {
+    if (owner === workspace && activeId === id) $('report-editor-status').textContent = error.message;
+  } finally {
+    event.target.value = '';
+  }
 };
 $('save-report-edits').onclick = async () => {
   if (!activeJob || activeJob.id !== activeId || activeJob.status !== 'completed') return;

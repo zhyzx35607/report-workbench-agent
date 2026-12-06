@@ -47,8 +47,8 @@ def test_cli_generates_openable_brief_with_fixture_totals(tmp_path):
     )
 
     markdown_path = html_path.with_suffix(".md")
-    assert f"HTML: {html_path}" in result.stdout
-    assert f"Markdown: {markdown_path}" in result.stdout
+    assert f"HTML 文件：{html_path}" in result.stdout
+    assert f"Markdown 文件：{markdown_path}" in result.stdout
 
     with html_path.open(encoding="utf-8") as report_file:
         html = report_file.read()

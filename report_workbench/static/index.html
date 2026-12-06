@@ -206,7 +206,7 @@
     <div id="template-gallery" class="template-gallery"><p class="hint">正在读取模板…</p></div>
   </section>
   <section id="editor" class="card editor">
-    <div class="section-title"><h2><span>01</span> 准备资料</h2><span class="hint">文本 UTF-8 · 单个 1 MiB · 合计 4 MiB · 最多 8 份</span></div>
+    <div class="section-title"><h2><span>01</span> 准备资料</h2><div class="editor-entry-actions"><span class="hint">文本 UTF-8 · 单个 1 MiB · 合计 4 MiB · 最多 8 份</span><label class="button secondary">导入 Word 报告<input id="docx-import-file" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden></label></div></div>
     <div class="title-row"><label>报告标题<input id="title" maxlength="120" value="本周学习投入分析" placeholder="为这份报告起个名字"></label><label>生成方式<select id="mode"><option value="rules">规则模式 · 无需 API Key</option><option value="agent" disabled>报告 Agent · 尚未配置模型</option><option value="model" disabled>直接模型解读 · 尚未配置</option></select></label></div>
     <div class="input-grid">
       <div class="upload-zone"><span class="file-icon">↥</span><strong>添加你的资料</strong><p>CSV、JSON、JSONL、SQLite、工作表集合（.sheets）、Markdown 和 TXT</p><label class="button secondary">选择文件<input id="files" type="file" accept=".csv,.json,.jsonl,.sheets,.sqlite,.sqlite3,.db,.md,.txt" multiple hidden></label><small>或使用下面的合成样例开始</small><div class="sample-row"><button id="sample-csv">学习记录 CSV</button><button id="sample-notes">项目笔记 MD</button></div></div>
@@ -225,6 +225,7 @@
     <details id="agent-trace" hidden open><summary>Agent 执行步骤 <small>仅动作与结果摘要，不保存隐藏思维</small></summary><button id="export-trace" class="button secondary">导出公开轨迹 JSON</button><ol id="trace-list"></ol></details>
     <div id="result-empty"><span>▧</span><h3>你的第一份报告，从一份资料开始</h3><p>完成后，你会看到输入来源、统计证据、生成方式与完整报告。</p></div>
     <div id="result-meta" hidden></div>
+    <section id="docx-import-summary" class="docx-import-summary" hidden aria-live="polite"></section>
     <details id="report-editor" class="report-editor" hidden>
       <summary>编辑报告 Markdown</summary>
       <label for="report-markdown-editor">报告内容</label>
@@ -233,7 +234,7 @@
         <div><h3>数据图表</h3><p>上传 CSV，选择分类和数值字段，插入图表后再保存报告。</p></div>
         <div id="report-chart-block-editor"></div>
       </section>
-      <div class="report-editor-actions"><button id="save-report-edits" class="button secondary" type="button">保存编辑</button><span id="report-editor-status" role="status"></span></div>
+      <div class="report-editor-actions"><label class="button secondary">插入图片<input id="report-image-file" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp" hidden></label><button id="save-report-edits" class="button secondary" type="button">保存编辑</button><span id="report-editor-status" role="status"></span></div>
     </details>
     <details id="claim-panel" hidden><summary>模型数值核验 <span id="claim-count"></span></summary><ul id="claim-list"></ul></details>
     <div class="chart-toolbar" id="chart-toolbar" hidden><label>图表主题<select id="chart-theme"><option value="light">浅色</option><option value="dark">深色</option></select></label><button id="load-charts" class="button secondary">列出可导出的 SVG</button><label>独立图表<select id="chart-choice" disabled><option value="">选择图表</option></select></label><button id="export-svg" class="button secondary" disabled>下载 SVG</button></div>

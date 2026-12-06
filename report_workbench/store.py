@@ -34,6 +34,13 @@ class Store:
                     conn.execute(f'ALTER TABLE jobs ADD COLUMN {name} {definition}')
             if 'chart_blocks' not in columns:
                 conn.execute("ALTER TABLE jobs ADD COLUMN chart_blocks TEXT NOT NULL DEFAULT '[]'")
+            if 'import_summary' not in columns:
+                conn.execute("ALTER TABLE jobs ADD COLUMN import_summary TEXT NOT NULL DEFAULT '{}'")
+            conn.execute('''CREATE TABLE IF NOT EXISTS report_resources (
+                id TEXT NOT NULL, report_id TEXT NOT NULL, workspace TEXT NOT NULL,
+                filename TEXT NOT NULL, media_type TEXT NOT NULL, content BLOB NOT NULL,
+                PRIMARY KEY (id, report_id, workspace))''')
+            conn.execute('CREATE INDEX IF NOT EXISTS report_resources_report ON report_resources(report_id, workspace)')
             conn.execute('CREATE TABLE IF NOT EXISTS batches (id TEXT PRIMARY KEY, workspace TEXT NOT NULL, title TEXT NOT NULL, created_at TEXT NOT NULL)')
             conn.execute('''CREATE TABLE IF NOT EXISTS budget_variance (
                 id TEXT PRIMARY KEY, workspace TEXT NOT NULL, payload TEXT NOT NULL,
@@ -108,7 +115,7 @@ class Store:
         item = dict(row)
         item.pop("workspace", None)
         item["sources"] = json.loads(item["sources"])
-        for key in ('trace', 'evidence', 'faithfulness', 'dependencies', 'chart_blocks'):
+        for key in ('trace', 'evidence', 'faithfulness', 'dependencies', 'chart_blocks', 'import_summary'):
             if key in item:
                 item[key] = json.loads(item[key])
         return item
@@ -163,6 +170,48 @@ class Store:
             ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''', (
                 report_id, workspace, title, 'rules', 'completed', '报告已保存', 100, '[]', markdown, '',
                 timestamp, timestamp, f'report-template:{template_id}', None, '[]', '[]', 'null', '[]', 0, None,
+            ))
+
+    def create_imported_report(self, report_id, workspace, title, markdown, source, summary, resources):
+        timestamp = now()
+        with self.connect() as conn:
+            conn.execute('''INSERT INTO jobs(
+                id,workspace,title,mode,status,stage,progress,sources,markdown,error,
+                created_at,updated_at,template,batch_id,trace,evidence,faithfulness,dependencies,
+                attempt,retry_of,chart_blocks,import_summary
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''', (
+                report_id, workspace, title, 'rules', 'completed', 'Word 报告已导入', 100,
+                json.dumps([source], ensure_ascii=False), markdown, '', timestamp, timestamp,
+                'docx-import', None, '[]', '[]', 'null', '[]', 0, None, '[]',
+                json.dumps(summary, ensure_ascii=False),
+            ))
+            conn.executemany('''INSERT INTO report_resources(
+                id,report_id,workspace,filename,media_type,content
+            ) VALUES(?,?,?,?,?,?)''', [
+                (resource['id'], report_id, workspace, resource['filename'],
+                 resource['media_type'], resource['content'])
+                for resource in resources
+            ])
+
+    def report_resources(self, report_id, workspace):
+        with self.connect() as conn:
+            rows = conn.execute('''SELECT id,filename,media_type,content FROM report_resources
+                WHERE report_id=? AND workspace=? ORDER BY rowid''', (report_id, workspace)).fetchall()
+        return [dict(row) for row in rows]
+
+    def report_resource(self, report_id, resource_id, workspace):
+        with self.connect() as conn:
+            row = conn.execute('''SELECT id,filename,media_type,content FROM report_resources
+                WHERE report_id=? AND id=? AND workspace=?''', (report_id, resource_id, workspace)).fetchone()
+        return dict(row) if row else None
+
+    def save_report_resource(self, report_id, workspace, resource):
+        with self.connect() as conn:
+            conn.execute('''INSERT INTO report_resources(
+                id,report_id,workspace,filename,media_type,content
+            ) VALUES(?,?,?,?,?,?)''', (
+                resource['id'], report_id, workspace, resource['filename'],
+                resource['media_type'], resource['content'],
             ))
 
     def update_completed_report(self, report_id, workspace, title, markdown, chart_blocks):

@@ -22,7 +22,7 @@ def test_fixture_digest_cli_writes_inspected_eml(tmp_path):
     assert message.is_multipart()
     assert message.get_content_subtype() == "alternative"
     assert {part.get_content_type() for part in message.walk()} >= {"text/plain", "text/html"}
-    assert "Verified email digest" in result.stdout
+    assert f"已验证邮件摘要：{output}" in result.stdout
     html_part = next(part for part in message.walk() if part.get_content_type() == "text/html")
     text_part = next(part for part in message.walk() if part.get_content_type() == "text/plain")
     assert "https://data.example.org/reports/weekly-sales.csv" in html_part.get_content()
