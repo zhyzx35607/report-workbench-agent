@@ -1,0 +1,48 @@
+.chart-block-form,
+.chart-block-saved {
+  border: 1px solid #dce6e1;
+  border-radius: 10px;
+  background: #fff;
+  padding: 16px;
+}
+
+.chart-block-form { display: grid; gap: 14px; }
+.chart-block-upload { display: grid; gap: 7px; font-weight: 600; }
+.chart-block-controls,
+.chart-block-text-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 12px; }
+.chart-block-controls label,
+.chart-block-text-fields label { display: grid; gap: 6px; color: #425b57; font-size: 13px; }
+.chart-block-controls select,
+.chart-block-text-fields input,
+.chart-block-text-fields textarea { width: 100%; min-width: 0; border: 1px solid #cbd8d2; border-radius: 6px; padding: 9px 10px; color: #203b41; background: #fff; font: inherit; }
+.chart-block-text-fields textarea { resize: vertical; }
+.chart-block-chart { min-height: 150px; padding: 8px; border: 1px solid #e2eae6; border-radius: 8px; background: #fbfdfc; }
+.chart-block-chart svg { display: block; width: 100%; height: auto; }
+.chart-block-axis { stroke: #a6b7b0; stroke-width: 1; }
+.chart-block-line { fill: none; stroke: #257761; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.chart-block-point { fill: #257761; stroke: #fff; stroke-width: 2; }
+.chart-block-bar { fill: #4c9b82; }
+.chart-block-label,
+.chart-block-unit { fill: #526966; font: 12px system-ui, sans-serif; }
+.chart-block-unit { font-weight: 600; }
+.chart-block-form details summary,
+.chart-block-saved details summary { cursor: pointer; color: #326b5b; font-weight: 600; }
+.chart-block-table-wrap { max-height: 280px; overflow: auto; margin-top: 10px; }
+.chart-block-table-wrap table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.chart-block-table-wrap th,
+.chart-block-table-wrap td { padding: 7px 9px; border: 1px solid #dce6e1; text-align: left; }
+.chart-block-table-wrap th { background: #eff5f2; }
+.chart-block-status { min-height: 1.3em; margin: 0; color: #526966; font-size: 13px; }
+.chart-block-actions,
+.chart-block-card-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.chart-block-list { display: grid; gap: 12px; margin-top: 14px; }
+.chart-block-saved-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.chart-block-saved-heading h4 { margin: 0; }
+.chart-block-description { white-space: pre-wrap; color: #526966; }
+.chart-block-empty { margin: 8px 0; color: #6c7f7a; font-size: 13px; }
+
+@media (max-width: 620px) {
+  .chart-block-saved-heading { align-items: flex-start; flex-direction: column; }
+  .chart-block-form,
+  .chart-block-saved { padding: 12px; }
+}
