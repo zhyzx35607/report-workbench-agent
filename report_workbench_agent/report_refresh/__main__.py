@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import argparse
 import copy
 import json
 import webbrowser
 from pathlib import Path
 
+from report_workbench_agent.cli_i18n import ChineseArgumentParser
 from .core import build_refresh, export_pdf, inspect_csv, load_template
 from .web import archive_refresh, ensure_filter_mappings, load_baseline, run_web
 

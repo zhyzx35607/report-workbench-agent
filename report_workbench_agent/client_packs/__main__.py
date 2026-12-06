@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from report_workbench_agent.cli_i18n import ChineseArgumentParser
 from .core import build_client_packs, infer_column, inspect_csv, write_client_packs
 
 

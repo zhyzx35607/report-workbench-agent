@@ -1,10 +1,10 @@
 """SQL 依赖关系分析命令行工具。"""
 from __future__ import annotations
 
-import argparse
 import json
 from pathlib import Path
 
+from report_workbench_agent.cli_i18n import ChineseArgumentParser
 from . import Catalog, LineageResolver
 
 

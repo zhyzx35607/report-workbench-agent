@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import argparse
 from pathlib import Path
 
+from report_workbench_agent.cli_i18n import ChineseArgumentParser
 from . import build_variance_brief
 
 

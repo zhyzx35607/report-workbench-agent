@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import argparse
 import json
 from collections.abc import Sequence
 from email import policy
@@ -9,6 +8,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
+from report_workbench_agent.cli_i18n import ChineseArgumentParser
 from .core import DEFAULT_SECTIONS, THEMES, _safe_url, render_digest
 
 FIXTURE = Path(__file__).resolve().parents[2] / "examples" / "email-digest-report.json"

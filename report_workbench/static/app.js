@@ -7,11 +7,10 @@ let reportEditorSourceId = null, reportEditorDirty = false;
 let reportChartBlocks = [], reportChartBlockEditor = null;
 let selectionVersion = 0, historyVersion = 0;
 let activeBatchId = null, batchVersion = 0, batchHistoryVersion = 0, compareVersion = 0;
-let editionCompareVersion = 0, editionComparisonState = null, editionSectionMatches = {};
 let presentationReport = null, presentationRequestVersion = 0;
 const templateNames = {study:'学习复盘', comparison:'数据对比', overview:'资料综述'};
 const statusNames = {queued:"等待中", running:"生成中", completed:"已完成", failed:"失败", cancelled:"已取消"};
-const modeNames = {rules:"规则模式", model:"直接模型解读", agent:"报告 Agent"};
+const modeNames = {rules:"规则模式", model:"直接模型解读", agent:"报告智能体"};
 
 function notice(message = "") { $("notice").textContent = message; $("notice").hidden = !message; }
 function textNode(tag, text, className) { const node=document.createElement(tag);node.textContent=text;if(className)node.className=className;return node; }
@@ -122,7 +121,7 @@ $("add-paste").onclick = () => { try {
 } catch(error) {notice(error.message);} };
 $("sample-csv").onclick = () => { try { addSource({name:"合成样例-学习记录.csv",kind:"csv",content:"日期,主题,投入分钟,练习数\n2026-01-05,Python,45,3\n2026-01-06,数据分析,60,4\n2026-01-07,Python,30,2\n2026-01-08,开源阅读,50,1\n2026-01-09,数据分析,75,5\n"}); } catch(e){notice(e.message);} };
 $("sample-notes").onclick = () => { try { addSource({name:"合成样例-开源项目笔记.md",kind:"md",content:"# 开源项目学习记录\n\n本周阅读了一个命令行工具的源码，重点追踪参数解析和错误处理。这里的内容是演示用合成笔记。\n\n## 已完成\n\n整理了三个使用示例，运行了项目自带的单元测试，并记录了安装步骤。\n\n## 待验证\n\n尚未验证 Windows 路径包含空格时的行为；下周计划增加一个最小复现场景。\n\n## 个人观察\n\n本周学习以阅读和小规模实验为主，尚不能据此评价项目整体质量。\n"}); } catch(e){notice(e.message);} };
-$("mode").onchange = () => {$("mode-note").textContent = ({model:"模型模式会将统计与有限摘录发往已配置的接口；连接失败会明确报错。",agent:"Agent 自主选择检查资料或比较指标，最多 6 轮；动作可追溯，随时可取消。",rules:"规则模式生成真实统计和原文摘录，不推断全文含义。"})[$("mode").value];};
+$("mode").onchange = () => {$("mode-note").textContent = ({model:"模型模式会将统计与有限摘录发往已配置的接口；连接失败会明确报错。",agent:"智能体自主选择检查资料或比较指标，最多 6 轮；动作可追溯，随时可取消。",rules:"规则模式生成真实统计和原文摘录，不推断全文含义。"})[$("mode").value];};
 
 async function refreshHistory() {
   const version = ++historyVersion, requestedWorkspace = workspace;
@@ -131,7 +130,7 @@ async function refreshHistory() {
   try { jobs = await (await api("/api/jobs")).json(); }
   catch (error) { if (current()) throw error; return; }
   if (!current()) return;
-  for(const id of ['compare-left','compare-right','edition-compare-previous','edition-compare-current']) {
+  for(const id of ['compare-left','compare-right']) {
     const selected=$(id).value;
     const options=[textNode('option','选择已完成报告')];options[0].value='';
     for(const job of jobs.filter(job=>job.status==='completed')) {const option=textNode('option',job.title);option.value=job.id;options.push(option);}
@@ -173,7 +172,7 @@ function renderJob(job) {
   $("agent-trace").hidden=job.mode!=="agent";$("trace-list").replaceChildren();
   (job.trace||[]).forEach(entry=>{const li=document.createElement("li");li.dataset.status=entry.status;const round=document.createElement("span");round.textContent=`第 ${entry.round} 轮`;const summary=document.createElement("span");summary.textContent=entry.summary+(entry.arguments?' · 参数 '+JSON.stringify(entry.arguments):'')+(entry.duration_ms!==undefined?` · ${entry.duration_ms} ms`:'')+(entry.kind==='model'&&entry.status==='completed'?' · tokens '+(entry.usage?JSON.stringify(entry.usage):'未提供'):'');li.append(round,summary);$("trace-list").append(li);});
   $("failure").hidden=done||running;$("failure").textContent=job.status==="cancelled"?"任务已取消，没有保存不完整报告。":job.error||"";
-  ["export-md","export-html","export-pptx","print","compare-active-edition"].forEach(id=>$(id).disabled=!done);
+  ["export-md","export-html","export-pptx","print"].forEach(id=>$(id).disabled=!done);
   $("preview").hidden=!done;
   if(done) { const url=`/api/jobs/${job.id}/preview?workspace=${encodeURIComponent(workspace)}`;if($("preview").getAttribute("src")!==url) $("preview").src=url; }
 }
@@ -195,7 +194,7 @@ async function selectJob(id) {
   const current = () => version === selectionVersion && activeId === id && requestedWorkspace === workspace;
   activeId=id;notice();if(stream){stream.close();stream=null;}
   activeJob=null;reportEditorDirty=false;["preview","result-meta","cancel","progress-panel","agent-trace","failure","report-editor"].forEach(panel=>$(panel).hidden=true);
-  ["export-md","export-html","export-pptx","print","compare-active-edition"].forEach(button=>$(button).disabled=true);
+  ["export-md","export-html","export-pptx","print"].forEach(button=>$(button).disabled=true);
   try {
     const job=await(await api(`/api/jobs/${id}`)).json();
     if(!current())return;
@@ -407,11 +406,11 @@ function resetEditor() {
   reportChartBlocks = []; reportChartBlockEditor.reset(); reportChartBlockEditor.setBlocks([]);
   $("generate").disabled=false;$("progress-panel").hidden=true;$("result-empty").hidden=false;$("preview").hidden=true;$("failure").hidden=true;$("result-meta").hidden=true;$("agent-trace").hidden=true;
   $('report-editor').hidden=true;$('save-report-template').disabled=true;
-  ["export-md","export-html","export-pptx","print","compare-active-edition"].forEach(id=>$(id).disabled=true);$("title").focus();
+  ["export-md","export-html","export-pptx","print"].forEach(id=>$(id).disabled=true);$("title").focus();
 }
 $("new-report").onclick=()=>{resetEditor();refreshHistory().catch(e=>notice(e.message));};
 $("refresh").onclick=()=>{if(activeId)selectJob(activeId).catch(e=>notice(e.message));else refreshHistory().catch(e=>notice(e.message));};
-$("switch-workspace").onclick=()=>{workspace=crypto.randomUUID();localStorage.setItem("report-workspace",workspace);$("workspace-id").textContent=workspace.slice(0,8);editionCompareVersion++;editionComparisonState=null;editionSectionMatches={};$('edition-compare-result').hidden=true;$('edition-compare-corrections').hidden=true;$('edition-compare-export').disabled=true;$('edition-compare-status').textContent='';resetEditor();$("history").replaceChildren();$('batch-history').replaceChildren();refreshHistory().catch(e=>notice(e.message));refreshBatches().catch(e=>notice(e.message));refreshReportTemplates().catch(e=>setTemplateGalleryStatus(e.message));};
+$("switch-workspace").onclick=()=>{workspace=crypto.randomUUID();localStorage.setItem("report-workspace",workspace);$("workspace-id").textContent=workspace.slice(0,8);resetEditor();$("history").replaceChildren();$('batch-history').replaceChildren();refreshHistory().catch(e=>notice(e.message));refreshBatches().catch(e=>notice(e.message));refreshReportTemplates().catch(e=>setTemplateGalleryStatus(e.message));};
 
 async function refreshBatches() {
   const version=++batchHistoryVersion, owner=workspace;
@@ -468,142 +467,6 @@ $('export-batch').onclick=async()=>{
 };
 $('export-trace').onclick=async()=>{const id=activeId,owner=workspace;if(!id)return;try{const response=await api(`/api/jobs/${id}/trace`),blob=await response.blob();if(owner!==workspace)return;const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=`轨迹-${id.slice(0,8)}.json`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(e){if(owner===workspace)notice(e.message);}};
 $('refresh-batches').onclick=()=>{refreshBatches();if(activeBatchId)selectBatch(activeBatchId);};
-function editionStatusName(status) {
-  return ({unchanged:'未变化',edited:'编辑',removed:'删除',added:'新增'})[status] || status;
-}
-function editionReportLink(report, label) {
-  const link=document.createElement('a');link.href=report?.url || '#';link.textContent=label;link.target='_blank';link.rel='noopener noreferrer';
-  if(!report?.url)link.removeAttribute('href');
-  return link;
-}
-function renderEditionDiff(target, chunks, side, fallback) {
-  const pre=textNode('pre','',`edition-diff-text edition-diff-${side}`);
-  if(Array.isArray(chunks)&&chunks.length) {
-    chunks.forEach(chunk=>{
-      if(side==='previous'&&chunk.kind==='added'||side==='current'&&chunk.kind==='removed')return;
-      pre.append(textNode('span',`${chunk.text}\n`,`edition-diff-chunk edition-diff-${chunk.kind}`));
-    });
-  } else pre.textContent=fallback || '';
-  if(!pre.textContent.trim())pre.append(textNode('span',side==='previous'?'此版本没有对应章节。':'此版本没有对应章节。','edition-diff-empty'));
-  target.append(pre);
-}
-function renderEditionComparison(result) {
-  editionComparisonState=result;
-  const host=$('edition-compare-result');
-  const previousReport=result.previous_report||{},currentReport=result.current_report||{};
-  const counts={unchanged:0,edited:0,removed:0,added:0};
-  (result.sections||[]).forEach(section=>counts[section.status]=(counts[section.status]||0)+1);
-  const header=textNode('div','','edition-result-heading');
-  header.append(textNode('h3',`${previousReport.title||'较早版本'} → ${currentReport.title||'较新版本'}`));
-  header.append(textNode('p',`章节：${counts.edited} 处编辑 · ${counts.added} 个新增 · ${counts.removed} 个删除 · ${counts.unchanged} 处未变化`));
-  const sectionList=textNode('div','','edition-sections');
-  (result.sections||[]).forEach(section=>{
-    const card=textNode('article','','edition-section');
-    const title=textNode('div','','edition-section-title');
-    const titleText=textNode('h4',section.title||section.current?.title||section.previous?.title||'未命名章节');
-    titleText.append(textNode('span',editionStatusName(section.status),`edition-status edition-status-${section.status}`));
-    title.append(titleText);
-    const links=textNode('div','','edition-section-links');
-    links.append(editionReportLink(previousReport,`查看较早报告：${previousReport.title||'报告'}`));
-    links.append(editionReportLink(currentReport,`查看较新报告：${currentReport.title||'报告'}`));
-    title.append(links);card.append(title);
-    const panes=textNode('div','','edition-diff-panes');
-    for(const [side,report,label,source] of [
-      ['previous',previousReport,'较早版本',section.previous],['current',currentReport,'较新版本',section.current],
-    ]) {
-      const pane=textNode('section','','edition-diff-pane');
-      pane.append(textNode('h5',label));
-      if(source?.title && source.title!==section.title)pane.append(textNode('p',`章节标题：${source.title}`,'edition-original-heading'));
-      renderEditionDiff(pane,section.text_diff,side,source?.text);
-      panes.append(pane);
-    }
-    card.append(panes);
-    if(section.numeric_changes?.length) {
-      const numeric=textNode('div','','edition-numeric-changes');
-      numeric.append(textNode('h5','文本中的数值变化（仅文本差异，不代表业务结论）'));
-      section.numeric_changes.forEach(change=>{
-        const item=textNode('article','','edition-numeric-change');
-        item.append(textNode('strong',`${change.label||'数值'}：${change.previous_value??'—'} → ${change.current_value??'—'}`));
-        if(change.previous_sentence)item.append(textNode('p',`较早版本：${change.previous_sentence}`));
-        if(change.current_sentence)item.append(textNode('p',`较新版本：${change.current_sentence}`));
-        numeric.append(item);
-      });
-      card.append(numeric);
-    }
-    sectionList.append(card);
-  });
-  if(!(result.sections||[]).length)sectionList.append(textNode('p','两个报告版本都没有可比较的 Markdown 章节。','edition-no-sections'));
-  host.replaceChildren(header,sectionList);host.hidden=false;
-
-  const previousUnmatched=result.unmatched?.previous||[],currentUnmatched=result.unmatched?.current||[];
-  const corrections=$('edition-compare-corrections');
-  corrections.hidden=!(previousUnmatched.length&&currentUnmatched.length);
-  function fillSectionPicker(id,sections,placeholder) {
-    const select=$(id),options=[textNode('option',placeholder)];options[0].value='';
-    sections.forEach(section=>{const option=textNode('option',section.title);option.value=section.id;options.push(option);});
-    select.replaceChildren(...options);
-  }
-  fillSectionPicker('edition-compare-old-section',previousUnmatched,'选择较早版本章节');
-  fillSectionPicker('edition-compare-new-section',currentUnmatched,'选择较新版本章节');
-  $('edition-compare-correct').disabled=!(previousUnmatched.length&&currentUnmatched.length);
-  $('edition-compare-export').disabled=false;
-  $('edition-compare-status').textContent=`已比较 ${result.sections?.length||0} 个章节。新增与删除段落已分别标示；数值差异仅为文本变化。`;
-}
-async function runEditionComparison() {
-  const owner=workspace,version=++editionCompareVersion;
-  const previousId=$('edition-compare-previous').value,currentId=$('edition-compare-current').value;
-  if(!previousId||!currentId||previousId===currentId)throw new Error('请选择两份不同的已完成报告版本');
-  const body={previous_id:previousId,current_id:currentId,section_matches:editionSectionMatches};
-  $('edition-compare-run').disabled=true;$('edition-compare-export').disabled=true;
-  $('edition-compare-status').textContent='正在比较报告版本…';
-  try {
-    const result=await(await api('/api/edition-compare',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json();
-    if(owner!==workspace||version!==editionCompareVersion)return;
-    renderEditionComparison(result);
-  } catch(error) {
-    if(owner===workspace&&version===editionCompareVersion){$('edition-compare-status').textContent=error.message;$('edition-compare-result').hidden=true;}
-    throw error;
-  } finally {
-    if(owner===workspace&&version===editionCompareVersion)$('edition-compare-run').disabled=false;
-  }
-}
-$('edition-compare-run').onclick=()=>runEditionComparison().catch(error=>notice(error.message));
-for(const id of ['edition-compare-previous','edition-compare-current'])$(id).onchange=()=>{
-  editionCompareVersion++;editionComparisonState=null;editionSectionMatches={};
-  $('edition-compare-result').hidden=true;$('edition-compare-corrections').hidden=true;$('edition-compare-export').disabled=true;
-  $('edition-compare-status').textContent='';
-};
-for(const id of ['edition-compare-old-section','edition-compare-new-section'])$(id).onchange=()=>{
-  $('edition-compare-correct').disabled=!($('edition-compare-old-section').value&&$('edition-compare-new-section').value);
-};
-$('edition-compare-correct').onclick=async()=>{
-  const previousId=$('edition-compare-old-section').value,currentId=$('edition-compare-new-section').value;
-  if(!previousId||!currentId)return;
-  editionSectionMatches[previousId]=currentId;
-  $('edition-compare-status').textContent='正在更新章节配对…';
-  try{await runEditionComparison();}catch(error){notice(error.message);}
-};
-$('edition-compare-export').onclick=async()=>{
-  if(!editionComparisonState)return;
-  const owner=workspace,version=editionCompareVersion;
-  const body={previous_id:$('edition-compare-previous').value,current_id:$('edition-compare-current').value,section_matches:editionSectionMatches};
-  try {
-    const response=await api('/api/edition-compare/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-    const blob=await response.blob();if(owner!==workspace||version!==editionCompareVersion)return;
-    const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;
-    link.download=`report-editions-${body.previous_id.slice(0,8)}-${body.current_id.slice(0,8)}.html`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
-    $('edition-compare-status').textContent='独立 HTML 比较报告已下载。';
-  }catch(error){if(owner===workspace&&version===editionCompareVersion)notice(error.message);}
-};
-$('compare-active-edition').onclick=()=>{
-  if(activeJob?.id!==activeId||activeJob?.status!=='completed')return;
-  const current=$('edition-compare-current'),previous=$('edition-compare-previous');
-  if(current.value&&current.value!==activeId)previous.value=current.value;
-  current.value=activeId;
-  editionSectionMatches={};editionComparisonState=null;$('edition-compare-result').hidden=true;$('edition-compare-export').disabled=true;
-  $('edition-compare').scrollIntoView({behavior:'smooth',block:'start'});
-  if(previous.value&&previous.value!==current.value)runEditionComparison().catch(error=>notice(error.message));
-};
 $('compare').onclick=async()=>{
   const owner=workspace, version=++compareVersion;
   try {
