@@ -18,6 +18,7 @@
 .chart-block-text-fields textarea { resize: vertical; }
 .chart-block-chart { min-height: 150px; padding: 8px; border: 1px solid #e2eae6; border-radius: 8px; background: #fbfdfc; }
 .chart-block-chart svg { display: block; width: 100%; height: auto; }
+.chart-block-chart-note { margin: 5px 4px 0; color: #6c7f7a; font-size: 12px; }
 .chart-block-axis { stroke: #a6b7b0; stroke-width: 1; }
 .chart-block-line { fill: none; stroke: #257761; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 .chart-block-point { fill: #257761; stroke: #fff; stroke-width: 2; }

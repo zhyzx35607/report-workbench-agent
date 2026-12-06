@@ -20,13 +20,14 @@
 
   function renderChart(host, rows, type, unit) {
     host.replaceChildren();
+    const chartRows = rows.slice(0, 30);
     const svg = document.createElementNS(SVG, 'svg');
     svg.setAttribute('viewBox', '0 0 720 300');
     svg.setAttribute('role', 'img');
     svg.setAttribute('aria-label', type === 'line' ? '折线图预览' : '柱状图预览');
     const left = 56, right = 18, top = 20, bottom = 76;
     const width = 720 - left - right, height = 300 - top - bottom;
-    const values = rows.map(row => Number(row.value));
+    const values = chartRows.map(row => Number(row.value));
     const maximum = Math.max(0, ...values), minimum = Math.min(0, ...values);
     const spread = maximum - minimum || 1;
     const y = value => top + (maximum - value) / spread * height;
@@ -35,19 +36,19 @@
     axis.setAttribute('x1', left); axis.setAttribute('x2', 702);
     axis.setAttribute('y1', zero); axis.setAttribute('y2', zero);
     axis.setAttribute('class', 'chart-block-axis'); svg.append(axis);
-    if (type === 'line' && rows.length > 0) {
+    if (type === 'line' && chartRows.length > 0) {
       const line = document.createElementNS(SVG, 'polyline');
-      const gap = rows.length > 1 ? width / (rows.length - 1) : 0;
-      line.setAttribute('points', rows.map((row, index) => `${left + gap * index},${y(Number(row.value))}`).join(' '));
+      const gap = chartRows.length > 1 ? width / (chartRows.length - 1) : 0;
+      line.setAttribute('points', chartRows.map((row, index) => `${left + gap * index},${y(Number(row.value))}`).join(' '));
       line.setAttribute('class', 'chart-block-line'); svg.append(line);
-      rows.forEach((row, index) => {
+      chartRows.forEach((row, index) => {
         const point = document.createElementNS(SVG, 'circle');
         point.setAttribute('cx', left + gap * index); point.setAttribute('cy', y(Number(row.value)));
         point.setAttribute('r', 4); point.setAttribute('class', 'chart-block-point'); svg.append(point);
       });
-    } else if (rows.length > 0) {
-      const slot = width / rows.length, barWidth = Math.min(42, slot * .58);
-      rows.forEach((row, index) => {
+    } else if (chartRows.length > 0) {
+      const slot = width / chartRows.length, barWidth = Math.min(42, slot * .58);
+      chartRows.forEach((row, index) => {
         const value = Number(row.value), bar = document.createElementNS(SVG, 'rect');
         const end = y(value), start = y(0);
         bar.setAttribute('x', left + slot * index + (slot - barWidth) / 2);
@@ -56,10 +57,10 @@
         bar.setAttribute('class', 'chart-block-bar'); svg.append(bar);
       });
     }
-    const slot = rows.length ? width / rows.length : width;
-    rows.forEach((row, index) => {
+    const slot = chartRows.length ? width / chartRows.length : width;
+    chartRows.forEach((row, index) => {
       const label = document.createElementNS(SVG, 'text');
-      const x = type === 'line' && rows.length > 1 ? left + width * index / (rows.length - 1) : left + slot * (index + .5);
+      const x = type === 'line' && chartRows.length > 1 ? left + width * index / (chartRows.length - 1) : left + slot * (index + .5);
       label.setAttribute('x', x); label.setAttribute('y', 270);
       label.setAttribute('text-anchor', 'middle'); label.setAttribute('class', 'chart-block-label');
       label.textContent = String(row.category).slice(0, 24); svg.append(label);
@@ -69,12 +70,13 @@
       label.setAttribute('x', left); label.setAttribute('y', 14);
       label.setAttribute('class', 'chart-block-unit'); label.textContent = unit; svg.append(label);
     }
-    if (!rows.length) {
+    if (!chartRows.length) {
       const label = document.createElementNS(SVG, 'text');
       label.setAttribute('x', 360); label.setAttribute('y', 150); label.setAttribute('text-anchor', 'middle');
       label.setAttribute('class', 'chart-block-label'); label.textContent = '选择 CSV 并设置字段以预览图表'; svg.append(label);
     }
     host.append(svg);
+    if (rows.length > 30) host.append(element('p', 'chart-block-chart-note', '图形显示前 30 项，完整数据见底层汇总表。'));
   }
 
   function createCard(block, index, onEdit, onRemove) {
