@@ -4,6 +4,7 @@ let workspace = localStorage.getItem("report-workspace") || crypto.randomUUID();
 localStorage.setItem("report-workspace", workspace);
 let sources = [], activeId = null, stream = null, activeJob = null;
 let reportEditorSourceId = null, reportEditorDirty = false;
+let reportChartBlocks = [], reportChartBlockEditor = null;
 let selectionVersion = 0, historyVersion = 0;
 let activeBatchId = null, batchVersion = 0, batchHistoryVersion = 0, compareVersion = 0;
 let editionCompareVersion = 0, editionComparisonState = null, editionSectionMatches = {};
@@ -24,6 +25,25 @@ async function api(path, options = {}) {
   }
   return response;
 }
+function refreshReportEditorDirty() {
+  if (!activeJob || activeJob.id !== activeId) return;
+  reportEditorDirty = $('report-markdown-editor').value !== (activeJob.markdown || '') ||
+    JSON.stringify(reportChartBlocks) !== JSON.stringify(activeJob.chart_blocks || []);
+  $('report-editor-status').textContent = reportEditorDirty ? '有未保存编辑' : '';
+}
+reportChartBlockEditor = window.ReportChartBlocks.mount($('report-chart-block-editor'), {
+  blocks: [],
+  onPreview: async (file, config) => {
+    const form = new FormData();
+    form.append('file', file);
+    if (config) Object.entries(config).forEach(([key, value]) => form.append(key, String(value)));
+    return (await api('/api/chart-blocks/preview', {method: 'POST', body: form})).json();
+  },
+  onChange: blocks => {
+    reportChartBlocks = blocks;
+    refreshReportEditorDirty();
+  },
+});
 function renderSources() {
   $("sources").replaceChildren();
   sources.forEach((source, index) => {
@@ -90,6 +110,7 @@ function renderJob(job) {
   if (newReport) {
     reportEditorSourceId = job.id;
     reportEditorDirty = false;
+    reportChartBlockEditor.reset();
     $('report-markdown-editor').value = job.markdown || '';
   }
   activeJob=job;
@@ -100,7 +121,11 @@ function renderJob(job) {
   $("result-meta").textContent=`${job.title} · ${modeNames[job.mode]} · ${job.sources.length} 份输入 · ${new Date(job.created_at).toLocaleString("zh-CN")}`;
   $('report-editor').hidden = !done;
   $('save-report-template').disabled = !done;
-  if (!reportEditorDirty && job.markdown !== undefined) $('report-markdown-editor').value = job.markdown;
+  if (!reportEditorDirty && job.markdown !== undefined) {
+    $('report-markdown-editor').value = job.markdown;
+    reportChartBlocks = job.chart_blocks || [];
+    reportChartBlockEditor.setBlocks(reportChartBlocks);
+  }
   $("agent-trace").hidden=job.mode!=="agent";$("trace-list").replaceChildren();
   (job.trace||[]).forEach(entry=>{const li=document.createElement("li");li.dataset.status=entry.status;const round=document.createElement("span");round.textContent=`第 ${entry.round} 轮`;const summary=document.createElement("span");summary.textContent=entry.summary+(entry.arguments?' · 参数 '+JSON.stringify(entry.arguments):'')+(entry.duration_ms!==undefined?` · ${entry.duration_ms} ms`:'')+(entry.kind==='model'&&entry.status==='completed'?' · tokens '+(entry.usage?JSON.stringify(entry.usage):'未提供'):'');li.append(round,summary);$("trace-list").append(li);});
   $("failure").hidden=done||running;$("failure").textContent=job.status==="cancelled"?"任务已取消，没有保存不完整报告。":job.error||"";
@@ -335,6 +360,7 @@ function resetEditor() {
   selectionVersion++;
   batchVersion++;activeBatchId=null;compareVersion++;$('batch-panel').hidden=true;$('comparison').hidden=true;
   if(stream){stream.close();stream=null;}activeId=null;activeJob=null;reportEditorSourceId=null;reportEditorDirty=false;sources=[];renderSources();notice();
+  reportChartBlocks = []; reportChartBlockEditor.reset(); reportChartBlockEditor.setBlocks([]);
   $("generate").disabled=false;$("progress-panel").hidden=true;$("result-empty").hidden=false;$("preview").hidden=true;$("failure").hidden=true;$("result-meta").hidden=true;$("agent-trace").hidden=true;
   $('report-editor').hidden=true;$('save-report-template').disabled=true;
   ["export-md","export-html","export-pptx","print","compare-active-edition"].forEach(id=>$(id).disabled=true);$("title").focus();
@@ -2193,8 +2219,7 @@ $('template-value-fields').oninput = queueTemplatePreview;
 $('template-value-fields').onchange = queueTemplatePreview;
 $('template-report-title').oninput = () => { if (selectedReportTemplate) $('template-create-submit').disabled = missingTemplateFields(selectedReportTemplate, fieldValues(selectedReportTemplate)).length > 0 || !$('template-report-title').value.trim(); };
 $('report-markdown-editor').oninput = () => {
-  reportEditorDirty = Boolean(activeJob && activeJob.id === activeId && $('report-markdown-editor').value !== (activeJob.markdown || ''));
-  $('report-editor-status').textContent = reportEditorDirty ? '有未保存编辑' : '';
+  refreshReportEditorDirty();
 };
 $('save-report-edits').onclick = async () => {
   if (!activeJob || activeJob.id !== activeId || activeJob.status !== 'completed') return;
@@ -2204,7 +2229,7 @@ $('save-report-edits').onclick = async () => {
   try {
     const response = await api(`/api/jobs/${encodeURIComponent(id)}`, {
       method: 'PATCH', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({title: activeJob.title, markdown: $('report-markdown-editor').value}),
+      body: JSON.stringify({title: activeJob.title, markdown: $('report-markdown-editor').value, chart_blocks: reportChartBlocks}),
     });
     const updated = await response.json();
     if (owner !== workspace || activeId !== id) return;

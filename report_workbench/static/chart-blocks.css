@@ -41,6 +41,9 @@
 .chart-block-saved-heading h4 { margin: 0; }
 .chart-block-description { white-space: pre-wrap; color: #526966; }
 .chart-block-empty { margin: 8px 0; color: #6c7f7a; font-size: 13px; }
+.report-chart-editor { margin: 20px 0; padding-top: 18px; border-top: 1px solid #dce6e5; }
+.report-chart-editor h3 { margin: 0; font-size: 16px; }
+.report-chart-editor>div:first-child p { margin: 4px 0 14px; color: #74858a; font-size: 12px; }
 
 @media (max-width: 620px) {
   .chart-block-saved-heading { align-items: flex-start; flex-direction: column; }

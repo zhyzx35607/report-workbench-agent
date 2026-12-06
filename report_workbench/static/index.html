@@ -4,6 +4,8 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>纸页 · 报告工作台</title>
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/chart-blocks.css">
+  <script src="/static/chart-blocks.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -227,6 +229,10 @@
       <summary>编辑报告 Markdown</summary>
       <label for="report-markdown-editor">报告内容</label>
       <textarea id="report-markdown-editor" rows="18" spellcheck="false"></textarea>
+      <section class="report-chart-editor">
+        <div><h3>数据图表</h3><p>上传 CSV，选择分类和数值字段，插入图表后再保存报告。</p></div>
+        <div id="report-chart-block-editor"></div>
+      </section>
       <div class="report-editor-actions"><button id="save-report-edits" class="button secondary" type="button">保存编辑</button><span id="report-editor-status" role="status"></span></div>
     </details>
     <details id="claim-panel" hidden><summary>模型数值核验 <span id="claim-count"></span></summary><ul id="claim-list"></ul></details>

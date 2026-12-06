@@ -29,6 +29,8 @@ def test_inspect_and_aggregate_exact_sum_count_and_sorting():
     ]
     counted = aggregate_csv(CSV, "category", "revenue", "count", "category_asc")
     assert [row["value"] for row in counted["rows"]] == ["2", "1"]
+    reversed_categories = aggregate_csv(CSV, "category", "revenue", "sum", "category_desc")
+    assert [row["category"] for row in reversed_categories["rows"]] == ["South", "North"]
 
 
 def test_input_validation_rejects_bad_csv_and_numeric_values():

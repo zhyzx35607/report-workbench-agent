@@ -7,21 +7,21 @@ from .core import build_client_packs, infer_column, inspect_csv, write_client_pa
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Generate project status briefs grouped by client.")
+    parser = argparse.ArgumentParser(description="按客户汇总项目状态并生成简报。")
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("build", "preview"):
-        command = commands.add_parser(name, help=f"{name.title()} client status briefs")
-        command.add_argument("--csv", type=Path, required=True, help="UTF-8 CSV input")
-        command.add_argument("--group-by", required=True, help="Client column name")
-        command.add_argument("--project-column", help="Project column name, inferred from common headers when omitted")
-        command.add_argument("--status-column", help="Status column name, inferred from common headers when omitted")
-        command.add_argument("--note-column", help="Notes column name, inferred from common headers when omitted")
-        command.add_argument("--due-column", help="Due-date column name, inferred from common headers when omitted")
-        command.add_argument("--introduction", default="", help="Introduction included in each brief")
-        command.add_argument("--out", type=Path, required=True, help="Output directory for build or file for preview")
+        command = commands.add_parser(name, help="生成客户简报" if name == "build" else "预览单个客户简报")
+        command.add_argument("--csv", type=Path, required=True, help="UTF-8 编码的 CSV 文件")
+        command.add_argument("--group-by", required=True, help="客户分类列名称")
+        command.add_argument("--project-column", help="项目列名称，省略时尝试根据常见列名识别")
+        command.add_argument("--status-column", help="状态列名称，省略时尝试根据常见列名识别")
+        command.add_argument("--note-column", help="备注列名称，省略时尝试根据常见列名识别")
+        command.add_argument("--due-column", help="到期日列名称，省略时尝试根据常见列名识别")
+        command.add_argument("--introduction", default="", help="写入每份简报的介绍")
+        command.add_argument("--out", type=Path, required=True, help="生成模式的输出目录，或预览模式的输出文件")
         if name == "preview":
-            command.add_argument("--client", required=True, help="Exact client value to preview")
-            command.add_argument("--format", choices=("html", "markdown"), default="html")
+            command.add_argument("--client", required=True, help="要预览的客户名称，须与 CSV 内容完全一致")
+            command.add_argument("--format", choices=("html", "markdown"), default="html", help="预览文件格式")
     return parser
 
 
@@ -35,9 +35,9 @@ def main() -> None:
     note_column = infer_column(columns, "note", args.note_column)
     due_column = infer_column(columns, "due", args.due_column)
     if project_column is None:
-        raise SystemExit("Could not infer project column. Pass --project-column.")
+        raise SystemExit("无法识别项目列，请传入 --project-column。")
     if status_column is None:
-        raise SystemExit("Could not infer status column. Pass --status-column.")
+        raise SystemExit("无法识别状态列，请传入 --status-column。")
 
     result = build_client_packs(
         csv_text,
@@ -51,17 +51,17 @@ def main() -> None:
     )
     if args.command == "build":
         archive_path = write_client_packs(result, args.out)
-        print(f"Generated {len(result['clients'])} client briefs in {args.out}")
-        print(f"ZIP: {archive_path}")
+        print(f"已为 {len(result['clients'])} 位客户生成简报：{args.out}")
+        print(f"ZIP 文件：{archive_path}")
         return
 
     selected = next((pack for pack in result["clients"] if pack["client"] == args.client), None)
     if selected is None:
-        raise SystemExit(f"No client named {args.client!r} was found")
+        raise SystemExit(f"找不到客户 {args.client!r}")
     args.out.parent.mkdir(parents=True, exist_ok=True)
     content = selected["html"] if args.format == "html" else selected["markdown"]
     args.out.write_text(content, encoding="utf-8")
-    print(f"Preview: {args.out}")
+    print(f"预览文件：{args.out}")
 
 
 if __name__ == "__main__":

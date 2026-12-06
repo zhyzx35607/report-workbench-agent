@@ -37,6 +37,14 @@ from report_workbench_agent.report_templates import (
     built_in_templates, capture_sections, create_template, export_template,
     import_template, render_template, validate_template,
 )
+from report_workbench_agent.chart_blocks import (
+    aggregate_csv,
+    chart_block_html,
+    chart_block_markdown,
+    inspect_csv as inspect_chart_csv,
+    render_chart_block_svg,
+    validate_chart_block,
+)
 
 from . import agent, engine
 from .charts import chart_specs, compare_reports, render_charts, render_svg
@@ -119,6 +127,7 @@ class ImportReportTemplate(BaseModel):
 class EditSavedReport(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     markdown: str = Field(min_length=1, max_length=30000)
+    chart_blocks: list[dict] = Field(default_factory=list, max_length=12)
 
 
 class EditionCompareRequest(BaseModel):
@@ -365,11 +374,42 @@ def normalize_workspace(value: str | None) -> str:
         raise HTTPException(400, "需要有效的工作区标识") from exc
 
 
-def export_html(markdown: str, title: str, evidence: list[dict] | None = None) -> str:
+def export_html(
+    markdown: str, title: str, evidence: list[dict] | None = None,
+    chart_blocks: list[dict] | None = None,
+) -> str:
     rendered = MarkdownIt("commonmark", {"html": False, "linkify": False}).enable("table").render(markdown)
     return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
-<title>{html.escape(title)}</title><style>body{{font-family:system-ui,sans-serif;max-width:960px;margin:48px auto;padding:0 24px;color:#172a35;line-height:1.75}}table{{border-collapse:collapse;width:100%;font-size:.88rem;display:block;overflow:auto}}td,th{{padding:8px 12px;border:1px solid #ccd8dc;text-align:left}}th{{background:#eef5f5}}pre{{white-space:pre-wrap}}code{{overflow-wrap:anywhere}}blockquote{{border-left:3px solid #2e8b85;padding-left:18px;color:#475d67}}.data-chart{{margin:20px 0;border:1px solid #dce6e1;padding:16px;border-radius:10px;break-inside:avoid}}.data-chart svg{{width:100%;height:auto}}figcaption{{font-size:12px;color:#61756c}}@media print{{body{{margin:0;max-width:none}}table{{font-size:9pt}}}}</style><article>{render_charts(evidence or [])}{rendered}</article></html>"""
+<title>{html.escape(title)}</title><style>body{{font-family:system-ui,sans-serif;max-width:960px;margin:48px auto;padding:0 24px;color:#172a35;line-height:1.75}}table{{border-collapse:collapse;width:100%;font-size:.88rem;display:block;overflow:auto}}td,th{{padding:8px 12px;border:1px solid #ccd8dc;text-align:left}}th{{background:#eef5f5}}pre{{white-space:pre-wrap}}code{{overflow-wrap:anywhere}}blockquote{{border-left:3px solid #2e8b85;padding-left:18px;color:#475d67}}.data-chart,.report-chart-block{{margin:20px 0;border:1px solid #dce6e1;padding:16px;border-radius:10px;break-inside:avoid}}.data-chart svg,.report-chart-block svg{{width:100%;height:auto}}figcaption{{font-size:12px;color:#61756c}}@media print{{body{{margin:0;max-width:none}}table{{font-size:9pt}}}}</style><article>{render_charts(evidence or [])}{rendered}{chart_blocks_html(chart_blocks)}</article></html>"""
+
+
+def chart_blocks_markdown(blocks: list[dict] | None) -> str:
+    return "\n\n".join(chart_block_markdown(block) for block in blocks or [])
+
+
+def chart_blocks_html(blocks: list[dict] | None) -> str:
+    return "".join(chart_block_html(block) for block in blocks or [])
+
+
+def chart_blocks_for_presentation(blocks: list[dict] | None) -> list[dict]:
+    charts = []
+    for block in blocks or []:
+        points = [
+            {"row": row["category"], "value": float(Decimal(str(row["value"]))) if row["value"] is not None else None}
+            for row in block["rows"][:30]
+        ]
+        note = "\n".join(part for part in (
+            f"单位：{block['unit']}" if block.get("unit") else "",
+            block.get("description", ""),
+            f"来源：{block.get('source_name', '')}" if block.get("source_name") else "",
+            f"图表显示前 30 项，共 {len(block['rows'])} 项，完整汇总表见报告。" if len(block["rows"]) > 30 else "",
+        ) if part)
+        charts.append({
+            "id": f"chart-block-{block['id']}", "kind": block["chart_type"],
+            "title": block["title"], "series": [(block["title"], points)], "note": note,
+        })
+    return charts
 
 
 def create_app(data_dir: Path | None = None) -> FastAPI:
@@ -1040,7 +1080,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 prefix = str(UUID(job['id']))
                 files = []
                 if job['status'] == 'completed':
-                    for suffix, content in [('md', job['markdown']), ('html', export_html(job['markdown'], job['title'], job['evidence']))]:
+                    markdown = "\n\n".join(part for part in (
+                        job['markdown'], chart_blocks_markdown(job.get('chart_blocks', []))
+                    ) if part)
+                    for suffix, content in [('md', markdown), ('html', export_html(job['markdown'], job['title'], job['evidence'], job.get('chart_blocks', [])))]:
                         filename = prefix + '.' + suffix
                         archive.writestr(filename, content)
                         files.append(filename)
@@ -1217,7 +1260,16 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             raise HTTPException(409, "只有已完成的报告可以编辑")
         if not body.title.strip() or not body.markdown.strip():
             raise HTTPException(422, "报告标题和 Markdown 内容不能为空")
-        if not app.state.store.update_completed_report(job_id, workspace, body.title.strip(), body.markdown):
+        try:
+            chart_blocks = [validate_chart_block(block) for block in body.chart_blocks]
+            for block in chart_blocks:
+                block.setdefault("id", str(uuid4()))
+        except (TypeError, ValueError, KeyError) as exc:
+            raise HTTPException(422, f"图表数据无效：{exc}") from exc
+        block_ids = [block["id"] for block in chart_blocks]
+        if len(block_ids) != len(set(block_ids)):
+            raise HTTPException(422, "图表标识不能重复")
+        if not app.state.store.update_completed_report(job_id, workspace, body.title.strip(), body.markdown, chart_blocks):
             raise HTTPException(409, "报告状态已变化，请重新打开后再保存")
         return owned(job_id, workspace)
 
@@ -1305,6 +1357,48 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def get_job(job_id: str, x_workspace_id: str | None = Header(default=None)):
         return owned(job_id, normalize_workspace(x_workspace_id))
 
+    @app.post("/api/chart-blocks/preview")
+    async def preview_chart_block(
+        file: UploadFile = File(...),
+        category_column: str = Form(default=""),
+        value_column: str = Form(default=""),
+        aggregation: Literal["sum", "count"] = Form(default="sum"),
+        sort_order: str = Form(default="value_desc"),
+        chart_type: Literal["bar", "line"] = Form(default="bar"),
+        title: str = Form(default=""),
+        unit: str = Form(default=""),
+        description: str = Form(default=""),
+    ):
+        filename = (file.filename or "销售数据.csv").replace("\\", "/").split("/")[-1]
+        if Path(filename).suffix.lower() != ".csv":
+            await file.close()
+            raise HTTPException(415, "请选择 CSV 文件")
+        raw = await file.read(engine.MAX_SOURCE_BYTES + 1)
+        await file.close()
+        if len(raw) > engine.MAX_SOURCE_BYTES:
+            raise HTTPException(413, "CSV 文件不得超过 1 MiB")
+        try:
+            inspection = await asyncio.to_thread(inspect_chart_csv, raw)
+            result = {**inspection, "source_name": filename, "block": None, "svg": ""}
+            if category_column:
+                if not value_column:
+                    raise ValueError("请选择数值列")
+                block = await asyncio.to_thread(
+                    aggregate_csv, raw, category_column, value_column, aggregation, sort_order,
+                    source_name=filename,
+                )
+                block.update({
+                    "id": str(uuid4()), "chart_type": chart_type,
+                    "title": title.strip() or f"{category_column}汇总",
+                    "unit": unit.strip(), "description": description.strip(),
+                })
+                block = validate_chart_block(block)
+                result["block"] = block
+                result["svg"] = await asyncio.to_thread(render_chart_block_svg, block)
+            return result
+        except (UnicodeDecodeError, TypeError, ValueError, KeyError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+
     def presentation_sections(markdown: str) -> list[dict]:
         sections = []
         current = None
@@ -1367,6 +1461,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             {"id": spec["id"], "kind": spec["kind"], "title": spec["title"],
              "native": spec["kind"] in {"bar", "line", "grouped-bar"}}
             for spec in chart_specs(job["evidence"])
+        ] + [
+            {"id": spec["id"], "kind": spec["kind"], "title": spec["title"], "native": True}
+            for spec in chart_blocks_for_presentation(job.get("chart_blocks", []))
         ]
         sections = presentation_sections(job["markdown"])
         return {
@@ -1392,7 +1489,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 raise HTTPException(422, "报告章节不能重复")
             requested_sections[selection.id] = selection
 
-        available_charts = chart_specs(job["evidence"])
+        available_charts = chart_specs(job["evidence"]) + chart_blocks_for_presentation(job.get("chart_blocks", []))
         chart_by_id = {chart["id"]: chart for chart in available_charts}
         if len(body.chart_ids) != len(set(body.chart_ids)) or any(chart_id not in chart_by_id for chart_id in body.chart_ids):
             raise HTTPException(422, "演示文稿包含无效或重复的图表")
@@ -1454,7 +1551,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             "findings": body.slide_titles.get("findings", "").strip() or "关键发现",
         }
         content = export_pptx(
-            job["markdown"], deck_title, job["evidence"],
+            job["markdown"] + "\n\n" + chart_blocks_markdown(job.get("chart_blocks", [])),
+            deck_title, job["evidence"],
             sections=ordered_sections, charts=ordered_charts,
             notes={
                 "report_dates": {"created": report_date}, "filters": body.filters,
@@ -1559,19 +1657,21 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if format not in {"md", "html", "pptx"}:
             raise HTTPException(400, "只支持 md、html 或 pptx 导出")
         headers = {"Content-Disposition": f'attachment; filename="report-{job_id[:8]}.{format}"', "X-Content-Type-Options": "nosniff"}
+        markdown = "\n\n".join(part for part in (job['markdown'], chart_blocks_markdown(job.get('chart_blocks', []))) if part)
         if format == "md":
-            return Response(job['markdown'], media_type="text/markdown; charset=utf-8", headers=headers)
+            return Response(markdown, media_type="text/markdown; charset=utf-8", headers=headers)
         if format == "pptx":
-            content = export_pptx(job['markdown'], job['title'], job['evidence'])
+            content = export_pptx(markdown, job['title'], job['evidence'],
+                                  charts=chart_blocks_for_presentation(job.get('chart_blocks', [])))
             return Response(content, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation", headers=headers)
-        return HTMLResponse(export_html(job['markdown'], job['title'], job['evidence']), headers=headers)
+        return HTMLResponse(export_html(job['markdown'], job['title'], job['evidence'], job.get('chart_blocks', [])), headers=headers)
 
     @app.get("/api/jobs/{job_id}/preview")
     def preview(job_id: str, workspace: str = Query(...)):
         job = owned(job_id, normalize_workspace(workspace))
         if job['status'] != 'completed':
             raise HTTPException(409, "报告尚未完成")
-        return HTMLResponse(export_html(job['markdown'], job['title'], job['evidence']))
+        return HTMLResponse(export_html(job['markdown'], job['title'], job['evidence'], job.get('chart_blocks', [])))
 
     @app.get("/")
     def index():
