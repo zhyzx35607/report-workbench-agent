@@ -4,14 +4,16 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>纸页 · 报告工作台</title>
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/chart-blocks.css">
+  <script src="/static/chart-blocks.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
 <aside class="sidebar">
-  <a class="brand" href="/" aria-label="纸页报告工作台"><span class="mark">▤</span><div>纸页<small>REPORT WORKBENCH</small></div></a>
+  <a class="brand" href="/" aria-label="纸页报告工作台"><span class="mark">▤</span><div>纸页<small>本地报告工作台</small></div></a>
   <button id="new-report" class="button secondary wide">＋ 新建报告</button>
-  <nav class="primary-nav" aria-label="工作台导航"><a href="#client-packs">Client Packs</a><a href="#report-templates">报告模板</a><a href="#edition-compare">比较报告版本</a></nav>
-  <nav class="workflow-nav" aria-label="分析工作流"><a href="#variance-brief">Variance Brief</a><a href="#budget-variance">预算与实际</a><a href="#weekly-brief">每周简报</a><a href="#scenario-forecast">情景预测</a></nav>
+  <nav class="primary-nav" aria-label="工作台导航"><a href="#client-packs">客户简报</a><a href="#report-templates">报告模板</a></nav>
+  <nav class="workflow-nav" aria-label="分析工作流"><a href="#variance-brief">差异简报</a><a href="#budget-variance">预算与实际</a><a href="#weekly-brief">每周简报</a><a href="#scenario-forecast">情景预测</a></nav>
   <div class="history-label">最近报告 <button id="refresh" title="刷新历史" aria-label="刷新历史">↻</button></div>
   <div id="history" class="history"></div>
   <div class="history-label">多模板批次 <button id="refresh-batches" aria-label="刷新批次">↻</button></div>
@@ -22,7 +24,7 @@
   <header><div><span class="eyebrow">从资料到可核验的报告</span><h1>让每个结论，都有来处。</h1><p>汇总多份表格、经营记录和项目资料。先计算可核验的证据，再选择是否让模型辅助解读。</p></div><span class="local-badge">● 本机工作台</span></header>
   <div id="notice" role="alert" hidden></div>
   <section id="client-packs" class="card client-packs">
-    <div class="section-title"><h2>Client Packs</h2><span class="hint">从一份项目状态 CSV 为每位客户生成进展简报</span></div>
+    <div class="section-title"><h2>客户简报</h2><span class="hint">从一份项目状态 CSV 为每位客户生成进展简报</span></div>
     <div class="client-packs-layout">
       <div class="client-packs-controls">
         <label class="client-packs-upload">项目状态 CSV<input id="client-packs-file" type="file" accept=".csv,text/csv"></label>
@@ -82,7 +84,7 @@
     </div>
   </section>
   <section id="variance-brief" class="card variance-brief">
-    <div class="section-title"><h2>Variance Brief · 期间 KPI 变化</h2><span class="hint">上传两个可比期间，查看各分组对变化的贡献</span></div>
+    <div class="section-title"><h2>期间 KPI 变化简报</h2><span class="hint">上传两个可比期间，查看各分组对变化的贡献</span></div>
     <div class="variance-brief-files">
       <label>基准期间 CSV<input id="vb-baseline-file" type="file" accept=".csv,text/csv"></label>
       <label>当前期间 CSV<input id="vb-current-file" type="file" accept=".csv,text/csv"></label>
@@ -94,7 +96,7 @@
         <fieldset><legend>基准期间字段</legend><label>KPI 数值列<select id="vb-baseline-metric"></select></label><label>分组列<select id="vb-baseline-group"></select></label></fieldset>
         <fieldset><legend>当前期间字段</legend><label>KPI 数值列<select id="vb-current-metric"></select></label><label>分组列<select id="vb-current-group"></select></label></fieldset>
       </div>
-      <div class="vb-run-row"><label>聚合方式<select id="vb-aggregation"><option value="sum">求和</option><option value="average">平均值</option><option value="count">记录数</option></select></label><button id="vb-compare" class="button primary" disabled>生成 Variance Brief</button><span id="vb-status" aria-live="polite"></span></div>
+      <div class="vb-run-row"><label>聚合方式<select id="vb-aggregation"><option value="sum">求和</option><option value="average">平均值</option><option value="count">记录数</option></select></label><button id="vb-compare" class="button primary" disabled>生成差异简报</button><span id="vb-status" aria-live="polite"></span></div>
       <div id="vb-previews" class="vb-previews"></div>
     </div>
     <div id="vb-result" class="vb-result" hidden>
@@ -205,7 +207,7 @@
   </section>
   <section id="editor" class="card editor">
     <div class="section-title"><h2><span>01</span> 准备资料</h2><span class="hint">文本 UTF-8 · 单个 1 MiB · 合计 4 MiB · 最多 8 份</span></div>
-    <div class="title-row"><label>报告标题<input id="title" maxlength="120" value="本周学习投入分析" placeholder="为这份报告起个名字"></label><label>生成方式<select id="mode"><option value="rules">规则模式 · 无需 API Key</option><option value="agent" disabled>报告 Agent · 尚未配置模型</option><option value="model" disabled>直接模型解读 · 尚未配置</option></select></label></div>
+    <div class="title-row"><label>报告标题<input id="title" maxlength="120" value="本周学习投入分析" placeholder="为这份报告起个名字"></label><label>生成方式<select id="mode"><option value="rules">规则模式 · 无需 API Key</option><option value="agent" disabled>报告智能体 · 尚未配置模型</option><option value="model" disabled>直接模型解读 · 尚未配置</option></select></label></div>
     <div class="input-grid">
       <div class="upload-zone"><span class="file-icon">↥</span><strong>添加你的资料</strong><p>CSV、JSON、JSONL、SQLite、工作表集合（.sheets）、Markdown 和 TXT</p><label class="button secondary">选择文件<input id="files" type="file" accept=".csv,.json,.jsonl,.sheets,.sqlite,.sqlite3,.db,.md,.txt" multiple hidden></label><small>或使用下面的合成样例开始</small><div class="sample-row"><button id="sample-csv">学习记录 CSV</button><button id="sample-notes">项目笔记 MD</button></div></div>
       <div class="paste-zone"><div class="paste-heading"><label for="paste">也可以直接粘贴</label><select id="paste-kind" aria-label="粘贴内容类型"><option value="md">Markdown</option><option value="txt">TXT</option><option value="csv">CSV</option><option value="json">JSON</option><option value="jsonl">JSONL</option><option value="csv_collection">CSV 工作表集合</option></select></div><textarea id="paste" placeholder="粘贴一段笔记，或带表头的 CSV 数据…"></textarea><div class="paste-bottom"><input id="paste-name" maxlength="120" aria-label="资料名称" placeholder="资料名称（可选）"><button id="add-paste" class="button secondary">添加资料</button></div></div>
@@ -218,15 +220,19 @@
   </section>
   <section id="batch-panel" class="card" hidden><div class="section-title"><h2>批次进度 <span id="batch-status"></span></h2><button id="export-batch" class="button secondary" disabled>下载完成报告 ZIP</button></div><h3 id="batch-title"></h3><div id="batch-jobs" class="batch-jobs"></div></section>
   <section class="card result">
-    <div class="section-title"><h2><span>02</span> 报告与证据</h2><div class="exports"><button id="save-report-template" disabled>保存为模板</button><button id="compare-active-edition" disabled>比较版本</button><button id="export-md" disabled>↓ Markdown</button><button id="export-html" disabled>↓ HTML</button><button id="export-pptx" title="选择章节与图表，整理成可编辑演示文稿" disabled>制作演示文稿</button><button id="print" disabled>打印预览</button><button id="retry" hidden>重试报告</button></div></div>
+    <div class="section-title"><h2><span>02</span> 报告与证据</h2><div class="exports"><button id="save-report-template" disabled>保存为模板</button><button id="export-md" disabled>↓ Markdown</button><button id="export-html" disabled>↓ HTML</button><button id="export-pptx" title="选择章节与图表，整理成可编辑演示文稿" disabled>制作演示文稿</button><button id="print" disabled>打印预览</button><button id="retry" hidden>重试报告</button></div></div>
     <div id="progress-panel" hidden><div class="progress-label"><span id="stage">等待生成</span><button id="cancel" class="danger">取消任务</button></div><progress id="progress" max="100" value="0"></progress></div>
-    <details id="agent-trace" hidden open><summary>Agent 执行步骤 <small>仅动作与结果摘要，不保存隐藏思维</small></summary><button id="export-trace" class="button secondary">导出公开轨迹 JSON</button><ol id="trace-list"></ol></details>
+    <details id="agent-trace" hidden open><summary>智能体执行步骤 <small>仅动作与结果摘要，不保存隐藏思维</small></summary><button id="export-trace" class="button secondary">导出公开轨迹 JSON</button><ol id="trace-list"></ol></details>
     <div id="result-empty"><span>▧</span><h3>你的第一份报告，从一份资料开始</h3><p>完成后，你会看到输入来源、统计证据、生成方式与完整报告。</p></div>
     <div id="result-meta" hidden></div>
     <details id="report-editor" class="report-editor" hidden>
       <summary>编辑报告 Markdown</summary>
       <label for="report-markdown-editor">报告内容</label>
       <textarea id="report-markdown-editor" rows="18" spellcheck="false"></textarea>
+      <section class="report-chart-editor">
+        <div><h3>数据图表</h3><p>上传 CSV，选择分类和数值字段，插入图表后再保存报告。</p></div>
+        <div id="report-chart-block-editor"></div>
+      </section>
       <div class="report-editor-actions"><button id="save-report-edits" class="button secondary" type="button">保存编辑</button><span id="report-editor-status" role="status"></span></div>
     </details>
     <details id="claim-panel" hidden><summary>模型数值核验 <span id="claim-count"></span></summary><ul id="claim-list"></ul></details>
@@ -270,18 +276,7 @@
     <p id="presentation-status" class="presentation-status" role="status"></p>
     <div class="presentation-actions"><button id="presentation-cancel" class="button secondary" type="button">取消</button><button id="presentation-download" class="button primary" type="button">下载 .pptx</button></div>
   </dialog>
-  <section id="edition-compare" class="card edition-compare">
-    <div class="section-title"><div><h2>比较报告版本</h2><p class="hint">按章节标题配对，检查两个已保存版本的文字变化</p></div><div class="edition-compare-actions"><button id="edition-compare-export" class="button secondary" disabled>↓ 下载独立 HTML</button><button id="edition-compare-run" class="button primary">比较版本</button></div></div>
-    <div class="compare-selects"><label>较早版本<select id="edition-compare-previous"><option value="">选择已完成报告</option></select></label><label>较新版本<select id="edition-compare-current"><option value="">选择已完成报告</option></select></label></div>
-    <p class="edition-compare-note">数值变化只表示报告文字不同，不代表业务结论。每个章节都可打开原报告查看上下文。</p>
-    <div id="edition-compare-status" role="status" aria-live="polite"></div>
-    <section id="edition-compare-corrections" class="edition-correction" hidden aria-label="修正章节配对">
-      <div><h3>修正未匹配章节</h3><p>标题改名时，选择对应的旧、新章节后重新比较。</p></div>
-      <div class="edition-correction-controls"><label>较早版本章节<select id="edition-compare-old-section"><option value="">选择未匹配章节</option></select></label><span aria-hidden="true">→</span><label>较新版本章节<select id="edition-compare-new-section"><option value="">选择未匹配章节</option></select></label><button id="edition-compare-correct" class="button secondary" type="button" disabled>配对章节并更新</button></div>
-    </section>
-    <div id="edition-compare-result" class="edition-comparison-result" hidden></div>
-  </section>
-  <section class="card"><div class="section-title"><h2><span>03</span> 指标对比</h2><button id="compare" class="button secondary">比较指标</button></div><div class="compare-selects"><label>基线报告<select id="compare-left"><option value="">选择已完成报告</option></select></label><label>对照报告<select id="compare-right"><option value="">选择已完成报告</option></select></label></div><label class="diff-toggle"><input id="diff-changed" type="checkbox"> 只看变化指标</label><div id="comparison" hidden></div><p class="hint">比较持久化统计与来源哈希，差值为右侧减左侧；不会从模型文章抽取数值。</p></section>
+  <section class="card"><div class="section-title"><h2><span>03</span> 已完成报告对比</h2><button id="compare" class="button secondary">比较指标</button></div><div class="compare-selects"><label>基线报告<select id="compare-left"><option value="">选择已完成报告</option></select></label><label>对照报告<select id="compare-right"><option value="">选择已完成报告</option></select></label></div><label class="diff-toggle"><input id="diff-changed" type="checkbox"> 只看变化指标</label><div id="comparison" hidden></div><p class="hint">比较持久化统计与来源哈希，差值为右侧减左侧；不会从模型文章抽取数值。</p></section>
   <footer>独立实现的个人报告工具 · 规则模式完全本地处理 · 模型模式只发送统计与有限摘录</footer>
 </main>
 </body>

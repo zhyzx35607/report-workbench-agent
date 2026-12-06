@@ -1,16 +1,16 @@
-# 纸页 · Report Workbench Agent
+# 纸页 · 本地报告工作台
 
-> **English Summary**: A bounded tool-calling personal report workbench built with FastAPI, SQLite, and zero-build vanilla JS. Supports deterministic CSV statistics & SVG charts, six distinct report templates, bounded read-only multi-table SQL, deterministic analysis, concurrency-limited DAG batches with SSE progress & cancellation, workspace-isolated history, persistent metric comparison, and traceable Markdown/HTML/ZIP exports.
-
-一个有界工具调用的个人报告 Agent：输入学习笔记、开源项目数据或个人记录，由模型选择检查资料、比较真实指标，再生成附带来源的结构化报告。后端采用 FastAPI 与 SQLite，前端是无需构建的原生浏览器界面。
+一个有界工具调用的个人报告智能体：输入学习笔记、开源项目数据或个人记录，由模型选择检查资料、比较真实指标，再生成附带来源的结构化报告。后端采用 FastAPI 与 SQLite，前端是无需构建的原生浏览器界面。
 
 [![Tests](https://github.com/zhyzx35607/report-workbench-agent/actions/workflows/test.yml/badge.svg)](https://github.com/zhyzx35607/report-workbench-agent/actions/workflows/test.yml)
 
-![v2.0 多模板批次、CSV 图表与报告对比的实际页面](docs/screenshots/v02-workbench.jpg)
+![多模板批次、CSV 图表与报告对比页面](docs/screenshots/v02-workbench.jpg)
 
 默认规则模式不需要 API Key，也不访问外网。CSV 的行数、缺失值、零值、数值合计/均值/中位数/极值与文本高频值来自实际输入。Markdown/TXT 提供字符统计、标题索引和原文摘录，明确标为**规则提要，不是全文语义摘要**。可选模型模式在确定性证据之后补充解释；接口失败会使任务失败，不生成虚构报告。
 
 v2.0 已实现六种报告模板、多表只读 SQL、确定性统计与 SVG 图表、并发受控 DAG 批次、单任务取消、完成报告 ZIP 和已完成报告指标对比。模板实际改变目标提示与报告区块；同一份输入可按模板生成差异化结构的报告。
+
+报告编辑器还支持把 CSV 汇总直接插入当前报告。选择分类列、数值列、求和或计数、排序方式及柱状图或折线图后即可预览；标题、单位和数据说明可编辑，汇总表可展开查看。区块与完整汇总数据会随报告保存，重新打开后仍可编辑，并随 Markdown、HTML、打印预览和 PowerPoint 导出。
 
 提供三种清晰区分的模式：
 
@@ -18,9 +18,9 @@ v2.0 已实现六种报告模板、多表只读 SQL、确定性统计与 SVG 图
 |---|---|---|
 | 规则模式 | 确定性统计、原文摘录、来源与导出 | 否 |
 | 直接模型解读 | 一次请求解读已解析证据，不声称有工具规划 | 是 |
-| 报告 Agent | 模型选择工具 → 严格校验 → 执行工具 → 回传结果 → 继续或完成 | 是，接口必须支持 function tools |
+| 报告智能体 | 模型选择工具 → 严格校验 → 执行工具 → 回传结果 → 继续或完成 | 是，接口必须支持函数工具 |
 
-Agent 不是把一次摘要请求换个名字：它有标准 `tool_calls` 协议、4 个工具白名单、严格参数校验、有限轮次、取消传播及持久化动作轨迹。没有实际检查过证据的最终回答会被拒绝。
+智能体不是把一次摘要请求换个名字：它有标准 `tool_calls` 协议、4 个工具白名单、严格参数校验、有限轮次、取消传播及持久化动作轨迹。没有实际检查过证据的最终回答会被拒绝。
 
 本项目专注于轻量、可验证的个人报告工作流，使用本地 SQLite 持久化与纯原生前端交互，无需外部服务即可开箱体验。
 
@@ -73,33 +73,33 @@ python -m report_workbench_agent.email_digest --output email-digest.eml
 
 ## 预算与实际支出对比
 
-**Budget Variance** 页面支持分别上传预算和实际 CSV、独立映射期间/分类/金额列，并查看按分类与期间连接的差异、favorability 方向和可编辑说明。缺失记录与记录为零的金额会明确区分；零预算的百分比差异显示为未定义。报告可导出为独立 HTML 和 CSV。合成输入及从上传到导出的完整演示见 [预算差异 walkthrough](docs/budget-variance-walkthrough.md)，样例文件为 `examples/budget-plan.csv` 与 `examples/budget-actual.csv`。
+**预算差异**页面支持分别上传预算和实际 CSV、独立映射期间/分类/金额列，并查看按分类与期间连接的差异、有利方向和可编辑说明。缺失记录与记录为零的金额会明确区分；零预算的百分比差异显示为未定义。报告可导出为独立 HTML 和 CSV。合成输入及从上传到导出的完整演示见[预算差异操作说明](docs/budget-variance-walkthrough.md)，样例文件为 `examples/budget-plan.csv` 与 `examples/budget-actual.csv`。
 
 ## KPI 场景预测
 
-**Scenario Forecast** 页面可以上传含日期和数值指标的 CSV，自动识别日、周或月频率，查看透明基线，并调整增长、季节性和成本假设，对比乐观与自定义情景。图表和假设表可加入报告构建器并导出为 Markdown 或 HTML。使用合成销售样例的完整流程见 [scenario forecast walkthrough](docs/scenario-forecast-walkthrough.md)，文件为 `examples/scenario-sales.csv`。
+页面可以上传含日期和数值指标的 CSV，自动识别日、周或月频率，查看透明基线，并调整增长、季节性和成本假设，对比乐观与自定义情景。图表和假设表可加入报告构建器并导出为 Markdown 或 HTML。使用合成销售样例的完整流程见[情景预测操作说明](docs/scenario-forecast-walkthrough.md)，文件为 `examples/scenario-sales.csv`。
 
-## Refresh a saved report
+## 刷新已保存的报告
 
-The `report_refresh` CLI reuses a JSON template containing source mappings, filters, KPI definitions, chart selections, narrative blocks, and export settings. The example keeps the prior period in `prior.csv` and refreshes it with `current.csv`:
+`report_refresh` 命令行工具可复用 JSON 模板中的来源映射、筛选条件、KPI 定义、图表选择、叙述区块和导出设置。示例使用 `prior.csv` 作为基准，并用 `current.csv` 更新：
 
 ```bash
-python -m report_workbench_agent.report_refresh --template examples/report_refresh/template.json --input examples/report_refresh/current.csv --export /tmp/refreshed-report.html
+python -m report_workbench_agent.report_refresh --template examples/report_refresh/template.json --input examples/report_refresh/current.csv --export artifacts/refreshed-report.html
 ```
 
-The command previews added or removed columns and compares each KPI before exporting the side-by-side HTML. Add `--pdf /tmp/refreshed-report.pdf` for a PDF. The preview does not replace the saved baseline. Add `--confirm` after reviewing the preview to archive the prior version and promote the new period. A browser flow with column remapping, confirmation, comparison, and downloads is available with:
+命令会先预览新增或移除的列并比较各项 KPI，再导出并排 HTML。添加 `--pdf artifacts/refreshed-report.pdf` 可同时导出 PDF。预览不会替换已保存的基准数据；检查结果后添加 `--confirm`，即可归档旧版本并提升新期间。也可以启动浏览器流程，完成列映射、确认、比较和下载：
 
 ```bash
 python -m report_workbench_agent.report_refresh --web --template examples/report_refresh/template.json
 ```
 
-Run the complete example and open the HTML report with:
+运行完整示例并在默认浏览器中打开 HTML 报告：
 
 ```bash
-python -m report_workbench_agent.report_refresh --template examples/report_refresh/template.json --input examples/report_refresh/current.csv --export /tmp/refreshed-report.html --pdf /tmp/refreshed-report.pdf --open
+python -m report_workbench_agent.report_refresh --template examples/report_refresh/template.json --input examples/report_refresh/current.csv --export artifacts/refreshed-report.html --pdf artifacts/refreshed-report.pdf --open
 ```
 
-The sample datasets and saved mapping are in `examples/report_refresh/`. The full walkthrough is in [docs/report-refresh-walkthrough.md](docs/report-refresh-walkthrough.md).
+样例数据与已保存的映射位于 `examples/report_refresh/`，完整操作说明见 [报告刷新流程](docs/report-refresh-walkthrough.md)。
 
 ## 模板、图表与批次
 
@@ -145,7 +145,7 @@ $env:REPORT_MODEL_NAME = 'your-local-model'
 
 模型模式发送分析目标、文件名/哈希、CSV 统计和文档的有限摘录；不发送没有被摘录的文档全文。模型解释与确定性证据分开展示，解释仍需人工核验。没有模型服务时，规则模式保持可用。
 
-## Agent 工具与执行约束
+## 智能体工具与执行约束
 
 | 工具 | 参数 | 实际操作 |
 |---|---|---|
@@ -155,7 +155,7 @@ $env:REPORT_MODEL_NAME = 'your-local-model'
 
 比较支持 CSV 行数/列数、文档字符数/行数，以及 CSV 指定列的合计、均值、极值、非空或缺失数量。工具只操作当前任务的已解析证据，不提供任意 Python、Shell、文件路径或数据库访问。SQL 单独经只读 AST 白名单与内存数据库执行。来源 ID 必须存在，额外参数、错误类型、缺失列、重复 ID、非法工具名都会使任务明确失败。
 
-每个 Agent 任务最多 **6 轮模型请求**，每轮最多 **3 次工具调用**；工具参数最多 4096 字符、单次结果最多 24000 字符、累计模型上下文最多 120000 字符。达到上限仍未 final 时任务失败，不能把中间产物当作成功报告。最终回答之前必须至少完成一次 `inspect_source`、`compare_metrics` 或 `run_readonly_query`。
+每个智能体任务最多 **6 轮模型请求**，每轮最多 **3 次工具调用**；工具参数最多 4096 字符、单次结果最多 24000 字符、累计模型上下文最多 120000 字符。达到上限仍未 final 时任务失败，不能把中间产物当作成功报告。最终回答之前必须至少完成一次 `inspect_source`、`compare_metrics` 或 `run_readonly_query`。
 
 已经成功执行的同一工具、规范化参数和不可变证据指纹再次出现时，运行时以 `no_progress` 失败结束，防止反复获取相同证据。检查另一份来源仍是合法的新动作。
 
@@ -169,7 +169,7 @@ $env:REPORT_MODEL_NAME = 'your-local-model'
 - CSV 使用逗号分隔，必须有唯一且非空的表头，至少一行数据，最多 50000 行、100 列。完全空白行忽略；列数不一致会明确失败。
 - 数值列要求所有非空值均可解析为有限十进制数。缺失值不参与统计；精确合计使用 Decimal；非终止比率使用有限精度。分析器按 Decimal 的确定性精度边界接受数值。不会推断列的单位、金额意义、比例或因果。
 - 文档模式依次摘录前 5 个非标题段落，每段最多 420 字符，展示前 12 个 Markdown 标题；长文后部可能未包含在摘录中。
-- 直接模型解读模式最多发送 60000 字符的证据 JSON；Agent 模式使用上述分步预算。每次模型请求超时为 90 秒，连接超时为 10 秒。
+- 直接模型解读模式最多发送 60000 字符的证据 JSON；智能体模式使用上述分步预算。每次模型请求超时为 90 秒，连接超时为 10 秒。
 - 进度是实际处理阶段与输入完成比例，不是假装逐字生成。模型调用期间显示等待状态。取消会关闭本地等待并阻止保存报告，远端供应商可能仍完成已接收的请求。
 - 报告保存最终 Markdown、来源元数据、确定性统计、图表的有限数值采样、文档有限摘录、任务/批次状态与公开轨迹；不另存上传原件。SQLite 默认位于 `data/reports.sqlite3`，旧数据库自动增列并保留历史。旧报告没有持久化 evidence 时仍能查看和导出，但不能参与新指标对比。
 - 来源 SHA-256 和字节数针对实际参与分析的 UTF-8 文本计算；上传时剔除 UTF-8 BOM，因此带 BOM 文件的原始字节哈希可能不同。
@@ -183,7 +183,7 @@ flowchart TD
     UI[浏览器：输入、进度、动作轨迹] --> API[FastAPI：校验、任务与工作区]
     API --> E[确定性解析与来源 SHA-256]
     E --> R[规则模式]
-    E --> A[有界 Agent 循环]
+    E --> A[有界智能体循环]
     E --> M[一次模型解读]
     A --> L[模型选择工具或 final]
     L --> V[工具名、参数、轮次与上下文校验]
@@ -221,9 +221,9 @@ Python 测试覆盖连接器、SQL 沙盒、统计精度、忠实度、六模板
 
 固定离线运行时评测为 **40/40 通过**，场景结果写入 [docs/eval-runtime-40.md](docs/eval-runtime-40.md)。评测使用本地夹具，不调用真实模型，也不衡量模型回答质量。
 
-## 相关个人 Agent 项目（Portfolio）
+## 相关项目
 
-- [Warehouse Modeling Agent](https://github.com/zhyzx35607/warehouse-modeling-agent) — LangGraph 数仓分层建模、SQL 编译校验与本地 CSV 实验室
-- [Knowledge Navigator Agent](https://github.com/zhyzx35607/knowledge-navigator-agent) — 有界搜索/阅读工具、SQLite FTS5 + 混合召回与实时过期引用核验
-- [Report Workbench Agent](https://github.com/zhyzx35607/report-workbench-agent) — 确定性 CSV 统计/图表、多模板批次队列、SSE 进度与可追溯报告导出
-- [TraceForge](https://github.com/zhyzx35607/TraceForge) — 证据驱动的代码故障调查、SHA-256 审批绑定补丁与隔离回归验证工作台
+- [Warehouse Modeling Agent](https://github.com/zhyzx35607/warehouse-modeling-agent) — 基于 LangGraph 的数仓分层建模、SQL 编译校验与本地 CSV 实验室
+- [Knowledge Navigator Agent](https://github.com/zhyzx35607/knowledge-navigator-agent) — 有界搜索和阅读工具、SQLite FTS5 混合召回与实时过期引用核验
+- [Report Workbench Agent](https://github.com/zhyzx35607/report-workbench-agent) — 确定性 CSV 统计和图表、多模板批次队列、SSE 进度与可追溯报告导出
+- [TraceForge](https://github.com/zhyzx35607/TraceForge) — 证据驱动的代码故障调查、绑定 SHA-256 审批的补丁与隔离回归验证工作台

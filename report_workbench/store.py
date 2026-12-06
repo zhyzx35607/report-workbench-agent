@@ -32,6 +32,8 @@ class Store:
                                      'retry_of': 'TEXT'}.items():
                 if name not in columns:
                     conn.execute(f'ALTER TABLE jobs ADD COLUMN {name} {definition}')
+            if 'chart_blocks' not in columns:
+                conn.execute("ALTER TABLE jobs ADD COLUMN chart_blocks TEXT NOT NULL DEFAULT '[]'")
             conn.execute('CREATE TABLE IF NOT EXISTS batches (id TEXT PRIMARY KEY, workspace TEXT NOT NULL, title TEXT NOT NULL, created_at TEXT NOT NULL)')
             conn.execute('''CREATE TABLE IF NOT EXISTS budget_variance (
                 id TEXT PRIMARY KEY, workspace TEXT NOT NULL, payload TEXT NOT NULL,
@@ -106,7 +108,7 @@ class Store:
         item = dict(row)
         item.pop("workspace", None)
         item["sources"] = json.loads(item["sources"])
-        for key in ('trace', 'evidence', 'faithfulness', 'dependencies'):
+        for key in ('trace', 'evidence', 'faithfulness', 'dependencies', 'chart_blocks'):
             if key in item:
                 item[key] = json.loads(item[key])
         return item
@@ -163,11 +165,11 @@ class Store:
                 timestamp, timestamp, f'report-template:{template_id}', None, '[]', '[]', 'null', '[]', 0, None,
             ))
 
-    def update_completed_report(self, report_id, workspace, title, markdown):
+    def update_completed_report(self, report_id, workspace, title, markdown, chart_blocks):
         with self.connect() as conn:
-            cursor = conn.execute('''UPDATE jobs SET title=?,markdown=?,updated_at=?
+            cursor = conn.execute('''UPDATE jobs SET title=?,markdown=?,chart_blocks=?,updated_at=?
                 WHERE id=? AND workspace=? AND status='completed' ''',
-                                  (title, markdown, now(), report_id, workspace))
+                                  (title, markdown, json.dumps(chart_blocks, ensure_ascii=False), now(), report_id, workspace))
         return cursor.rowcount == 1
 
     def save_budget_variance(self, report_id, workspace, payload):

@@ -63,7 +63,18 @@ def inspect_csv(content: str | bytes) -> dict:
     """Return CSV column names, row count, and a bounded preview."""
     headers, rows = _read_csv(content)
     preview = [dict(zip(headers, row)) for row in rows[:MAX_PREVIEW_ROWS]]
-    return {"columns": headers, "row_count": len(rows), "preview": preview}
+    numeric_columns = []
+    for index, name in enumerate(headers):
+        try:
+            for row_number, row in enumerate(rows, start=2):
+                if row[index]:
+                    _decimal(row[index], row_number, name)
+        except ValueError:
+            continue
+        if any(row[index] for row in rows):
+            numeric_columns.append(name)
+    return {"columns": headers, "numeric_columns": numeric_columns,
+            "row_count": len(rows), "preview": preview}
 
 
 def _decimal(value: str, row_number: int, column: str) -> Decimal:
@@ -103,7 +114,7 @@ def aggregate_csv(
         raise ValueError("请选择存在的数值列")
     if aggregation not in {"sum", "count"}:
         raise ValueError("汇总方式必须是求和或计数")
-    if sort_order not in {"value_desc", "value_asc", "category_asc"}:
+    if sort_order not in {"value_desc", "value_asc", "category_asc", "category_desc"}:
         raise ValueError("排序方式无效")
 
     category_index = headers.index(category_column)
@@ -125,8 +136,8 @@ def aggregate_csv(
                       for category, group in grouped.items()]
         else:
             values = [(category, group[0], int(group[1])) for category, group in grouped.items()]
-        if sort_order == "category_asc":
-            values.sort(key=lambda row: (row[0].casefold(), row[0]))
+        if sort_order in {"category_asc", "category_desc"}:
+            values.sort(key=lambda row: (row[0].casefold(), row[0]), reverse=sort_order == "category_desc")
         elif sort_order == "value_asc":
             values.sort(key=lambda row: (row[1], row[0].casefold(), row[0]))
         else:
@@ -194,7 +205,7 @@ def validate_chart_block(block: dict) -> dict:
     if aggregation not in {"sum", "count"}:
         raise ValueError("汇总方式必须是求和或计数")
     sort_order = block.get("sort_order", "value_desc")
-    if sort_order not in {"value_desc", "value_asc", "category_asc"}:
+    if sort_order not in {"value_desc", "value_asc", "category_asc", "category_desc"}:
         raise ValueError("排序方式无效")
 
     def text_field(key: str, default: str, limit: int, required: bool = False) -> str:

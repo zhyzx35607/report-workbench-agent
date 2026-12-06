@@ -37,7 +37,8 @@ async function harness() {
         assert.equal(selector, 'input[name="batch-template"]:checked');
         return checkedTemplates.map(value => ({ value }));
       } },
-    window: { open: (...args) => prints.push(args) },
+    window: { ReportChartBlocks: { mount: () => ({ reset() {}, setBlocks() {} }) },
+      open: (...args) => prints.push(args) },
     EventSource: class {
       constructor(url) { this.url = url; this.listeners = {}; streams.push(this); }
       addEventListener(name, callback) { this.listeners[name] = callback; }
