@@ -646,10 +646,11 @@ $("print").onclick=()=>{if(activeJob?.id===activeId && activeJob?.status==="comp
 function resetEditor() {
   selectionVersion++;
   batchVersion++;activeBatchId=null;compareVersion++;$('batch-panel').hidden=true;$('comparison').hidden=true;
+  reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;
   if(stream){stream.close();stream=null;}activeId=null;activeJob=null;reportEditorSourceId=null;reportEditorDirty=false;sources=[];renderSources();notice();
   reportChartBlocks = []; reportChartBlockEditor.reset(); reportChartBlockEditor.setBlocks([]);
   $("generate").disabled=false;$("progress-panel").hidden=true;$("result-empty").hidden=false;$("preview").hidden=true;$("failure").hidden=true;$("result-meta").hidden=true;$("agent-trace").hidden=true;
-  $('report-editor').hidden=true;$('save-report-template').disabled=true;
+  $('report-editor').hidden=true;$('report-version-compare').hidden=true;$('report-version-results').replaceChildren();$('save-report-template').disabled=true;
   ["export-md","export-html","export-pptx","print","compare-active-edition"].forEach(id=>$(id).disabled=true);$("title").focus();
 }
 $("new-report").onclick=()=>{resetEditor();refreshHistory().catch(e=>notice(e.message));};
