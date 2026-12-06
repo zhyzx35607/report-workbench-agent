@@ -265,6 +265,49 @@
 .report-editor-actions{display:flex;align-items:center;gap:12px;margin-top:8px}
 .report-editor-actions .button{padding:7px 11px;font-size:10px}
 #report-editor-status{font-size:10px;color:var(--muted)}
+.report-version-name{width:min(240px,100%);font-size:10px}
+.report-version-name input{margin-top:3px;padding:6px 8px;font-size:10px}
+.report-version-compare{margin:14px 0 18px;padding:16px;border:1px solid var(--line);border-radius:9px;background:#fbfdfc}
+.report-version-heading,.report-version-controls{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.report-version-heading h3{margin:0;font-size:14px}
+.report-version-heading p{margin:3px 0 0;color:var(--muted);font-size:10px}
+.report-version-heading .button,.report-version-controls .button{padding:7px 11px;font-size:10px}
+.report-version-controls{justify-content:flex-start;margin-top:13px}
+.report-version-controls>label:not(.report-version-changes){min-width:190px;flex:1}
+.report-version-controls select{display:block;width:100%;margin-top:4px;padding:7px 9px;font-size:10px}
+.report-version-changes{display:flex;align-items:center;gap:6px;padding-top:17px;white-space:nowrap}
+.report-version-changes input{width:auto;margin:0;accent-color:var(--teal)}
+.report-version-status{min-height:16px;margin:7px 0;color:var(--muted);font-size:10px}
+.report-version-results{display:grid;gap:10px}
+.report-version-pair-label{margin:0 0 2px;color:var(--muted);font-size:10px}
+.report-version-empty{margin:0;padding:15px;text-align:center;color:var(--muted);font-size:11px}
+.report-version-section{min-width:0;padding:12px;border:1px solid #e4ece8;border-radius:7px;background:#fff}
+.report-version-section-heading{display:flex;align-items:center;gap:9px;margin-bottom:8px}
+.report-version-section-heading h4{margin:0;font-size:12px}
+.report-version-section h5{margin:9px 0 5px;font-size:10px;color:#617579}
+.report-version-badge{border-radius:20px;padding:2px 7px;font-size:9px;white-space:nowrap}
+.report-version-badge.is-added{color:#13553e;background:#e1f4e8}
+.report-version-badge.is-removed{color:#8a3e35;background:#fae8e5}
+.report-version-badge.is-modified{color:#775314;background:#fff0c8}
+.report-version-badge.is-unchanged{color:#667579;background:#eef2f1}
+.report-version-inline-diff{white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;line-height:1.8}
+.report-version-inline-diff .is-added{background:#dcf2e2;color:#155d3b;text-decoration:none}
+.report-version-inline-diff .is-removed{background:#fbe4e1;color:#963f37;text-decoration:line-through}
+.report-version-text-pair,.report-version-table-pair,.report-version-image-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;min-width:0}
+.report-version-text-pair>div,.report-version-table-pair>div{min-width:0;padding:9px;border:1px solid #e8eeeb;border-radius:6px;background:#fbfdfc}
+.report-version-text-pair strong,.report-version-table-pair strong{display:block;margin-bottom:5px;color:var(--muted);font-size:9px}
+.report-version-text-pair pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;font-size:10px;line-height:1.65}
+.report-version-table-pair{overflow:auto}
+.report-version-table-pair table{border-collapse:collapse;font-size:9px}
+.report-version-table-pair th,.report-version-table-pair td{padding:5px 7px;border:1px solid #e2e9e6;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere}
+.report-version-table-pair th{background:#f2f7f4;font-weight:600}
+.report-version-table-pair .is-before-changed{background:#fae8e5;color:#8a3e35}
+.report-version-table-pair .is-after-changed{background:#dcf2e2;color:#155d3b}
+.report-version-image-pair figure{min-width:0;margin:0;padding:8px;border:1px solid #e8eeeb;border-radius:6px;background:#fbfdfc}
+.report-version-image-pair figcaption{margin-bottom:5px;color:var(--muted);font-size:9px}
+.report-version-image-pair img{display:block;max-width:100%;max-height:220px;margin:auto;object-fit:contain}
+.report-version-image-pair p{margin:8px;color:var(--muted);font-size:10px}
+@media(max-width:620px){.report-version-heading{align-items:flex-start}.report-version-controls{align-items:stretch}.report-version-controls>label:not(.report-version-changes){min-width:100%;flex-basis:100%}.report-version-changes{padding-top:0}.report-version-text-pair,.report-version-table-pair,.report-version-image-pair{grid-template-columns:1fr}}
 .editor-entry-actions{display:flex;align-items:center;gap:12px}
 .editor-entry-actions .button{padding:7px 11px;font-size:10px}
 .docx-import-summary{margin:12px 0;padding:12px 14px;border:1px solid #d5e5dc;border-radius:8px;background:#f4faf6;font-size:12px}
