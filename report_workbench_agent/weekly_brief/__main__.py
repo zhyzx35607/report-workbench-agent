@@ -7,7 +7,7 @@ from .core import build_brief
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="根据 CSV 文件生成每周经营简报。")
+    parser = ChineseArgumentParser(description="根据 CSV 文件生成每周经营简报。")
     parser.add_argument("csv", type=Path, help="UTF-8 编码的 CSV 文件")
     parser.add_argument("--date", required=True, help="日期列名称")
     parser.add_argument("--metric", required=True, help="数值指标列名称")

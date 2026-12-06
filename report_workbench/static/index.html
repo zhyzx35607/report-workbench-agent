@@ -12,7 +12,7 @@
 <aside class="sidebar">
   <a class="brand" href="/" aria-label="纸页报告工作台"><span class="mark">▤</span><div>纸页<small>本地报告工作台</small></div></a>
   <button id="new-report" class="button secondary wide">＋ 新建报告</button>
-  <nav class="primary-nav" aria-label="工作台导航"><a href="#client-packs">客户简报</a><a href="#report-templates">报告模板</a></nav>
+  <nav class="primary-nav" aria-label="工作台导航"><a href="#client-packs">客户简报</a><a href="#report-templates">报告模板</a><a href="#edition-compare">比较报告版本</a></nav>
   <nav class="workflow-nav" aria-label="分析工作流"><a href="#variance-brief">差异简报</a><a href="#budget-variance">预算与实际</a><a href="#weekly-brief">每周简报</a><a href="#scenario-forecast">情景预测</a></nav>
   <div class="history-label">最近报告 <button id="refresh" title="刷新历史" aria-label="刷新历史">↻</button></div>
   <div id="history" class="history"></div>
@@ -220,7 +220,7 @@
   </section>
   <section id="batch-panel" class="card" hidden><div class="section-title"><h2>批次进度 <span id="batch-status"></span></h2><button id="export-batch" class="button secondary" disabled>下载完成报告 ZIP</button></div><h3 id="batch-title"></h3><div id="batch-jobs" class="batch-jobs"></div></section>
   <section class="card result">
-    <div class="section-title"><h2><span>02</span> 报告与证据</h2><div class="exports"><button id="save-report-template" disabled>保存为模板</button><button id="export-md" disabled>↓ Markdown</button><button id="export-html" disabled>↓ HTML</button><button id="export-pptx" title="选择章节与图表，整理成可编辑演示文稿" disabled>制作演示文稿</button><button id="print" disabled>打印预览</button><button id="retry" hidden>重试报告</button></div></div>
+    <div class="section-title"><h2><span>02</span> 报告与证据</h2><div class="exports"><button id="save-report-template" disabled>保存为模板</button><button id="compare-active-edition" disabled>比较版本</button><button id="export-md" disabled>↓ Markdown</button><button id="export-html" disabled>↓ HTML</button><button id="export-pptx" title="选择章节与图表，整理成可编辑演示文稿" disabled>制作演示文稿</button><button id="print" disabled>打印预览</button><button id="retry" hidden>重试报告</button></div></div>
     <div id="progress-panel" hidden><div class="progress-label"><span id="stage">等待生成</span><button id="cancel" class="danger">取消任务</button></div><progress id="progress" max="100" value="0"></progress></div>
     <details id="agent-trace" hidden open><summary>智能体执行步骤 <small>仅动作与结果摘要，不保存隐藏思维</small></summary><button id="export-trace" class="button secondary">导出公开轨迹 JSON</button><ol id="trace-list"></ol></details>
     <div id="result-empty"><span>▧</span><h3>你的第一份报告，从一份资料开始</h3><p>完成后，你会看到输入来源、统计证据、生成方式与完整报告。</p></div>
@@ -277,6 +277,17 @@
     <p id="presentation-status" class="presentation-status" role="status"></p>
     <div class="presentation-actions"><button id="presentation-cancel" class="button secondary" type="button">取消</button><button id="presentation-download" class="button primary" type="button">下载 .pptx</button></div>
   </dialog>
+  <section id="edition-compare" class="card edition-compare">
+    <div class="section-title"><div><h2>比较报告版本</h2><p class="hint">按章节标题配对，检查两个已保存版本的文字变化</p></div><div class="edition-compare-actions"><button id="edition-compare-export" class="button secondary" disabled>↓ 下载独立 HTML</button><button id="edition-compare-run" class="button primary">比较版本</button></div></div>
+    <div class="compare-selects"><label>较早版本<select id="edition-compare-previous"><option value="">选择已完成报告</option></select></label><label>较新版本<select id="edition-compare-current"><option value="">选择已完成报告</option></select></label></div>
+    <p class="edition-compare-note">数值变化只表示报告文字不同，不代表业务结论。每个章节都可打开原报告查看上下文。</p>
+    <div id="edition-compare-status" role="status" aria-live="polite"></div>
+    <section id="edition-compare-corrections" class="edition-correction" hidden aria-label="修正章节配对">
+      <div><h3>修正未匹配章节</h3><p>标题改名时，选择对应的旧、新章节后重新比较。</p></div>
+      <div class="edition-correction-controls"><label>较早版本章节<select id="edition-compare-old-section"><option value="">选择未匹配章节</option></select></label><span aria-hidden="true">→</span><label>较新版本章节<select id="edition-compare-new-section"><option value="">选择未匹配章节</option></select></label><button id="edition-compare-correct" class="button secondary" type="button" disabled>配对章节并更新</button></div>
+    </section>
+    <div id="edition-compare-result" class="edition-comparison-result" hidden></div>
+  </section>
   <section class="card"><div class="section-title"><h2><span>03</span> 已完成报告对比</h2><button id="compare" class="button secondary">比较指标</button></div><div class="compare-selects"><label>基线报告<select id="compare-left"><option value="">选择已完成报告</option></select></label><label>对照报告<select id="compare-right"><option value="">选择已完成报告</option></select></label></div><label class="diff-toggle"><input id="diff-changed" type="checkbox"> 只看变化指标</label><div id="comparison" hidden></div><p class="hint">比较持久化统计与来源哈希，差值为右侧减左侧；不会从模型文章抽取数值。</p></section>
   <footer>独立实现的个人报告工具 · 规则模式完全本地处理 · 模型模式只发送统计与有限摘录</footer>
 </main>
