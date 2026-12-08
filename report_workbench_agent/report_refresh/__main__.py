@@ -28,7 +28,7 @@ def _print_preview(result: dict) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(
+    parser = ChineseArgumentParser(
         description="使用新的 CSV 期间数据更新已保存的报告模板。"
     )
     parser.add_argument("--template", type=Path, help="已保存的报告模板 JSON 文件")

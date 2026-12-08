@@ -47,6 +47,7 @@ from report_workbench_agent.chart_blocks import (
     validate_chart_block,
 )
 from report_workbench_agent.docx_import import convert_docx
+from report_workbench_agent.version_compare.core import compare_sections
 
 from . import agent, engine
 from .charts import chart_specs, compare_reports, render_charts, render_svg
@@ -136,6 +137,7 @@ class EditSavedReport(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     markdown: str = Field(min_length=1, max_length=30000)
     chart_blocks: list[dict] = Field(default_factory=list, max_length=12)
+    version_name: str | None = Field(default=None, max_length=80)
 
 
 class EditionCompareRequest(BaseModel):
@@ -399,6 +401,22 @@ def inline_report_resources(markdown: str, report_id: str, workspace: str, resou
         data_uri = f"data:{resource['media_type']};base64,{image}"
         markdown = markdown.replace(f"]({path})", f"]({data_uri})")
     return markdown
+
+
+def comparison_table_html(rows: list[list[str]], cell_changes: list[dict]) -> str:
+    changed = {
+        (change['row'], change['column'])
+        for change in cell_changes
+    }
+    rendered_rows = []
+    for row_index, row in enumerate(rows):
+        tag = 'th' if row_index == 0 else 'td'
+        cells = []
+        for column_index, value in enumerate(row):
+            changed_class = ' class="changed-cell"' if (row_index, column_index) in changed else ''
+            cells.append(f'<{tag}{changed_class}>{html.escape(value)}</{tag}>')
+        rendered_rows.append(f'<tr>{"".join(cells)}</tr>')
+    return f'<table>{"".join(rendered_rows)}</table>'
 
 
 def chart_blocks_markdown(blocks: list[dict] | None) -> str:
@@ -1205,6 +1223,46 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             raise HTTPException(409, '旧版报告缺少指标快照，请重新生成后比较')
         return compare_reports(a, b)
 
+    def edition_comparison(body: EditionCompareRequest, workspace: str, request: Request):
+        if body.previous_id == body.current_id:
+            raise HTTPException(422, '请选择两份不同的报告版本')
+        previous = owned(body.previous_id, workspace)
+        current = owned(body.current_id, workspace)
+        if previous['status'] != 'completed' or current['status'] != 'completed':
+            raise HTTPException(409, '只能比较已完成的报告版本')
+        from report_workbench_agent.edition_compare import compare_reports as compare_editions
+
+        def comparison_report(job):
+            url = str(request.url_for('preview', job_id=job['id']).include_query_params(workspace=workspace))
+            return {'id': job['id'], 'title': job['title'], 'markdown': job['markdown'], 'url': url}
+
+        try:
+            previous_report = comparison_report(previous)
+            current_report = comparison_report(current)
+            result = compare_editions(previous_report, current_report, body.section_matches or None)
+            result.setdefault('previous_report', {key: previous_report[key] for key in ('id', 'title', 'url')})
+            result.setdefault('current_report', {key: current_report[key] for key in ('id', 'title', 'url')})
+            return result
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post('/api/edition-compare')
+    def compare_editions(body: EditionCompareRequest, request: Request,
+                         x_workspace_id: str | None = Header(default=None)):
+        return edition_comparison(body, normalize_workspace(x_workspace_id), request)
+
+    @app.post('/api/edition-compare/export')
+    def export_edition_comparison(body: EditionCompareRequest, request: Request,
+                                  x_workspace_id: str | None = Header(default=None)):
+        from report_workbench_agent.edition_compare import export_html as export_edition_html
+
+        result = edition_comparison(body, normalize_workspace(x_workspace_id), request)
+        content = export_edition_html(result)
+        filename = f'edition-comparison-{body.previous_id[:8]}-{body.current_id[:8]}.html'
+        return Response(content, media_type='text/html; charset=utf-8',
+                        headers={'Content-Disposition': f'attachment; filename="{filename}"',
+                                 'X-Content-Type-Options': 'nosniff'})
+
     @app.get("/api/jobs")
     def history(x_workspace_id: str | None = Header(default=None)):
         return app.state.store.history(normalize_workspace(x_workspace_id))
@@ -1331,9 +1389,95 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         block_ids = [block["id"] for block in chart_blocks]
         if len(block_ids) != len(set(block_ids)):
             raise HTTPException(422, "图表标识不能重复")
-        if not app.state.store.update_completed_report(job_id, workspace, body.title.strip(), body.markdown, chart_blocks):
+        if not app.state.store.update_completed_report(job_id, workspace, body.title.strip(), body.markdown,
+                                                       chart_blocks, body.version_name):
             raise HTTPException(409, "报告状态已变化，请重新打开后再保存")
         return owned(job_id, workspace)
+
+    @app.get("/api/jobs/{job_id}/versions")
+    def report_versions(job_id: str, x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        job = owned(job_id, workspace)
+        if job['status'] != 'completed':
+            raise HTTPException(409, '只有已完成的报告可以查看保存版本')
+        app.state.store.ensure_report_version(job_id, workspace, job['title'], job['markdown'],
+                                              job.get('chart_blocks', []))
+        return {'versions': app.state.store.report_versions(job_id, workspace)}
+
+    def version_comparison(job_id: str, workspace: str, left_id: str, right_id: str,
+                           changes_only: bool):
+        job = owned(job_id, workspace)
+        if job['status'] != 'completed':
+            raise HTTPException(409, '只有已完成的报告可以比较保存版本')
+        left = app.state.store.report_version(job_id, workspace, left_id)
+        right = app.state.store.report_version(job_id, workspace, right_id)
+        if left is None or right is None:
+            raise HTTPException(404, '找不到所选保存版本')
+        return {
+            'left': {key: left[key] for key in ('id', 'name', 'saved_at')},
+            'right': {key: right[key] for key in ('id', 'name', 'saved_at')},
+            'sections': compare_sections(left['markdown'], right['markdown'], changes_only),
+        }
+
+    @app.get('/api/jobs/{job_id}/compare')
+    def compare_saved_report_versions(
+        job_id: str, left: str = Query(...), right: str = Query(...),
+        changes_only: bool = Query(default=False),
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        return version_comparison(job_id, normalize_workspace(x_workspace_id), left, right, changes_only)
+
+    @app.get('/api/jobs/{job_id}/versions/export.html')
+    def export_saved_report_version_comparison(
+        job_id: str, left: str = Query(...), right: str = Query(...),
+        changes_only: bool = Query(default=False),
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        workspace = normalize_workspace(x_workspace_id)
+        comparison = version_comparison(job_id, workspace, left, right, changes_only)
+        resources = app.state.store.report_resources(job_id, workspace)
+        image_data = {
+            f'/api/jobs/{job_id}/resources/{resource["id"]}?workspace={workspace}':
+                f'data:{resource["media_type"]};base64,{base64.b64encode(resource["content"]).decode("ascii")}'
+            for resource in resources
+        }
+        sections = []
+        for section in comparison['sections']:
+            changes = []
+            for change in section['changes']:
+                before = html.escape(change['before']).replace('\n', '<br>')
+                after = html.escape(change['after']).replace('\n', '<br>')
+                if change['type'] == 'image':
+                    before_source = change.get('before_url', '')
+                    after_source = change.get('after_url', '')
+                    before_url = image_data.get(before_source, before_source if before_source.startswith('data:image/') else '')
+                    after_url = image_data.get(after_source, after_source if after_source.startswith('data:image/') else '')
+                    before = f'<img alt="{html.escape(change.get("before_alt", ""), quote=True)}" src="{html.escape(before_url, quote=True)}">' if before_url else ''
+                    after = f'<img alt="{html.escape(change.get("after_alt", ""), quote=True)}" src="{html.escape(after_url, quote=True)}">' if after_url else ''
+                elif change['type'] == 'text':
+                    before_parts, after_parts = [], []
+                    for segment in change['segments']:
+                        text = html.escape(segment['text']).replace('\n', '<br>')
+                        if segment['kind'] in {'same', 'removed'}:
+                            before_parts.append(f'<del>{text}</del>' if segment['kind'] == 'removed' else text)
+                        if segment['kind'] in {'same', 'added'}:
+                            after_parts.append(f'<ins>{text}</ins>' if segment['kind'] == 'added' else text)
+                    before, after = ''.join(before_parts), ''.join(after_parts)
+                elif change['type'] == 'table':
+                    before = comparison_table_html(change['rows_before'], change['cell_changes'])
+                    after = comparison_table_html(change['rows_after'], change['cell_changes'])
+                kind = {'text': '文字', 'table': '表格', 'image': '图片'}[change['type']]
+                changes.append(f'<article class="change {change["status"]}"><h4>{kind} · {change["status"]}</h4><div class="sides"><div><b>旧版</b>{before or "<p>—</p>"}</div><div><b>新版</b>{after or "<p>—</p>"}</div></div></article>')
+            sections.append(f'<section><h2>{html.escape(section["title"])}</h2>{"".join(changes) if changes else "<p>本章节没有变化。</p>"}</section>')
+        title = f'{comparison["left"]["name"]} 与 {comparison["right"]["name"]} 的报告改动清单'
+        metadata = ''.join(
+            f'<p>{label}：{html.escape(comparison[key]["name"])} · 保存时间 {html.escape(comparison[key]["saved_at"])}</p>'
+            for key, label in (('left', '旧版本'), ('right', '新版本'))
+        )
+        document = f'''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'"><title>{html.escape(title)}</title><style>body{{font:15px/1.65 system-ui,sans-serif;max-width:1000px;margin:36px auto;padding:0 24px;color:#203b41}}h1{{font-size:26px}}section{{border-top:1px solid #dce6e1;padding:12px 0}}.change{{padding:12px;margin:12px 0;background:#f7faf8;border-radius:8px}}.sides{{display:grid;grid-template-columns:1fr 1fr;gap:16px}}.sides>div{{min-width:0;overflow-wrap:anywhere}}table{{border-collapse:collapse;width:100%;margin:8px 0;font-size:13px}}th,td{{border:1px solid #cbd8d2;padding:6px;text-align:left}}th{{background:#eef5f1}}.changed-cell{{background:#fff0c9}}del{{background:#ffe5de;color:#8a321e}}ins{{background:#dff4e6;color:#145c37;text-decoration:none}}img{{display:block;max-width:100%;max-height:320px;object-fit:contain}}@media(max-width:640px){{.sides{{grid-template-columns:1fr}}}}@media print{{body{{margin:0;max-width:none}}}}</style><main><h1>{html.escape(title)}</h1>{metadata}{''.join(sections)}</main></html>'''
+        headers = {'Content-Disposition': f'attachment; filename="report-changes-{job_id[:8]}.html"',
+                   'X-Content-Type-Options': 'nosniff'}
+        return HTMLResponse(document, headers=headers)
 
     @app.get("/api/email-digest/reports")
     def email_digest_reports(x_workspace_id: str | None = Header(default=None)):

@@ -63,7 +63,7 @@ def _inspect_message(message_bytes: bytes, report: dict[str, Any], sections: Seq
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="生成并检查高管邮件摘要 .eml 文件。")
+    parser = ChineseArgumentParser(description="生成并检查高管邮件摘要 .eml 文件。")
     parser.add_argument("--report", type=Path, default=FIXTURE, help="输入报告 JSON，默认使用项目自带样例")
     parser.add_argument("--output", type=Path, default=Path("email-digest.eml"), help="生成的 .eml 文件路径")
     parser.add_argument("--theme", choices=sorted(THEMES), default="evergreen", help="品牌主题")

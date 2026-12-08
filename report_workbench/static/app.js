@@ -5,8 +5,10 @@ localStorage.setItem("report-workspace", workspace);
 let sources = [], activeId = null, stream = null, activeJob = null;
 let reportEditorSourceId = null, reportEditorDirty = false;
 let reportChartBlocks = [], reportChartBlockEditor = null;
+let reportVersionsReportId = null, reportVersions = [], reportVersionsRequest = 0, reportCompareRequest = 0;
 let selectionVersion = 0, historyVersion = 0;
 let activeBatchId = null, batchVersion = 0, batchHistoryVersion = 0, compareVersion = 0;
+let editionCompareVersion = 0, editionComparisonState = null, editionSectionMatches = {};
 let presentationReport = null, presentationRequestVersion = 0;
 const templateNames = {study:'学习复盘', comparison:'数据对比', overview:'资料综述'};
 const statusNames = {queued:"等待中", running:"生成中", completed:"已完成", failed:"失败", cancelled:"已取消"};
@@ -79,6 +81,242 @@ function renderDocxImportSummary(job) {
     panel.append(list);
   }
 }
+function reportVersionDate(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value || '') : date.toLocaleString('zh-CN');
+}
+function updateReportVersionControls() {
+  const left = $('report-version-left').value, right = $('report-version-right').value;
+  const ready = reportVersions.length >= 2 && left && right && left !== right;
+  $('report-version-compare-button').disabled = !ready;
+  $('report-version-export').disabled = !ready;
+}
+function setReportVersionOptions(versions) {
+  reportVersions = versions;
+  const ordered = [...versions].sort((a, b) => new Date(a.saved_at) - new Date(b.saved_at));
+  const makeOptions = selected => {
+    const placeholder = textNode('option', '选择保存版本');
+    placeholder.value = '';
+    const options = [placeholder, ...ordered.map(version => {
+      const option = textNode('option', `${version.name} · ${reportVersionDate(version.saved_at)}`);
+      option.value = version.id;
+      return option;
+    })];
+    return {options, selected};
+  };
+  const previousLeft = $('report-version-left').value;
+  const previousRight = $('report-version-right').value;
+  const ids = new Set(ordered.map(version => version.id));
+  const leftDefault = ordered.length > 1 ? ordered[ordered.length - 2].id : '';
+  const rightDefault = ordered.length ? ordered[ordered.length - 1].id : '';
+  const left = makeOptions(ids.has(previousLeft) ? previousLeft : leftDefault);
+  const right = makeOptions(ids.has(previousRight) ? previousRight : rightDefault);
+  $('report-version-left').replaceChildren(...left.options);
+  $('report-version-right').replaceChildren(...right.options);
+  $('report-version-left').value = left.selected;
+  $('report-version-right').value = right.selected;
+  $('report-version-left').disabled = ordered.length < 2;
+  $('report-version-right').disabled = ordered.length < 2;
+  if (ordered.length < 2) {
+    $('report-version-status').textContent = ordered.length ? '再保存一次报告后即可比较两个版本。' : '保存报告后，版本会显示在这里。';
+  } else {
+    $('report-version-status').textContent = '';
+  }
+  updateReportVersionControls();
+}
+async function loadReportVersions(reportId, force = false) {
+  if (!force && reportVersionsReportId === reportId) return;
+  const owner = workspace, request = ++reportVersionsRequest;
+  reportVersionsReportId = reportId;
+  $('report-version-status').textContent = '正在读取保存版本…';
+  $('report-version-results').replaceChildren();
+  $('report-version-left').disabled = true;
+  $('report-version-right').disabled = true;
+  $('report-version-compare-button').disabled = true;
+  $('report-version-export').disabled = true;
+  try {
+    const data = await (await api(`/api/jobs/${encodeURIComponent(reportId)}/versions`)).json();
+    if (request !== reportVersionsRequest || owner !== workspace || activeId !== reportId) return;
+    setReportVersionOptions(Array.isArray(data.versions) ? data.versions : []);
+  } catch (error) {
+    if (request === reportVersionsRequest && owner === workspace && activeId === reportId) {
+      $('report-version-status').textContent = error.message;
+    }
+  }
+}
+function versionStatusLabel(status) {
+  return ({added: '新增', removed: '删除', modified: '修改', unchanged: '未变化'})[status] || '变化';
+}
+function appendTextPair(parent, before, after) {
+  const pair = document.createElement('div');
+  pair.className = 'report-version-text-pair';
+  for (const [label, value] of [['修改前', before], ['修改后', after]]) {
+    const side = document.createElement('div');
+    side.append(textNode('strong', label), textNode('pre', value || '（空）'));
+    pair.append(side);
+  }
+  parent.append(pair);
+}
+function markdownTableRows(value) {
+  return String(value || '').split('\n')
+    .filter(line => line.includes('|') && !/^\s*\|?\s*:?-{3,}/.test(line))
+    .map(line => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => cell.trim()));
+}
+function renderVersionTable(parent, rows, changedCells, side) {
+  if (!Array.isArray(rows) || !rows.length) return;
+  const table = document.createElement('table');
+  const body = document.createElement('tbody');
+  rows.forEach((row, rowIndex) => {
+    if (!Array.isArray(row)) return;
+    const tr = document.createElement('tr');
+    row.forEach((cell, columnIndex) => {
+      const cellNode = document.createElement(rowIndex === 0 ? 'th' : 'td');
+      cellNode.textContent = String(cell ?? '');
+      if (changedCells.has(`${rowIndex}:${columnIndex}`)) cellNode.classList.add(`is-${side}-changed`);
+      tr.append(cellNode);
+    });
+    body.append(tr);
+  });
+  table.append(body);
+  parent.append(table);
+}
+function renderTableChange(parent, change) {
+  const beforeRows = change.rows_before || markdownTableRows(change.before);
+  const afterRows = change.rows_after || markdownTableRows(change.after);
+  if (!beforeRows.length && !afterRows.length) {
+    appendTextPair(parent, change.before, change.after);
+    return;
+  }
+  const changedBefore = new Set(), changedAfter = new Set();
+  (change.cell_changes || []).forEach(cell => {
+    const row = cell.row ?? cell.row_index;
+    const column = cell.column ?? cell.column_index;
+    if (Number.isInteger(row) && Number.isInteger(column)) {
+      changedBefore.add(`${row}:${column}`);
+      changedAfter.add(`${row}:${column}`);
+    }
+  });
+  const pair = document.createElement('div');
+  pair.className = 'report-version-table-pair';
+  for (const [label, rows, changed, side] of [
+    ['修改前', beforeRows, changedBefore, 'before'],
+    ['修改后', afterRows, changedAfter, 'after'],
+  ]) {
+    const section = document.createElement('div');
+    section.append(textNode('strong', label));
+    renderVersionTable(section, rows, changed, side);
+    pair.append(section);
+  }
+  parent.append(pair);
+}
+function imageSource(value) {
+  const text = String(value || '').trim();
+  const markdown = text.match(/!\[[^\]]*\]\(([^)]+)\)/);
+  return markdown ? markdown[1] : text;
+}
+function renderImageChange(parent, change) {
+  const pair = document.createElement('div');
+  pair.className = 'report-version-image-pair';
+  for (const [label, value] of [['修改前', change.before_url || change.before], ['修改后', change.after_url || change.after]]) {
+    const figure = document.createElement('figure');
+    figure.append(textNode('figcaption', label));
+    const source = imageSource(value);
+    if (source) {
+      const image = document.createElement('img');
+      image.src = source;
+      image.alt = label === '修改前' ? '旧版本图片' : '新版本图片';
+      image.loading = 'lazy';
+      figure.append(image);
+    } else {
+      figure.append(textNode('p', '（无图片）'));
+    }
+    pair.append(figure);
+  }
+  parent.append(pair);
+}
+function renderVersionComparison(data) {
+  const results = $('report-version-results');
+  results.replaceChildren();
+  const heading = textNode('p', `${data.left.name}（${reportVersionDate(data.left.saved_at)}） → ${data.right.name}（${reportVersionDate(data.right.saved_at)}）`, 'report-version-pair-label');
+  results.append(heading);
+  const sections = Array.isArray(data.sections) ? data.sections : [];
+  if (!sections.length) {
+    results.append(textNode('p', '所选版本之间没有变化。', 'report-version-empty'));
+    return;
+  }
+  sections.forEach(section => {
+    const article = document.createElement('article');
+    article.className = 'report-version-section';
+    const title = document.createElement('div');
+    title.className = 'report-version-section-heading';
+    title.append(textNode('h4', section.title || section.name || '报告内容'));
+    title.append(textNode('span', versionStatusLabel(section.status), `report-version-badge is-${section.status || 'modified'}`));
+    article.append(title);
+    (section.changes || []).forEach(change => {
+      if (change.title) article.append(textNode('h5', change.title));
+      if (change.type === 'text') {
+        if (Array.isArray(change.segments)) {
+          const diff = document.createElement('div');
+          diff.className = 'report-version-inline-diff';
+          change.segments.forEach(segment => {
+            const span = textNode('span', segment.text || '');
+            if (segment.kind === 'added' || segment.kind === 'removed') span.className = `is-${segment.kind}`;
+            diff.append(span);
+          });
+          article.append(diff);
+        } else {
+          appendTextPair(article, change.before, change.after);
+        }
+      } else if (change.type === 'table') {
+        renderTableChange(article, change);
+      } else if (change.type === 'image') {
+        renderImageChange(article, change);
+      } else {
+        appendTextPair(article, change.before, change.after);
+      }
+    });
+    results.append(article);
+  });
+}
+async function compareReportVersions() {
+  if (!activeJob || activeJob.id !== activeId || activeJob.status !== 'completed') return;
+  const reportId = activeId, owner = workspace, request = ++reportCompareRequest;
+  const left = $('report-version-left').value, right = $('report-version-right').value;
+  if (!left || !right || left === right) return;
+  $('report-version-compare-button').disabled = true;
+  $('report-version-status').textContent = '正在比较保存版本…';
+  const query = new URLSearchParams({left, right, changes_only: String($('report-version-changes-only').checked)});
+  try {
+    const data = await (await api(`/api/jobs/${encodeURIComponent(reportId)}/compare?${query}`)).json();
+    if (request !== reportCompareRequest || owner !== workspace || activeId !== reportId) return;
+    renderVersionComparison(data);
+    $('report-version-status').textContent = '';
+  } catch (error) {
+    if (request === reportCompareRequest && owner === workspace && activeId === reportId) {
+      $('report-version-status').textContent = error.message;
+    }
+  } finally {
+    if (request === reportCompareRequest && owner === workspace && activeId === reportId) updateReportVersionControls();
+  }
+}
+async function downloadReportVersionChanges() {
+  if (!activeJob || activeJob.id !== activeId || activeJob.status !== 'completed') return;
+  const reportId = activeId, owner = workspace;
+  const left = $('report-version-left').value, right = $('report-version-right').value;
+  if (!left || !right || left === right) return;
+  const query = new URLSearchParams({left, right, changes_only: String($('report-version-changes-only').checked)});
+  try {
+    const blob = await (await api(`/api/jobs/${encodeURIComponent(reportId)}/versions/export.html?${query}`)).blob();
+    if (owner !== workspace || activeId !== reportId) return;
+    const url = URL.createObjectURL(blob), link = document.createElement('a');
+    link.href = url;
+    link.download = `报告改动清单-${reportId.slice(0, 8)}.html`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) {
+    if (owner === workspace && activeId === reportId) $('report-version-status').textContent = error.message;
+  }
+}
 function addSource(source) {
   const bytes = text => new TextEncoder().encode(text).length;
   if (sources.length >= 8) throw new Error("最多添加 8 份资料");
@@ -130,7 +368,7 @@ async function refreshHistory() {
   try { jobs = await (await api("/api/jobs")).json(); }
   catch (error) { if (current()) throw error; return; }
   if (!current()) return;
-  for(const id of ['compare-left','compare-right']) {
+  for(const id of ['compare-left','compare-right','edition-compare-previous','edition-compare-current']) {
     const selected=$(id).value;
     const options=[textNode('option','选择已完成报告')];options[0].value='';
     for(const job of jobs.filter(job=>job.status==='completed')) {const option=textNode('option',job.title);option.value=job.id;options.push(option);}
@@ -151,6 +389,10 @@ function renderJob(job) {
   if (newReport) {
     reportEditorSourceId = job.id;
     reportEditorDirty = false;
+    reportVersionsReportId = null;
+    reportVersions = [];
+    $('report-version-results').replaceChildren();
+    $('report-version-name').value = '';
     reportChartBlockEditor.reset();
     $('report-markdown-editor').value = job.markdown || '';
   }
@@ -162,6 +404,7 @@ function renderJob(job) {
   $("result-meta").textContent=`${job.title} · ${modeNames[job.mode]} · ${job.sources.length} 份输入 · ${new Date(job.created_at).toLocaleString("zh-CN")}`;
   $('report-editor').hidden = !done;
   $('report-editor').open = job.template === 'docx-import';
+  $('report-version-compare').hidden = !done;
   renderDocxImportSummary(job);
   $('save-report-template').disabled = !done;
   if (!reportEditorDirty && job.markdown !== undefined) {
@@ -172,9 +415,10 @@ function renderJob(job) {
   $("agent-trace").hidden=job.mode!=="agent";$("trace-list").replaceChildren();
   (job.trace||[]).forEach(entry=>{const li=document.createElement("li");li.dataset.status=entry.status;const round=document.createElement("span");round.textContent=`第 ${entry.round} 轮`;const summary=document.createElement("span");summary.textContent=entry.summary+(entry.arguments?' · 参数 '+JSON.stringify(entry.arguments):'')+(entry.duration_ms!==undefined?` · ${entry.duration_ms} ms`:'')+(entry.kind==='model'&&entry.status==='completed'?' · tokens '+(entry.usage?JSON.stringify(entry.usage):'未提供'):'');li.append(round,summary);$("trace-list").append(li);});
   $("failure").hidden=done||running;$("failure").textContent=job.status==="cancelled"?"任务已取消，没有保存不完整报告。":job.error||"";
-  ["export-md","export-html","export-pptx","print"].forEach(id=>$(id).disabled=!done);
+  ["export-md","export-html","export-pptx","print","compare-active-edition"].forEach(id=>$(id).disabled=!done);
   $("preview").hidden=!done;
   if(done) { const url=`/api/jobs/${job.id}/preview?workspace=${encodeURIComponent(workspace)}`;if($("preview").getAttribute("src")!==url) $("preview").src=url; }
+  if (done && reportVersionsReportId !== job.id) loadReportVersions(job.id);
 }
 function watchJob(id) {
   if(stream) stream.close();
@@ -193,8 +437,8 @@ async function selectJob(id) {
   const version = ++selectionVersion, requestedWorkspace = workspace;
   const current = () => version === selectionVersion && activeId === id && requestedWorkspace === workspace;
   activeId=id;notice();if(stream){stream.close();stream=null;}
-  activeJob=null;reportEditorDirty=false;["preview","result-meta","cancel","progress-panel","agent-trace","failure","report-editor"].forEach(panel=>$(panel).hidden=true);
-  ["export-md","export-html","export-pptx","print"].forEach(button=>$(button).disabled=true);
+  activeJob=null;reportEditorDirty=false;reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;$('report-version-results').replaceChildren();["preview","result-meta","cancel","progress-panel","agent-trace","failure","report-editor","report-version-compare"].forEach(panel=>$(panel).hidden=true);
+  ["export-md","export-html","export-pptx","print","compare-active-edition"].forEach(button=>$(button).disabled=true);
   try {
     const job=await(await api(`/api/jobs/${id}`)).json();
     if(!current())return;
@@ -402,15 +646,16 @@ $("print").onclick=()=>{if(activeJob?.id===activeId && activeJob?.status==="comp
 function resetEditor() {
   selectionVersion++;
   batchVersion++;activeBatchId=null;compareVersion++;$('batch-panel').hidden=true;$('comparison').hidden=true;
+  reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;
   if(stream){stream.close();stream=null;}activeId=null;activeJob=null;reportEditorSourceId=null;reportEditorDirty=false;sources=[];renderSources();notice();
   reportChartBlocks = []; reportChartBlockEditor.reset(); reportChartBlockEditor.setBlocks([]);
   $("generate").disabled=false;$("progress-panel").hidden=true;$("result-empty").hidden=false;$("preview").hidden=true;$("failure").hidden=true;$("result-meta").hidden=true;$("agent-trace").hidden=true;
-  $('report-editor').hidden=true;$('save-report-template').disabled=true;
-  ["export-md","export-html","export-pptx","print"].forEach(id=>$(id).disabled=true);$("title").focus();
+  $('report-editor').hidden=true;$('report-version-compare').hidden=true;$('report-version-results').replaceChildren();$('save-report-template').disabled=true;
+  ["export-md","export-html","export-pptx","print","compare-active-edition"].forEach(id=>$(id).disabled=true);$("title").focus();
 }
 $("new-report").onclick=()=>{resetEditor();refreshHistory().catch(e=>notice(e.message));};
 $("refresh").onclick=()=>{if(activeId)selectJob(activeId).catch(e=>notice(e.message));else refreshHistory().catch(e=>notice(e.message));};
-$("switch-workspace").onclick=()=>{workspace=crypto.randomUUID();localStorage.setItem("report-workspace",workspace);$("workspace-id").textContent=workspace.slice(0,8);resetEditor();$("history").replaceChildren();$('batch-history').replaceChildren();refreshHistory().catch(e=>notice(e.message));refreshBatches().catch(e=>notice(e.message));refreshReportTemplates().catch(e=>setTemplateGalleryStatus(e.message));};
+$("switch-workspace").onclick=()=>{workspace=crypto.randomUUID();localStorage.setItem("report-workspace",workspace);$("workspace-id").textContent=workspace.slice(0,8);editionCompareVersion++;editionComparisonState=null;editionSectionMatches={};$('edition-compare-result').hidden=true;$('edition-compare-corrections').hidden=true;$('edition-compare-export').disabled=true;$('edition-compare-status').textContent='';resetEditor();$("history").replaceChildren();$('batch-history').replaceChildren();refreshHistory().catch(e=>notice(e.message));refreshBatches().catch(e=>notice(e.message));refreshReportTemplates().catch(e=>setTemplateGalleryStatus(e.message));};
 
 async function refreshBatches() {
   const version=++batchHistoryVersion, owner=workspace;
@@ -467,6 +712,142 @@ $('export-batch').onclick=async()=>{
 };
 $('export-trace').onclick=async()=>{const id=activeId,owner=workspace;if(!id)return;try{const response=await api(`/api/jobs/${id}/trace`),blob=await response.blob();if(owner!==workspace)return;const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=`轨迹-${id.slice(0,8)}.json`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(e){if(owner===workspace)notice(e.message);}};
 $('refresh-batches').onclick=()=>{refreshBatches();if(activeBatchId)selectBatch(activeBatchId);};
+function editionStatusName(status) {
+  return ({unchanged:'未变化',edited:'编辑',removed:'删除',added:'新增'})[status] || status;
+}
+function editionReportLink(report, label) {
+  const link=document.createElement('a');link.href=report?.url || '#';link.textContent=label;link.target='_blank';link.rel='noopener noreferrer';
+  if(!report?.url)link.removeAttribute('href');
+  return link;
+}
+function renderEditionDiff(target, chunks, side, fallback) {
+  const pre=textNode('pre','',`edition-diff-text edition-diff-${side}`);
+  if(Array.isArray(chunks)&&chunks.length) {
+    chunks.forEach(chunk=>{
+      if(side==='previous'&&chunk.kind==='added'||side==='current'&&chunk.kind==='removed')return;
+      pre.append(textNode('span',`${chunk.text}\n`,`edition-diff-chunk edition-diff-${chunk.kind}`));
+    });
+  } else pre.textContent=fallback || '';
+  if(!pre.textContent.trim())pre.append(textNode('span',side==='previous'?'此版本没有对应章节。':'此版本没有对应章节。','edition-diff-empty'));
+  target.append(pre);
+}
+function renderEditionComparison(result) {
+  editionComparisonState=result;
+  const host=$('edition-compare-result');
+  const previousReport=result.previous_report||{},currentReport=result.current_report||{};
+  const counts={unchanged:0,edited:0,removed:0,added:0};
+  (result.sections||[]).forEach(section=>counts[section.status]=(counts[section.status]||0)+1);
+  const header=textNode('div','','edition-result-heading');
+  header.append(textNode('h3',`${previousReport.title||'较早版本'} → ${currentReport.title||'较新版本'}`));
+  header.append(textNode('p',`章节：${counts.edited} 处编辑 · ${counts.added} 个新增 · ${counts.removed} 个删除 · ${counts.unchanged} 处未变化`));
+  const sectionList=textNode('div','','edition-sections');
+  (result.sections||[]).forEach(section=>{
+    const card=textNode('article','','edition-section');
+    const title=textNode('div','','edition-section-title');
+    const titleText=textNode('h4',section.title||section.current?.title||section.previous?.title||'未命名章节');
+    titleText.append(textNode('span',editionStatusName(section.status),`edition-status edition-status-${section.status}`));
+    title.append(titleText);
+    const links=textNode('div','','edition-section-links');
+    links.append(editionReportLink(previousReport,`查看较早报告：${previousReport.title||'报告'}`));
+    links.append(editionReportLink(currentReport,`查看较新报告：${currentReport.title||'报告'}`));
+    title.append(links);card.append(title);
+    const panes=textNode('div','','edition-diff-panes');
+    for(const [side,report,label,source] of [
+      ['previous',previousReport,'较早版本',section.previous],['current',currentReport,'较新版本',section.current],
+    ]) {
+      const pane=textNode('section','','edition-diff-pane');
+      pane.append(textNode('h5',label));
+      if(source?.title && source.title!==section.title)pane.append(textNode('p',`章节标题：${source.title}`,'edition-original-heading'));
+      renderEditionDiff(pane,section.text_diff,side,source?.text);
+      panes.append(pane);
+    }
+    card.append(panes);
+    if(section.numeric_changes?.length) {
+      const numeric=textNode('div','','edition-numeric-changes');
+      numeric.append(textNode('h5','文本中的数值变化（仅文本差异，不代表业务结论）'));
+      section.numeric_changes.forEach(change=>{
+        const item=textNode('article','','edition-numeric-change');
+        item.append(textNode('strong',`${change.label||'数值'}：${change.previous_value??'—'} → ${change.current_value??'—'}`));
+        if(change.previous_sentence)item.append(textNode('p',`较早版本：${change.previous_sentence}`));
+        if(change.current_sentence)item.append(textNode('p',`较新版本：${change.current_sentence}`));
+        numeric.append(item);
+      });
+      card.append(numeric);
+    }
+    sectionList.append(card);
+  });
+  if(!(result.sections||[]).length)sectionList.append(textNode('p','两个报告版本都没有可比较的 Markdown 章节。','edition-no-sections'));
+  host.replaceChildren(header,sectionList);host.hidden=false;
+
+  const previousUnmatched=result.unmatched?.previous||[],currentUnmatched=result.unmatched?.current||[];
+  const corrections=$('edition-compare-corrections');
+  corrections.hidden=!(previousUnmatched.length&&currentUnmatched.length);
+  function fillSectionPicker(id,sections,placeholder) {
+    const select=$(id),options=[textNode('option',placeholder)];options[0].value='';
+    sections.forEach(section=>{const option=textNode('option',section.title);option.value=section.id;options.push(option);});
+    select.replaceChildren(...options);
+  }
+  fillSectionPicker('edition-compare-old-section',previousUnmatched,'选择较早版本章节');
+  fillSectionPicker('edition-compare-new-section',currentUnmatched,'选择较新版本章节');
+  $('edition-compare-correct').disabled=!(previousUnmatched.length&&currentUnmatched.length);
+  $('edition-compare-export').disabled=false;
+  $('edition-compare-status').textContent=`已比较 ${result.sections?.length||0} 个章节。新增与删除段落已分别标示；数值差异仅为文本变化。`;
+}
+async function runEditionComparison() {
+  const owner=workspace,version=++editionCompareVersion;
+  const previousId=$('edition-compare-previous').value,currentId=$('edition-compare-current').value;
+  if(!previousId||!currentId||previousId===currentId)throw new Error('请选择两份不同的已完成报告版本');
+  const body={previous_id:previousId,current_id:currentId,section_matches:editionSectionMatches};
+  $('edition-compare-run').disabled=true;$('edition-compare-export').disabled=true;
+  $('edition-compare-status').textContent='正在比较报告版本…';
+  try {
+    const result=await(await api('/api/edition-compare',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json();
+    if(owner!==workspace||version!==editionCompareVersion)return;
+    renderEditionComparison(result);
+  } catch(error) {
+    if(owner===workspace&&version===editionCompareVersion){$('edition-compare-status').textContent=error.message;$('edition-compare-result').hidden=true;}
+    throw error;
+  } finally {
+    if(owner===workspace&&version===editionCompareVersion)$('edition-compare-run').disabled=false;
+  }
+}
+$('edition-compare-run').onclick=()=>runEditionComparison().catch(error=>notice(error.message));
+for(const id of ['edition-compare-previous','edition-compare-current'])$(id).onchange=()=>{
+  editionCompareVersion++;editionComparisonState=null;editionSectionMatches={};
+  $('edition-compare-result').hidden=true;$('edition-compare-corrections').hidden=true;$('edition-compare-export').disabled=true;
+  $('edition-compare-status').textContent='';
+};
+for(const id of ['edition-compare-old-section','edition-compare-new-section'])$(id).onchange=()=>{
+  $('edition-compare-correct').disabled=!($('edition-compare-old-section').value&&$('edition-compare-new-section').value);
+};
+$('edition-compare-correct').onclick=async()=>{
+  const previousId=$('edition-compare-old-section').value,currentId=$('edition-compare-new-section').value;
+  if(!previousId||!currentId)return;
+  editionSectionMatches[previousId]=currentId;
+  $('edition-compare-status').textContent='正在更新章节配对…';
+  try{await runEditionComparison();}catch(error){notice(error.message);}
+};
+$('edition-compare-export').onclick=async()=>{
+  if(!editionComparisonState)return;
+  const owner=workspace,version=editionCompareVersion;
+  const body={previous_id:$('edition-compare-previous').value,current_id:$('edition-compare-current').value,section_matches:editionSectionMatches};
+  try {
+    const response=await api('/api/edition-compare/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const blob=await response.blob();if(owner!==workspace||version!==editionCompareVersion)return;
+    const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;
+    link.download=`report-editions-${body.previous_id.slice(0,8)}-${body.current_id.slice(0,8)}.html`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    $('edition-compare-status').textContent='独立 HTML 比较报告已下载。';
+  }catch(error){if(owner===workspace&&version===editionCompareVersion)notice(error.message);}
+};
+$('compare-active-edition').onclick=()=>{
+  if(activeJob?.id!==activeId||activeJob?.status!=='completed')return;
+  const current=$('edition-compare-current'),previous=$('edition-compare-previous');
+  if(current.value&&current.value!==activeId)previous.value=current.value;
+  current.value=activeId;
+  editionSectionMatches={};editionComparisonState=null;$('edition-compare-result').hidden=true;$('edition-compare-export').disabled=true;
+  $('edition-compare').scrollIntoView({behavior:'smooth',block:'start'});
+  if(previous.value&&previous.value!==current.value)runEditionComparison().catch(error=>notice(error.message));
+};
 $('compare').onclick=async()=>{
   const owner=workspace, version=++compareVersion;
   try {
@@ -2128,6 +2509,18 @@ $('template-report-title').oninput = () => { if (selectedReportTemplate) $('temp
 $('report-markdown-editor').oninput = () => {
   refreshReportEditorDirty();
 };
+$('report-version-left').onchange = $('report-version-right').onchange = () => {
+  updateReportVersionControls();
+  $('report-version-results').replaceChildren();
+  if (reportVersions.length >= 2) $('report-version-status').textContent = '已更改所选版本，请重新比较。';
+};
+$('report-version-changes-only').onchange = () => {
+  if (reportVersions.length >= 2 && $('report-version-left').value && $('report-version-right').value && $('report-version-left').value !== $('report-version-right').value) {
+    compareReportVersions();
+  }
+};
+$('report-version-compare-button').onclick = compareReportVersions;
+$('report-version-export').onclick = downloadReportVersionChanges;
 $('report-image-file').onchange = async event => {
   const file = event.target.files?.[0];
   if (!file || !activeJob || activeJob.id !== activeId || activeJob.status !== 'completed') return;
@@ -2160,7 +2553,7 @@ $('save-report-edits').onclick = async () => {
   try {
     const response = await api(`/api/jobs/${encodeURIComponent(id)}`, {
       method: 'PATCH', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({title: activeJob.title, markdown: $('report-markdown-editor').value, chart_blocks: reportChartBlocks}),
+      body: JSON.stringify({title: activeJob.title, markdown: $('report-markdown-editor').value, chart_blocks: reportChartBlocks, version_name: $('report-version-name').value.trim()}),
     });
     const updated = await response.json();
     if (owner !== workspace || activeId !== id) return;
@@ -2168,6 +2561,11 @@ $('save-report-edits').onclick = async () => {
     renderJob(updated);
     $('report-editor-status').textContent = '报告已保存。';
     $('preview').src = `/api/jobs/${encodeURIComponent(id)}/preview?workspace=${encodeURIComponent(workspace)}&revision=${Date.now()}`;
+    $('report-version-name').value = '';
+    $('report-version-left').value = '';
+    $('report-version-right').value = '';
+    await loadReportVersions(id, true);
+    if (owner === workspace && activeId === id && reportVersions.length >= 2) await compareReportVersions();
     refreshHistory().catch(error => notice(error.message));
   } catch (error) {
     if (owner === workspace && activeId === id) $('report-editor-status').textContent = error.message;

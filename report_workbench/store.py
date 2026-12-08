@@ -292,6 +292,30 @@ class Store:
                 self._snapshot_report(conn, report, version_name, timestamp)
         return cursor.rowcount == 1
 
+    def report_versions(self, report_id, workspace):
+        with self.connect() as conn:
+            rows = conn.execute('''SELECT id,name,saved_at FROM report_versions
+                WHERE report_id=? AND workspace=? ORDER BY saved_at,id''', (report_id, workspace)).fetchall()
+        return [dict(row) for row in rows]
+
+    def ensure_report_version(self, report_id, workspace, title, markdown, chart_blocks):
+        with self.connect() as conn:
+            exists = conn.execute('SELECT 1 FROM report_versions WHERE report_id=? AND workspace=? LIMIT 1',
+                                  (report_id, workspace)).fetchone()
+            if exists is None:
+                self._insert_report_version(conn, report_id, workspace, '初始版本', title, markdown,
+                                            chart_blocks, now())
+
+    def report_version(self, report_id, workspace, version_id):
+        with self.connect() as conn:
+            row = conn.execute('''SELECT id,name,saved_at,snapshot FROM report_versions
+                WHERE report_id=? AND workspace=? AND id=?''',
+                               (report_id, workspace, version_id)).fetchone()
+        if row is None:
+            return None
+        return {"id": row["id"], "name": row["name"], "saved_at": row["saved_at"],
+                **json.loads(row["snapshot"])}
+
     def save_budget_variance(self, report_id, workspace, payload):
         timestamp = now()
         with self.connect() as conn:
