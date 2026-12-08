@@ -241,7 +241,9 @@ def open_in_app_and_export(
         )
         page = context.new_page()
         page.goto(base_url, wait_until="networkidle")
-        page.locator(f'#edition-compare-previous option[value="{previous["id"]}"]').wait_for()
+        page.locator(f'#edition-compare-previous option[value="{previous["id"]}"]').wait_for(
+            state="attached"
+        )
         page.locator("#edition-compare-previous").select_option(previous["id"])
         page.locator("#edition-compare-current").select_option(current["id"])
         page.locator("#edition-compare-run").click()
