@@ -40,6 +40,8 @@ class Store:
                 conn.execute("ALTER TABLE jobs ADD COLUMN import_summary TEXT NOT NULL DEFAULT '{}'")
             if 'section_checklists' not in columns:
                 conn.execute("ALTER TABLE jobs ADD COLUMN section_checklists TEXT NOT NULL DEFAULT '[]'")
+            if 'brand_kit' not in columns:
+                conn.execute("ALTER TABLE jobs ADD COLUMN brand_kit TEXT NOT NULL DEFAULT 'null'")
             conn.execute('''CREATE TABLE IF NOT EXISTS report_resources (
                 id TEXT NOT NULL, report_id TEXT NOT NULL, workspace TEXT NOT NULL,
                 filename TEXT NOT NULL, media_type TEXT NOT NULL, content BLOB NOT NULL,
@@ -75,6 +77,10 @@ class Store:
                 id TEXT PRIMARY KEY, workspace TEXT NOT NULL, payload TEXT NOT NULL,
                 created_at TEXT NOT NULL, updated_at TEXT NOT NULL)''')
             conn.execute('CREATE INDEX IF NOT EXISTS report_templates_workspace ON report_templates(workspace, updated_at)')
+            conn.execute('''CREATE TABLE IF NOT EXISTS brand_kits (
+                id TEXT PRIMARY KEY, workspace TEXT NOT NULL, payload TEXT NOT NULL,
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL)''')
+            conn.execute('CREATE INDEX IF NOT EXISTS brand_kits_workspace ON brand_kits(workspace, updated_at)')
             conn.execute("UPDATE jobs SET status='cancelled', stage='服务重启，任务已中止', updated_at=? WHERE status IN ('queued','running')", (now(),))
             for report in conn.execute("SELECT * FROM jobs WHERE status='completed' AND NOT EXISTS (SELECT 1 FROM report_versions WHERE report_id=jobs.id AND workspace=jobs.workspace)").fetchall():
                 self._snapshot_report(conn, report, '初始版本', report['updated_at'])
@@ -89,20 +95,21 @@ class Store:
         finally:
             conn.close()
 
-    def create(self, job_id, workspace, title, mode, sources, template='study', batch_id=None, retry_of=None):
+    def create(self, job_id, workspace, title, mode, sources, template='study', batch_id=None, retry_of=None,
+               brand_kit=None):
         timestamp = now()
         with self.connect() as conn:
-            conn.execute("INSERT INTO jobs(id,workspace,title,mode,status,stage,sources,created_at,updated_at,template,batch_id,retry_of) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-                         (job_id, workspace, title, mode, "queued", "等待队列", json.dumps(sources, ensure_ascii=False), timestamp, timestamp, template, batch_id, retry_of))
+            conn.execute("INSERT INTO jobs(id,workspace,title,mode,status,stage,sources,created_at,updated_at,template,batch_id,retry_of,brand_kit) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                         (job_id, workspace, title, mode, "queued", "等待队列", json.dumps(sources, ensure_ascii=False), timestamp, timestamp, template, batch_id, retry_of, json.dumps(brand_kit, ensure_ascii=False)))
 
-    def create_batch(self, batch_id, workspace, title, jobs):
+    def create_batch(self, batch_id, workspace, title, jobs, brand_kit=None):
         timestamp = now()
         with self.connect() as conn:
             conn.execute('INSERT INTO batches VALUES (?,?,?,?)', (batch_id, workspace, title, timestamp))
             for job_id, request in jobs:
                 from .engine import metadata
-                conn.execute("INSERT INTO jobs(id,workspace,title,mode,status,stage,sources,created_at,updated_at,template,batch_id,dependencies) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-                             (job_id, workspace, request.title, request.mode, 'queued', '等待队列', json.dumps([metadata(s) for s in request.sources], ensure_ascii=False), timestamp, timestamp, request.template, batch_id, json.dumps([])))
+                conn.execute("INSERT INTO jobs(id,workspace,title,mode,status,stage,sources,created_at,updated_at,template,batch_id,dependencies,brand_kit) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                             (job_id, workspace, request.title, request.mode, 'queued', '等待队列', json.dumps([metadata(s) for s in request.sources], ensure_ascii=False), timestamp, timestamp, request.template, batch_id, json.dumps([]), json.dumps(brand_kit, ensure_ascii=False)))
 
     def attach_dependencies(self, workspace, jobs):
         with self.connect() as conn:
@@ -133,7 +140,7 @@ class Store:
         item = dict(row)
         item.pop("workspace", None)
         item["sources"] = json.loads(item["sources"])
-        for key in ('trace', 'evidence', 'faithfulness', 'dependencies', 'chart_blocks', 'import_summary', 'section_checklists'):
+        for key in ('trace', 'evidence', 'faithfulness', 'dependencies', 'chart_blocks', 'import_summary', 'section_checklists', 'brand_kit'):
             if key in item:
                 item[key] = json.loads(item[key])
         return item
@@ -144,8 +151,44 @@ class Store:
 
     def history(self, workspace):
         with self.connect() as conn:
-            rows = conn.execute("SELECT id,title,mode,status,stage,progress,sources,error,created_at,updated_at,template,batch_id,attempt,retry_of,section_checklists FROM jobs WHERE workspace=? ORDER BY created_at DESC LIMIT 100", (workspace,)).fetchall()
+            rows = conn.execute("SELECT id,title,mode,status,stage,progress,sources,error,created_at,updated_at,template,batch_id,attempt,retry_of,section_checklists,brand_kit FROM jobs WHERE workspace=? ORDER BY created_at DESC LIMIT 100", (workspace,)).fetchall()
             return [self.decode(r) for r in rows]
+
+    def save_brand_kit(self, kit_id, workspace, payload):
+        timestamp = now()
+        with self.connect() as conn:
+            conn.execute('INSERT INTO brand_kits VALUES (?,?,?,?,?)', (
+                kit_id, workspace, json.dumps(payload, ensure_ascii=False), timestamp, timestamp,
+            ))
+
+    def brand_kit(self, kit_id, workspace):
+        with self.connect() as conn:
+            row = conn.execute('SELECT payload FROM brand_kits WHERE id=? AND workspace=?',
+                               (kit_id, workspace)).fetchone()
+        return json.loads(row['payload']) if row else None
+
+    def brand_kits(self, workspace):
+        with self.connect() as conn:
+            rows = conn.execute('SELECT payload FROM brand_kits WHERE workspace=? ORDER BY updated_at DESC, created_at DESC',
+                                (workspace,)).fetchall()
+        return [json.loads(row['payload']) for row in rows]
+
+    def update_brand_kit(self, kit_id, workspace, payload):
+        with self.connect() as conn:
+            cursor = conn.execute('UPDATE brand_kits SET payload=?,updated_at=? WHERE id=? AND workspace=?',
+                                  (json.dumps(payload, ensure_ascii=False), now(), kit_id, workspace))
+        return cursor.rowcount == 1
+
+    def delete_brand_kit(self, kit_id, workspace):
+        with self.connect() as conn:
+            cursor = conn.execute('DELETE FROM brand_kits WHERE id=? AND workspace=?', (kit_id, workspace))
+        return cursor.rowcount == 1
+
+    def update_job_brand_kit(self, job_id, workspace, payload):
+        with self.connect() as conn:
+            cursor = conn.execute('UPDATE jobs SET brand_kit=?,updated_at=? WHERE id=? AND workspace=?',
+                                  (json.dumps(payload, ensure_ascii=False), now(), job_id, workspace))
+        return cursor.rowcount == 1
 
     def update(self, job_id, **fields):
         allowed = {"status", "stage", "progress", "markdown", "error", "trace", "evidence", "faithfulness", "attempt"}

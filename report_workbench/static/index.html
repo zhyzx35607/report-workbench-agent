@@ -12,7 +12,7 @@
 <aside class="sidebar">
   <a class="brand" href="/" aria-label="纸页报告工作台"><span class="mark">▤</span><div>纸页<small>本地报告工作台</small></div></a>
   <button id="new-report" class="button secondary wide">＋ 新建报告</button>
-  <nav class="primary-nav" aria-label="工作台导航"><a href="#client-packs">客户简报</a><a href="#report-templates">报告模板</a><a href="#edition-compare">比较报告版本</a></nav>
+  <nav class="primary-nav" aria-label="工作台导航"><a href="#client-packs">客户简报</a><a href="#report-templates">报告模板</a><a href="#brand-kits">团队样式</a><a href="#edition-compare">比较报告版本</a></nav>
   <nav class="workflow-nav" aria-label="分析工作流"><a href="#variance-brief">差异简报</a><a href="#budget-variance">预算与实际</a><a href="#weekly-brief">每周简报</a><a href="#scenario-forecast">情景预测</a></nav>
   <div class="history-label">最近报告 <button id="refresh" title="刷新历史" aria-label="刷新历史">↻</button></div>
   <div id="history" class="history"></div>
@@ -205,6 +205,32 @@
     <p id="template-gallery-status" class="template-status" role="status"></p>
     <div id="template-gallery" class="template-gallery"><p class="hint">正在读取模板…</p></div>
   </section>
+  <section id="brand-kits" class="card brand-kits">
+    <div class="section-title"><div><h2>团队样式</h2><p class="template-gallery-copy">保存常用封面文字、标识和页脚信息，并在报告中套用。</p></div><button id="brand-kit-refresh" class="button secondary" type="button">刷新</button></div>
+    <p id="brand-kit-status" class="template-status" role="status"></p>
+    <div class="brand-kit-layout">
+      <form id="brand-kit-form" class="brand-kit-form">
+        <label>样式名称<input id="brand-kit-name" maxlength="100" required placeholder="例如：产品团队"></label>
+        <label>封面标题<input id="brand-kit-cover-title" maxlength="200" placeholder="留空时使用报告标题"></label>
+        <label>封面副标题<input id="brand-kit-cover-subtitle" maxlength="300" placeholder="例如：产品与经营月报"></label>
+        <label class="brand-kit-wide">封面说明<textarea id="brand-kit-cover-text" rows="3" maxlength="1000" placeholder="可填写团队、周期或保密提示"></textarea></label>
+        <label>标识文字<input id="brand-kit-logo-text" maxlength="100" placeholder="无图片时显示"></label>
+        <label class="brand-kit-logo-upload">标识图片（PNG、JPEG、WebP 或 GIF，最大 1 MiB）<input id="brand-kit-logo-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif"><span id="brand-kit-logo-name">未选择图片</span></label>
+        <button id="brand-kit-logo-clear" class="button secondary brand-kit-logo-clear" type="button">移除标识图片</button>
+        <label class="brand-kit-wide">页脚信息<textarea id="brand-kit-footer-text" rows="2" maxlength="500" placeholder="例如：仅供内部讨论 · 产品团队"></textarea></label>
+        <label>主色<input id="brand-kit-primary-color" type="color" value="#236b60"></label>
+        <label>强调色<input id="brand-kit-accent-color" type="color" value="#b88a4a"></label>
+        <div class="brand-kit-actions brand-kit-wide">
+          <button id="brand-kit-save-new" class="button primary" type="button">保存为新样式</button>
+          <button id="brand-kit-save" class="button secondary" type="button" disabled>保存修改</button>
+          <button id="brand-kit-delete" class="button secondary" type="button" disabled>删除</button>
+          <button id="brand-kit-preview-button" class="button secondary" type="button">预览</button>
+        </div>
+        <label class="brand-kit-wide">已保存样式<select id="brand-kit-saved-select"><option value="">新建样式</option></select></label>
+      </form>
+      <iframe id="brand-kit-preview" title="团队封面与页脚预览" sandbox="" src="about:blank"></iframe>
+    </div>
+  </section>
   <section id="editor" class="card editor">
     <div class="section-title"><h2><span>01</span> 准备资料</h2><div class="editor-entry-actions"><span class="hint">文本 UTF-8 · 单个 1 MiB · 合计 4 MiB · 最多 8 份</span><label class="button secondary">导入 Word 报告<input id="docx-import-file" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden></label></div></div>
     <div class="title-row"><label>报告标题<input id="title" maxlength="120" value="本周学习投入分析" placeholder="为这份报告起个名字"></label><label>生成方式<select id="mode"><option value="rules">规则模式 · 无需 API Key</option><option value="agent" disabled>报告 Agent · 尚未配置模型</option><option value="model" disabled>直接模型解读 · 尚未配置</option></select></label></div>
@@ -213,7 +239,7 @@
       <div class="paste-zone"><div class="paste-heading"><label for="paste">也可以直接粘贴</label><select id="paste-kind" aria-label="粘贴内容类型"><option value="md">Markdown</option><option value="txt">TXT</option><option value="csv">CSV</option><option value="json">JSON</option><option value="jsonl">JSONL</option><option value="csv_collection">CSV 工作表集合</option></select></div><textarea id="paste" placeholder="粘贴一段笔记，或带表头的 CSV 数据…"></textarea><div class="paste-bottom"><input id="paste-name" maxlength="120" aria-label="资料名称" placeholder="资料名称（可选）"><button id="add-paste" class="button secondary">添加资料</button></div></div>
     </div>
     <div id="sources" class="sources"></div>
-    <div class="template-grid"><label>单份报告模板<select id="template"><option value="study">学习复盘</option><option value="comparison">数据对比</option><option value="overview">资料综述</option><option value="finance">财务 / 经营异动归因</option><option value="ab">实验 A/B 检验</option><option value="risk">项目风险与里程碑周报</option></select></label><p id="template-note">学习复盘：组织投入记录、原文依据和本人需要补充的复盘问题。</p></div>
+    <div class="template-grid"><label>单份报告模板<select id="template"><option value="study">学习复盘</option><option value="comparison">数据对比</option><option value="overview">资料综述</option><option value="finance">财务 / 经营异动归因</option><option value="ab">实验 A/B 检验</option><option value="risk">项目风险与里程碑周报</option></select></label><p id="template-note">学习复盘：组织投入记录、原文依据和本人需要补充的复盘问题。</p><label>团队样式<select id="brand-kit-id"><option value="">不套用团队样式</option></select></label></div>
     <label class="instruction">分析目标<textarea id="instruction" maxlength="2000" rows="2">概括学习投入与记录中的主要发现，并指出需要补充核验的信息。</textarea></label>
     <div class="run-row"><p id="mode-note">规则模式生成真实统计和原文摘录，不推断全文含义。</p><button id="generate" class="button primary">生成报告 <span>→</span></button></div>
     <div class="batch-controls"><fieldset><legend>按多个模板生成报告</legend><label><input type="checkbox" name="batch-template" value="study" checked> 学习复盘</label><label><input type="checkbox" name="batch-template" value="comparison" checked> 数据对比</label><label><input type="checkbox" name="batch-template" value="overview" checked> 资料综述</label><label><input type="checkbox" name="batch-template" value="finance"> 经营归因</label><label><input type="checkbox" name="batch-template" value="ab"> A/B 检验</label><label><input type="checkbox" name="batch-template" value="risk"> 项目周报</label></fieldset><button id="generate-batch" class="button secondary">创建多模板批次</button><div class="batch-options"><label>自动重试次数<select id="batch-retries"><option value="0">不自动重试</option><option value="1">1 次</option><option value="2">2 次</option></select></label><details><summary>设置模板依赖</summary><p>为下游报告选择必须先完成的模板。未设置依赖的报告可同时运行。</p><div id="dependency-options"></div></details></div><p id="queue-note">每份报告可单独取消或重试。批次结束后可打包已完成报告。</p></div>
@@ -231,6 +257,21 @@
       <summary>编辑报告 Markdown</summary>
       <label for="report-markdown-editor">报告内容</label>
       <textarea id="report-markdown-editor" rows="18" spellcheck="false"></textarea>
+      <section class="report-brand-kit-editor" aria-labelledby="report-brand-kit-title">
+        <div class="report-brand-kit-heading"><div><h3 id="report-brand-kit-title">报告封面与页脚</h3><p>套用团队样式后，仍可在此单独修改这份报告的文字、标识和颜色。</p></div><label>套用团队样式<select id="report-brand-kit-select"><option value="">选择已保存样式</option></select></label></div>
+        <div class="report-brand-kit-fields">
+          <label>封面标题<input id="report-brand-cover-title" maxlength="200"></label>
+          <label>封面副标题<input id="report-brand-cover-subtitle" maxlength="300"></label>
+          <label class="brand-kit-wide">封面说明<textarea id="report-brand-cover-text" rows="2" maxlength="1000"></textarea></label>
+          <label>标识文字<input id="report-brand-logo-text" maxlength="100"></label>
+          <label class="report-brand-logo-upload">标识图片<input id="report-brand-logo-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif"><span id="report-brand-logo-name">未选择图片</span></label>
+          <button id="report-brand-logo-clear" class="button secondary report-brand-logo-clear" type="button">移除标识图片</button>
+          <label>页脚信息<input id="report-brand-footer-text" maxlength="500"></label>
+          <label>主色<input id="report-brand-primary-color" type="color" value="#236b60"></label>
+          <label>强调色<input id="report-brand-accent-color" type="color" value="#b88a4a"></label>
+        </div>
+        <div class="report-brand-kit-actions"><button id="report-brand-kit-apply" class="button secondary" type="button">套用所选样式</button><button id="report-brand-kit-save" class="button secondary" type="button">保存样式到报告</button><span id="report-brand-kit-status" role="status"></span></div>
+      </section>
       <section id="report-checklists" class="report-checklists" aria-labelledby="report-checklists-title">
         <div class="report-checklists-heading">
           <div><h3 id="report-checklists-title">章节核对清单</h3><p>按章节添加待办内容，完成后勾选；清单会随报告保存，并出现在 Markdown、HTML 和打印版中。</p></div>

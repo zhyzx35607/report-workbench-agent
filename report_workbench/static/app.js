@@ -11,6 +11,8 @@ let selectionVersion = 0, historyVersion = 0;
 let activeBatchId = null, batchVersion = 0, batchHistoryVersion = 0, compareVersion = 0;
 let editionCompareVersion = 0, editionComparisonState = null, editionSectionMatches = {};
 let presentationReport = null, presentationRequestVersion = 0;
+let brandKits = [], activeBrandKitId = null, brandKitLogoDataUrl = '', reportBrandLogoDataUrl = '';
+let brandKitPreviewUrl = null, brandKitRequestVersion = 0, reportBrandDirty = false;
 const templateNames = {study:'学习复盘', comparison:'数据对比', overview:'资料综述'};
 const statusNames = {queued:"等待中", running:"生成中", completed:"已完成", failed:"失败", cancelled:"已取消"};
 const modeNames = {rules:"规则模式", model:"直接模型解读", agent:"报告智能体"};
@@ -26,6 +28,219 @@ async function api(path, options = {}) {
     throw new Error(Array.isArray(detail) ? detail.map(v=>v.msg).join("；") : detail || `请求失败 (${response.status})`);
   }
   return response;
+}
+function brandKitFormPayload() {
+  return {
+    name: $('brand-kit-name').value,
+    cover_title: $('brand-kit-cover-title').value,
+    cover_subtitle: $('brand-kit-cover-subtitle').value,
+    cover_text: $('brand-kit-cover-text').value,
+    logo_text: $('brand-kit-logo-text').value,
+    logo_data_url: brandKitLogoDataUrl,
+    footer_text: $('brand-kit-footer-text').value,
+    primary_color: $('brand-kit-primary-color').value,
+    accent_color: $('brand-kit-accent-color').value,
+  };
+}
+function reportBrandKitPayload() {
+  return {
+    name: (activeJob?.brand_kit?.name || activeJob?.title || '报告样式').slice(0, 100),
+    cover_title: $('report-brand-cover-title').value,
+    cover_subtitle: $('report-brand-cover-subtitle').value,
+    cover_text: $('report-brand-cover-text').value,
+    logo_text: $('report-brand-logo-text').value,
+    logo_data_url: reportBrandLogoDataUrl,
+    footer_text: $('report-brand-footer-text').value,
+    primary_color: $('report-brand-primary-color').value,
+    accent_color: $('report-brand-accent-color').value,
+  };
+}
+function setBrandKitPreview(html) {
+  const nextUrl = URL.createObjectURL(new Blob([html], {type: 'text/html'}));
+  $('brand-kit-preview').src = nextUrl;
+  if (brandKitPreviewUrl) URL.revokeObjectURL(brandKitPreviewUrl);
+  brandKitPreviewUrl = nextUrl;
+}
+function updateBrandKitSelectors() {
+  const managerValue = activeBrandKitId || '';
+  const newReportValue = $('brand-kit-id').value;
+  const reportValue = $('report-brand-kit-select').value;
+  const managerOptions = [textNode('option', '新建样式')];
+  managerOptions[0].value = '';
+  const newReportOptions = [textNode('option', '不套用团队样式')];
+  newReportOptions[0].value = '';
+  const reportOptions = [textNode('option', '选择已保存样式')];
+  reportOptions[0].value = '';
+  for (const kit of brandKits) {
+    for (const options of [managerOptions, newReportOptions, reportOptions]) {
+      const option = textNode('option', kit.name);
+      option.value = kit.id;
+      options.push(option);
+    }
+  }
+  $('brand-kit-saved-select').replaceChildren(...managerOptions);
+  $('brand-kit-id').replaceChildren(...newReportOptions);
+  $('report-brand-kit-select').replaceChildren(...reportOptions);
+  $('brand-kit-saved-select').value = brandKits.some(kit => kit.id === managerValue) ? managerValue : '';
+  $('brand-kit-id').value = brandKits.some(kit => kit.id === newReportValue) ? newReportValue : '';
+  const currentReportKitId = activeJob?.brand_kit?.id || reportValue;
+  $('report-brand-kit-select').value = brandKits.some(kit => kit.id === currentReportKitId) ? currentReportKitId : '';
+}
+function showBrandKitInForm(kit) {
+  activeBrandKitId = kit?.id || null;
+  $('brand-kit-name').value = kit?.name || '';
+  $('brand-kit-cover-title').value = kit?.cover_title || '';
+  $('brand-kit-cover-subtitle').value = kit?.cover_subtitle || '';
+  $('brand-kit-cover-text').value = kit?.cover_text || '';
+  $('brand-kit-logo-text').value = kit?.logo_text || '';
+  $('brand-kit-footer-text').value = kit?.footer_text || '';
+  $('brand-kit-primary-color').value = kit?.primary_color || '#236b60';
+  $('brand-kit-accent-color').value = kit?.accent_color || '#b88a4a';
+  brandKitLogoDataUrl = kit?.logo_data_url || '';
+  $('brand-kit-logo-file').value = '';
+  $('brand-kit-logo-name').textContent = brandKitLogoDataUrl ? '已保存标识图片' : '未选择图片';
+  $('brand-kit-save-new').disabled = !$('brand-kit-name').value.trim();
+  $('brand-kit-save').disabled = !activeBrandKitId;
+  $('brand-kit-delete').disabled = !activeBrandKitId;
+  $('brand-kit-saved-select').value = activeBrandKitId || '';
+}
+function showReportBrandKit(kit) {
+  $('report-brand-cover-title').value = kit?.cover_title || '';
+  $('report-brand-cover-subtitle').value = kit?.cover_subtitle || '';
+  $('report-brand-cover-text').value = kit?.cover_text || '';
+  $('report-brand-logo-text').value = kit?.logo_text || '';
+  $('report-brand-footer-text').value = kit?.footer_text || '';
+  $('report-brand-primary-color').value = kit?.primary_color || '#236b60';
+  $('report-brand-accent-color').value = kit?.accent_color || '#b88a4a';
+  reportBrandLogoDataUrl = kit?.logo_data_url || '';
+  $('report-brand-logo-file').value = '';
+  $('report-brand-logo-name').textContent = reportBrandLogoDataUrl ? '已保存标识图片' : '未选择图片';
+  $('report-brand-kit-select').value = kit?.id && brandKits.some(value => value.id === kit.id) ? kit.id : '';
+  reportBrandDirty = false;
+  $('report-brand-kit-status').textContent = '';
+}
+function markReportBrandDirty() {
+  reportBrandDirty = true;
+  $('report-brand-kit-status').textContent = '封面与页脚有未保存编辑';
+  $('report-brand-kit-save').disabled = !activeJob || activeJob.id !== activeId || activeJob.status !== 'completed';
+}
+function readBrandKitImage(file) {
+  if (!file) return Promise.resolve('');
+  if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) {
+    return Promise.reject(new Error('请选择 PNG、JPEG、WebP 或 GIF 图片。'));
+  }
+  if (file.size > 1024 * 1024) return Promise.reject(new Error('标识图片不能超过 1 MiB。'));
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('读取标识图片失败。'));
+    reader.readAsDataURL(file);
+  });
+}
+async function refreshBrandKits(selectedId = activeBrandKitId) {
+  const requestVersion = ++brandKitRequestVersion, owner = workspace;
+  try {
+    const kits = await (await api('/api/brand-kits')).json();
+    if (requestVersion !== brandKitRequestVersion || owner !== workspace) return;
+    brandKits = kits;
+    activeBrandKitId = kits.some(kit => kit.id === selectedId) ? selectedId : null;
+    updateBrandKitSelectors();
+    if (selectedId && !activeBrandKitId) showBrandKitInForm(null);
+    $('brand-kit-status').textContent = kits.length ? `已保存 ${kits.length} 个团队样式` : '还没有团队样式';
+  } catch (error) {
+    if (requestVersion === brandKitRequestVersion && owner === workspace) $('brand-kit-status').textContent = error.message;
+  }
+}
+async function previewBrandKit() {
+  const owner = workspace;
+  $('brand-kit-status').textContent = '正在生成预览…';
+  try {
+    const response = await api('/api/brand-kits/preview', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(brandKitFormPayload()),
+    });
+    const html = await response.text();
+    if (owner !== workspace) return;
+    setBrandKitPreview(html);
+    $('brand-kit-status').textContent = '预览已更新';
+  } catch (error) {
+    if (owner === workspace) $('brand-kit-status').textContent = error.message;
+  }
+}
+async function saveBrandKit(update) {
+  const owner = workspace;
+  const id = activeBrandKitId;
+  if (!$('brand-kit-name').value.trim()) {
+    $('brand-kit-status').textContent = '请填写样式名称';
+    $('brand-kit-name').focus();
+    return;
+  }
+  const path = update ? `/api/brand-kits/${encodeURIComponent(id)}` : '/api/brand-kits';
+  $('brand-kit-status').textContent = '正在保存…';
+  try {
+    const kit = await (await api(path, {
+      method: update ? 'PUT' : 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(brandKitFormPayload()),
+    })).json();
+    if (owner !== workspace) return;
+    await refreshBrandKits(kit.id);
+    if (owner !== workspace) return;
+    showBrandKitInForm(kit);
+    $('brand-kit-status').textContent = update ? '团队样式已更新' : '团队样式已保存';
+  } catch (error) {
+    if (owner === workspace) $('brand-kit-status').textContent = error.message;
+  }
+}
+async function deleteBrandKit() {
+  if (!activeBrandKitId) return;
+  const id = activeBrandKitId, owner = workspace;
+  if (!window.confirm('删除所选团队样式？已套用到报告的样式不会受影响。')) return;
+  $('brand-kit-status').textContent = '正在删除…';
+  try {
+    await api(`/api/brand-kits/${encodeURIComponent(id)}`, {method: 'DELETE'});
+    if (owner !== workspace) return;
+    showBrandKitInForm(null);
+    await refreshBrandKits();
+    if (owner === workspace) $('brand-kit-status').textContent = '团队样式已删除';
+  } catch (error) {
+    if (owner === workspace) $('brand-kit-status').textContent = error.message;
+  }
+}
+async function applyBrandKitToReport() {
+  if (!activeJob || activeJob.id !== activeId || activeJob.status !== 'completed') return;
+  const id = activeId, kitId = $('report-brand-kit-select').value, owner = workspace;
+  if (!kitId) {
+    $('report-brand-kit-status').textContent = '请先选择已保存的团队样式';
+    return;
+  }
+  $('report-brand-kit-status').textContent = '正在套用…';
+  try {
+    const updated = await (await api(`/api/jobs/${encodeURIComponent(id)}/brand-kit`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({brand_kit_id: kitId}),
+    })).json();
+    if (owner !== workspace || activeId !== id) return;
+    reportBrandDirty = false;
+    renderJob(updated);
+    $('preview').src = `/api/jobs/${encodeURIComponent(id)}/preview?workspace=${encodeURIComponent(workspace)}&revision=${Date.now()}`;
+    $('report-brand-kit-status').textContent = '团队样式已套用，可逐项修改后保存';
+  } catch (error) {
+    if (owner === workspace && activeId === id) $('report-brand-kit-status').textContent = error.message;
+  }
+}
+async function saveReportBrandKit() {
+  if (!activeJob || activeJob.id !== activeId || activeJob.status !== 'completed') return;
+  const id = activeId, owner = workspace;
+  $('report-brand-kit-status').textContent = '正在保存封面与页脚…';
+  try {
+    const updated = await (await api(`/api/jobs/${encodeURIComponent(id)}/brand-kit`, {
+      method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(reportBrandKitPayload()),
+    })).json();
+    if (owner !== workspace || activeId !== id) return;
+    reportBrandDirty = false;
+    renderJob(updated);
+    $('preview').src = `/api/jobs/${encodeURIComponent(id)}/preview?workspace=${encodeURIComponent(workspace)}&revision=${Date.now()}`;
+    $('report-brand-kit-status').textContent = '报告封面与页脚已保存';
+  } catch (error) {
+    if (owner === workspace && activeId === id) $('report-brand-kit-status').textContent = error.message;
+  }
 }
 function refreshReportEditorDirty() {
   if (!activeJob || activeJob.id !== activeId) return;
@@ -790,9 +1005,14 @@ function renderJob(job) {
     $('report-version-name').value = '';
     reportChartBlockEditor.reset();
     $('report-markdown-editor').value = job.markdown || '';
+    reportBrandDirty = false;
+    showReportBrandKit(job.brand_kit || null);
   }
   activeJob=job;
   const running=["queued","running"].includes(job.status), done=job.status==="completed";
+  if (!reportBrandDirty) showReportBrandKit(job.brand_kit || null);
+  $('report-brand-kit-apply').disabled = !done || !$('report-brand-kit-select').value;
+  $('report-brand-kit-save').disabled = !done || !reportBrandDirty;
   $("progress-panel").hidden=false;$("progress").value=job.progress;$("stage").textContent=job.stage;$("cancel").hidden=!running;
   $("generate").disabled=running;$("result-empty").hidden=true;
   $("result-meta").hidden=!done;
@@ -859,7 +1079,8 @@ $("generate").onclick=async()=>{
     notice();if(!sources.length)throw new Error("请先添加至少一份资料");
     if(!$("title").value.trim())throw new Error("请填写报告标题");
     $("generate").disabled=true;
-    const data=await(await api("/api/jobs",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({title:$("title").value.trim(),mode:$("mode").value,template:$("template").value || 'study',instruction:$("instruction").value,sources})})).json();
+    const brandKitId = $('brand-kit-id').value;
+    const data=await(await api("/api/jobs",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({title:$("title").value.trim(),mode:$("mode").value,template:$("template").value || 'study',instruction:$("instruction").value,sources,...(brandKitId ? {brand_kit_id: brandKitId} : {})})})).json();
     if(!current())return;
     await selectJob(data.id).catch(error=>{notice(error.message);$("generate").disabled=false;});
   } catch(e){if(current()){notice(e.message);$("generate").disabled=false;}}
@@ -1054,7 +1275,7 @@ function resetEditor() {
   batchVersion++;activeBatchId=null;compareVersion++;$('batch-panel').hidden=true;$('comparison').hidden=true;
   reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;
   reviewCommentRequest++;reviewCommentsReportId=null;reviewComments=[];reviewCommentsProgress={};$('review-comments').hidden=true;$('export-review-comments-wrap').hidden=true;$('review-comment-list').replaceChildren();$('review-comment-status').textContent='';
-  if(stream){stream.close();stream=null;}activeId=null;activeJob=null;reportEditorSourceId=null;reportEditorDirty=false;sources=[];renderSources();notice();
+  if(stream){stream.close();stream=null;}activeId=null;activeJob=null;reportEditorSourceId=null;reportEditorDirty=false;reportBrandDirty=false;showReportBrandKit(null);sources=[];renderSources();notice();
   reportChartBlocks = []; reportSectionChecklists = []; reportChartBlockEditor.reset(); reportChartBlockEditor.setBlocks([]);
   renderReportChecklists();
   $("generate").disabled=false;$("progress-panel").hidden=true;$("result-empty").hidden=false;$("preview").hidden=true;$("failure").hidden=true;$("result-meta").hidden=true;$("agent-trace").hidden=true;
@@ -1109,7 +1330,8 @@ $('generate-batch').onclick=async()=>{
     }
     if(!templates.length)throw new Error('至少选择一个批次模板');
     $('generate-batch').disabled=true;
-    const batch=await(await api('/api/batches',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:$('title').value.trim(),mode:$('mode').value,instruction:$('instruction').value,sources,templates,dependencies,retries:Number($('batch-retries').value)})})).json();
+    const brandKitId = $('brand-kit-id').value;
+    const batch=await(await api('/api/batches',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:$('title').value.trim(),mode:$('mode').value,instruction:$('instruction').value,sources,templates,dependencies,retries:Number($('batch-retries').value),...(brandKitId ? {brand_kit_id: brandKitId} : {})})})).json();
     if(!current())return;
     await refreshBatches();await refreshHistory();if(current())await selectBatch(batch.id);
   }catch(e){if(current())notice(e.message);}finally{$('generate-batch').disabled=false;}
@@ -2994,3 +3216,81 @@ $('save-report-edits').onclick = async () => {
   }
 };
 refreshReportTemplates().catch(error => setTemplateGalleryStatus(error.message));
+
+function updateReportBrandKitActions() {
+  const done = activeJob?.id === activeId && activeJob.status === 'completed';
+  $('report-brand-kit-apply').disabled = !done || !$('report-brand-kit-select').value;
+  $('report-brand-kit-save').disabled = !done || !reportBrandDirty;
+}
+
+$('brand-kit-form').addEventListener('submit', event => event.preventDefault());
+$('brand-kit-refresh').onclick = () => refreshBrandKits().catch(error => $('brand-kit-status').textContent = error.message);
+$('brand-kit-saved-select').onchange = () => {
+  showBrandKitInForm(brandKits.find(kit => kit.id === $('brand-kit-saved-select').value) || null);
+};
+$('brand-kit-save-new').onclick = () => saveBrandKit(false);
+$('brand-kit-save').onclick = () => saveBrandKit(true);
+$('brand-kit-delete').onclick = deleteBrandKit;
+$('brand-kit-preview-button').onclick = previewBrandKit;
+$('brand-kit-logo-file').onchange = async event => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  const owner = workspace;
+  try {
+    brandKitLogoDataUrl = await readBrandKitImage(file);
+    if (owner !== workspace) return;
+    $('brand-kit-logo-name').textContent = file.name;
+    $('brand-kit-status').textContent = '标识图片已加载，请保存样式以应用。';
+  } catch (error) {
+    if (owner === workspace) $('brand-kit-status').textContent = error.message;
+  } finally {
+    event.target.value = '';
+  }
+};
+$('brand-kit-logo-clear').onclick = () => {
+  brandKitLogoDataUrl = '';
+  $('brand-kit-logo-name').textContent = '未选择图片';
+  $('brand-kit-logo-file').value = '';
+  $('brand-kit-status').textContent = '标识图片已移除，请保存样式以应用。';
+};
+$('brand-kit-name').oninput = () => {
+  $('brand-kit-save-new').disabled = !$('brand-kit-name').value.trim();
+};
+$('report-brand-kit-select').onchange = updateReportBrandKitActions;
+for (const id of [
+  'report-brand-cover-title', 'report-brand-cover-subtitle', 'report-brand-cover-text',
+  'report-brand-logo-text', 'report-brand-footer-text', 'report-brand-primary-color', 'report-brand-accent-color',
+]) {
+  $(id).addEventListener('input', markReportBrandDirty);
+  $(id).addEventListener('change', markReportBrandDirty);
+}
+$('report-brand-logo-file').onchange = async event => {
+  const file = event.target.files?.[0];
+  if (!file || !activeJob || activeJob.id !== activeId || activeJob.status !== 'completed') return;
+  const id = activeId, owner = workspace;
+  try {
+    reportBrandLogoDataUrl = await readBrandKitImage(file);
+    if (owner !== workspace || activeId !== id) return;
+    $('report-brand-logo-name').textContent = file.name;
+    markReportBrandDirty();
+  } catch (error) {
+    if (owner === workspace && activeId === id) $('report-brand-kit-status').textContent = error.message;
+  } finally {
+    event.target.value = '';
+  }
+};
+$('report-brand-logo-clear').onclick = () => {
+  reportBrandLogoDataUrl = '';
+  $('report-brand-logo-name').textContent = '未选择图片';
+  $('report-brand-logo-file').value = '';
+  markReportBrandDirty();
+};
+$('report-brand-kit-apply').onclick = applyBrandKitToReport;
+$('report-brand-kit-save').onclick = saveReportBrandKit;
+const priorBrandKitWorkspaceSwitch = $('switch-workspace').onclick;
+$('switch-workspace').onclick = () => {
+  priorBrandKitWorkspaceSwitch();
+  showBrandKitInForm(null);
+  refreshBrandKits().catch(error => $('brand-kit-status').textContent = error.message);
+};
+refreshBrandKits();

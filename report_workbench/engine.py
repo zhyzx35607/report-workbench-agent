@@ -61,6 +61,7 @@ class ReportRequest(BaseModel):
     instruction: str = Field(default="概括输入内容，并列出可核验的发现。", max_length=2000)
     sources: list[Source] = Field(min_length=1, max_length=8)
     template: TemplateId = 'study'
+    brand_kit_id: str | None = Field(default=None, min_length=1, max_length=80)
 
     retries: int = Field(default=0, ge=0, le=2, strict=True)
 

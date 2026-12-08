@@ -49,6 +49,11 @@ from report_workbench_agent.chart_blocks import (
 from report_workbench_agent.docx_import import convert_docx
 from report_workbench_agent.version_compare.core import compare_sections
 from report_workbench_agent.review_comments import ReviewCommentNotFound, ReviewComments
+from report_workbench_agent.brand_kit import (
+    brand_kit_markup,
+    normalize_brand_kit,
+    preview_brand_kit_html,
+)
 from report_workbench_agent.section_checklists.core import (
     normalize_section_checklists,
     section_checklists_markdown,
@@ -416,12 +421,17 @@ def normalize_workspace(value: str | None) -> str:
 def export_html(
     markdown: str, title: str, evidence: list[dict] | None = None,
     chart_blocks: list[dict] | None = None, appendix_markdown: str = "",
+    brand_kit: dict | None = None,
 ) -> str:
     rendered = MarkdownIt("commonmark", {"html": False, "linkify": False}).enable("table").render(markdown)
     rendered_appendix = MarkdownIt("commonmark", {"html": False, "linkify": False}).enable("table").render(appendix_markdown) if appendix_markdown else ""
+    branding = brand_kit_markup(brand_kit, title) if brand_kit else None
+    brand_css = f"{branding['css']}" if branding else ""
+    cover = branding["cover_html"] if branding else ""
+    footer = branding["footer_html"] if branding else ""
     return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:">
-<title>{html.escape(title)}</title><style>body{{font-family:system-ui,sans-serif;max-width:960px;margin:48px auto;padding:0 24px;color:#172a35;line-height:1.75}}table{{border-collapse:collapse;width:100%;font-size:.88rem;display:block;overflow:auto}}td,th{{padding:8px 12px;border:1px solid #ccd8dc;text-align:left}}th{{background:#eef5f5}}pre{{white-space:pre-wrap}}code{{overflow-wrap:anywhere}}blockquote{{border-left:3px solid #2e8b85;padding-left:18px;color:#475d67}}.data-chart,.report-chart-block{{margin:20px 0;border:1px solid #dce6e1;padding:16px;border-radius:10px;break-inside:avoid}}.data-chart svg,.report-chart-block svg{{width:100%;height:auto}}figcaption{{font-size:12px;color:#61756c}}@media print{{body{{margin:0;max-width:none}}table{{font-size:9pt}}}}</style><article>{render_charts(evidence or [])}{rendered}{chart_blocks_html(chart_blocks)}{rendered_appendix}</article></html>"""
+<title>{html.escape(title)}</title><style>body{{font-family:system-ui,sans-serif;max-width:960px;margin:48px auto;padding:0 24px;color:#172a35;line-height:1.75}}table{{border-collapse:collapse;width:100%;font-size:.88rem;display:block;overflow:auto}}td,th{{padding:8px 12px;border:1px solid #ccd8dc;text-align:left}}th{{background:#eef5f5}}pre{{white-space:pre-wrap}}code{{overflow-wrap:anywhere}}blockquote{{border-left:3px solid #2e8b85;padding-left:18px;color:#475d67}}.data-chart,.report-chart-block{{margin:20px 0;border:1px solid #dce6e1;padding:16px;border-radius:10px;break-inside:avoid}}.data-chart svg,.report-chart-block svg{{width:100%;height:auto}}figcaption{{font-size:12px;color:#61756c}}@media print{{body{{margin:0;max-width:none}}table{{font-size:9pt}}}}{brand_css}</style><body>{cover}<article>{render_charts(evidence or [])}{rendered}{chart_blocks_html(chart_blocks)}{rendered_appendix}</article>{footer}</body></html>"""
 
 
 def inline_report_resources(markdown: str, report_id: str, workspace: str, resources: list[dict]) -> str:
@@ -1178,12 +1188,73 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             raise HTTPException(404, "找不到该工作区的 Variance Brief")
         return result
 
+    def normalized_brand_kit(payload: dict[str, object]):
+        try:
+            return normalize_brand_kit(payload)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    def owned_brand_kit(brand_kit_id: str, workspace: str):
+        brand_kit = app.state.store.brand_kit(brand_kit_id, workspace)
+        if brand_kit is None:
+            raise HTTPException(404, "找不到该工作区的团队样式")
+        return brand_kit
+
+    @app.get("/api/brand-kits")
+    def list_brand_kits(x_workspace_id: str | None = Header(default=None)):
+        return app.state.store.brand_kits(normalize_workspace(x_workspace_id))
+
+    @app.post("/api/brand-kits", status_code=201)
+    def create_brand_kit(body: dict[str, object], x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        brand_kit = normalized_brand_kit(body)
+        kit_id = str(uuid4())
+        result = {"id": kit_id, **brand_kit}
+        app.state.store.save_brand_kit(kit_id, workspace, result)
+        return result
+
+    @app.post("/api/brand-kits/preview", response_class=HTMLResponse)
+    def preview_unsaved_brand_kit(body: dict[str, object]):
+        brand_kit = normalized_brand_kit(body)
+        return HTMLResponse(preview_brand_kit_html(brand_kit), headers={"X-Content-Type-Options": "nosniff"})
+
+    @app.get("/api/brand-kits/{brand_kit_id}/preview", response_class=HTMLResponse)
+    def preview_saved_brand_kit(brand_kit_id: str, x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        brand_kit = owned_brand_kit(brand_kit_id, workspace)
+        return HTMLResponse(preview_brand_kit_html(brand_kit), headers={"X-Content-Type-Options": "nosniff"})
+
+    @app.get("/api/brand-kits/{brand_kit_id}")
+    def get_brand_kit(brand_kit_id: str, x_workspace_id: str | None = Header(default=None)):
+        return owned_brand_kit(brand_kit_id, normalize_workspace(x_workspace_id))
+
+    @app.put("/api/brand-kits/{brand_kit_id}")
+    def edit_brand_kit(brand_kit_id: str, body: dict[str, object],
+                       x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        owned_brand_kit(brand_kit_id, workspace)
+        updated = {"id": brand_kit_id, **normalized_brand_kit(body)}
+        app.state.store.update_brand_kit(brand_kit_id, workspace, updated)
+        return updated
+
+    @app.delete("/api/brand-kits/{brand_kit_id}", status_code=204)
+    def remove_brand_kit(brand_kit_id: str, x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        if not app.state.store.delete_brand_kit(brand_kit_id, workspace):
+            raise HTTPException(404, "找不到该工作区的团队样式")
+        return Response(status_code=204)
+
     @app.post("/api/jobs", status_code=202)
     async def create_job(request: engine.ReportRequest, x_workspace_id: str | None = Header(default=None)):
         workspace = normalize_workspace(x_workspace_id)
         check_capacity(workspace, 1, request.mode)
         job_id = str(uuid4())
-        app.state.store.create(job_id, workspace, request.title, request.mode, [engine.metadata(s) for s in request.sources], request.template)
+        brand_kit = None
+        if request.brand_kit_id:
+            brand_kit = {"id": request.brand_kit_id, **owned_brand_kit(request.brand_kit_id, workspace)}
+        app.state.store.create(job_id, workspace, request.title, request.mode,
+                               [engine.metadata(s) for s in request.sources], request.template,
+                               brand_kit=brand_kit)
         enqueue(job_id, request, workspace)
         return {"id": job_id}
 
@@ -1195,7 +1266,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         jobs = [(str(uuid4()), engine.ReportRequest(**{**request.model_dump(exclude={'templates', 'dependencies'}),
                  'template': template, 'title': request.title[:108] + ' · ' + engine.TEMPLATES[template]['name']}))
                 for template in request.templates]
-        app.state.store.create_batch(batch_id, workspace, request.title, jobs)
+        brand_kit = None
+        if request.brand_kit_id:
+            brand_kit = {"id": request.brand_kit_id, **owned_brand_kit(request.brand_kit_id, workspace)}
+        app.state.store.create_batch(batch_id, workspace, request.title, jobs, brand_kit)
         nodes = {value.template: (job_id, asyncio.Event()) for job_id, value in jobs}
         for job_id, value in jobs:
             prerequisites = [nodes[parent] for parent in request.dependencies.get(value.template, [])]
@@ -1203,6 +1277,33 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         app.state.store.attach_dependencies(workspace, [(job_id, [parent for parent, _ in
             [nodes[t] for t in request.dependencies.get(value.template, [])]]) for job_id, value in jobs])
         return {'id': batch_id, 'job_ids': [job_id for job_id, _ in jobs]}
+
+    @app.post("/api/jobs/{job_id}/brand-kit")
+    def apply_report_brand_kit(job_id: str, body: dict[str, str],
+                               x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        owned(job_id, workspace)
+        brand_kit_id = body.get("brand_kit_id")
+        if not brand_kit_id:
+            raise HTTPException(422, "请选择团队样式")
+        brand_kit = owned_brand_kit(brand_kit_id, workspace)
+        snapshot = {"id": brand_kit_id, **brand_kit}
+        if not app.state.store.update_job_brand_kit(job_id, workspace, snapshot):
+            raise HTTPException(404, "找不到该工作区的报告")
+        return owned(job_id, workspace)
+
+    @app.put("/api/jobs/{job_id}/brand-kit")
+    def edit_report_brand_kit(job_id: str, body: dict[str, object],
+                              x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        current = owned(job_id, workspace)
+        snapshot = normalized_brand_kit(body)
+        current_kit_id = (current.get("brand_kit") or {}).get("id")
+        if current_kit_id:
+            snapshot = {"id": current_kit_id, **snapshot}
+        if not app.state.store.update_job_brand_kit(job_id, workspace, snapshot):
+            raise HTTPException(404, "找不到该工作区的报告")
+        return owned(job_id, workspace)
 
     @app.get('/api/batches')
     def batches(x_workspace_id: str | None = Header(default=None)):
@@ -1239,6 +1340,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     for suffix, content in [('md', markdown), ('html', export_html(
                         job['markdown'], job['title'], job['evidence'],
                         job.get('chart_blocks', []), checklist_markdown,
+                        job.get('brand_kit'),
                     ))]:
                         filename = prefix + '.' + suffix
                         archive.writestr(filename, content)
@@ -2048,7 +2150,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             return Response(markdown, media_type="text/markdown; charset=utf-8", headers=headers)
         if format == "pptx":
             content = export_pptx(markdown, job['title'], job['evidence'],
-                                  charts=chart_blocks_for_presentation(job.get('chart_blocks', [])))
+                                  charts=chart_blocks_for_presentation(job.get('chart_blocks', [])),
+                                  brand_kit=job.get('brand_kit'))
             return Response(content, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation", headers=headers)
         resources = app.state.store.report_resources(job_id, workspace)
         markdown_with_images = inline_report_resources(job['markdown'], job_id, workspace, resources)
@@ -2058,6 +2161,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         appendix = "\n\n".join(part for part in appendix_parts if part)
         return HTMLResponse(export_html(
             markdown_with_images, job['title'], job['evidence'], job.get('chart_blocks', []), appendix,
+            job.get('brand_kit'),
         ), headers=headers)
 
     @app.get("/api/jobs/{job_id}/preview")
@@ -2076,6 +2180,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         appendix = "\n\n".join(part for part in appendix_parts if part)
         return HTMLResponse(export_html(
             markdown, job['title'], job['evidence'], job.get('chart_blocks', []), appendix,
+            job.get('brand_kit'),
         ))
 
     @app.get("/")

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import io
 import json
 import math
@@ -10,6 +11,8 @@ from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.text import MSO_ANCHOR
 from pptx.util import Inches, Pt
+
+from report_workbench_agent.brand_kit import normalize_brand_kit
 
 NAVY = RGBColor(28, 48, 58)
 TEAL = RGBColor(24, 106, 97)
@@ -236,21 +239,50 @@ def _add_text(
     return shape
 
 
-def _add_footer(slide, sources: list[str], page: int):
+def _brand_color(brand_kit: dict | None, field: str, default):
+    if not brand_kit:
+        return default
+    return RGBColor.from_string(brand_kit[field].lstrip("#"))
+
+
+def _add_footer(slide, sources: list[str], page: int, brand_kit: dict | None = None):
     note = "Source: " + (", ".join(sources) if sources else "report evidence")
     if len(note) > 105:
         note = note[:102].rstrip() + "…"
+    if brand_kit and brand_kit["footer_text"]:
+        line_y = 6.82
+        footer_color = _brand_color(brand_kit, "primary_color", NAVY)
+        _add_text(
+            slide,
+            brand_kit["footer_text"],
+            0.7,
+            6.85,
+            11.9,
+            0.36,
+            size=9,
+            color=footer_color,
+        )
+        source_y = 7.24
+    else:
+        line_y = 7.03
+        source_y = 7.08
     line = slide.shapes.add_shape(
-        1, Inches(0.62), Inches(7.03), Inches(12.05), Inches(0.012)
+        1, Inches(0.62), Inches(line_y), Inches(12.05), Inches(0.012)
     )
     line.fill.solid()
     line.fill.fore_color.rgb = LINE
     line.line.fill.background()
-    _add_text(slide, note, 0.7, 7.08, 11.2, 0.22, size=9, color=MUTED)
-    _add_text(slide, f"{page:02d}", 12.0, 7.06, 0.55, 0.24, size=9, color=MUTED)
+    _add_text(slide, note, 0.7, source_y, 11.2, 0.2, size=8 if brand_kit else 9, color=MUTED)
+    _add_text(slide, f"{page:02d}", 12.0, source_y - 0.02, 0.55, 0.24, size=9, color=MUTED)
 
 
-def _new_slide(prs: Presentation, title: str, sources: list[str], page: int):
+def _new_slide(
+    prs: Presentation,
+    title: str,
+    sources: list[str],
+    page: int,
+    brand_kit: dict | None = None,
+):
     slide = prs.slides.add_slide(prs.slide_layouts[6])
     background = slide.background.fill
     background.solid()
@@ -259,13 +291,13 @@ def _new_slide(prs: Presentation, title: str, sources: list[str], page: int):
         1, Inches(0), Inches(0), Inches(13.333), Inches(1.22)
     )
     header.fill.solid()
-    header.fill.fore_color.rgb = NAVY
+    header.fill.fore_color.rgb = _brand_color(brand_kit, "primary_color", NAVY)
     header.line.fill.background()
     accent = slide.shapes.add_shape(
         1, Inches(0.58), Inches(0.43), Inches(0.075), Inches(0.42)
     )
     accent.fill.solid()
-    accent.fill.fore_color.rgb = TEAL
+    accent.fill.fore_color.rgb = _brand_color(brand_kit, "accent_color", TEAL)
     accent.line.fill.background()
     _add_text(slide, title, 0.82, 0.31, 11.85, 0.64, size=25, color=WHITE, bold=True)
     card = slide.shapes.add_shape(
@@ -274,7 +306,7 @@ def _new_slide(prs: Presentation, title: str, sources: list[str], page: int):
     card.fill.solid()
     card.fill.fore_color.rgb = WHITE
     card.line.color.rgb = LINE
-    _add_footer(slide, sources, page)
+    _add_footer(slide, sources, page, brand_kit)
     return slide
 
 
@@ -358,9 +390,10 @@ def _render_section(
     slide_title: str,
     layout: str,
     notes: str,
+    brand_kit: dict | None = None,
 ) -> int:
     compact = layout in {"compact", "table"}
-    slide = _new_slide(prs, slide_title, sources, page)
+    slide = _new_slide(prs, slide_title, sources, page, brand_kit)
     _add_notes(slide, notes)
     y = 1.72 if compact else 1.78
     content_bottom = 6.7 if compact else 6.55
@@ -376,7 +409,7 @@ def _render_section(
                 if y + estimated_height > content_bottom and y > 1.8:
                     page += 1
                     slide = _new_slide(
-                        prs, slide_title + " · continued", sources, page
+                        prs, slide_title + " · continued", sources, page, brand_kit
                     )
                     _add_notes(slide, notes)
                     y = 1.72 if compact else 1.78
@@ -392,7 +425,9 @@ def _render_section(
             height = _block_height(chunk, size)
             if y + height > content_bottom and y > 1.8:
                 page += 1
-                slide = _new_slide(prs, slide_title + " · continued", sources, page)
+                slide = _new_slide(
+                    prs, slide_title + " · continued", sources, page, brand_kit
+                )
                 _add_notes(slide, notes)
                 y = 1.72 if compact else 1.78
             _add_text(
@@ -496,6 +531,7 @@ def _add_chart_slide(
     page: int,
     sources: list[str],
     notes: str,
+    brand_kit: dict | None = None,
 ):
     from pptx.chart.data import CategoryChartData
 
@@ -503,7 +539,7 @@ def _add_chart_slide(
 
     kind = chart_spec["kind"]
     title = str(chart_spec.get("slide_title") or chart_spec.get("title") or "Chart")
-    slide = _new_slide(prs, title, sources, page)
+    slide = _new_slide(prs, title, sources, page, brand_kit)
     _add_notes(slide, notes)
     native_kind = _native_chart_kind(kind)
     if native_kind is not None:
@@ -576,8 +612,9 @@ def _add_findings_slide(
     page: int,
     notes: str,
     slide_title: str,
+    brand_kit: dict | None = None,
 ):
-    slide = _new_slide(prs, slide_title, sources, page)
+    slide = _new_slide(prs, slide_title, sources, page, brand_kit)
     y = 1.92
     for finding in findings:
         height = min(0.95, _block_height(finding, 17))
@@ -587,37 +624,138 @@ def _add_findings_slide(
     return slide
 
 
+def _logo_bytes(brand_kit: dict) -> bytes:
+    data_url = brand_kit["logo_data_url"]
+    media_type, encoded = data_url.split(";base64,", 1)
+    content = base64.b64decode(encoded)
+    if media_type == "data:image/webp":
+        from PIL import Image
+
+        image = Image.open(io.BytesIO(content)).convert("RGBA")
+        converted = io.BytesIO()
+        image.save(converted, format="PNG")
+        return converted.getvalue()
+    return content
+
+
 def _add_title_slide(
-    prs: Presentation, sources: list[str], notes: str, slide_title: str
+    prs: Presentation,
+    sources: list[str],
+    notes: str,
+    slide_title: str,
+    brand_kit: dict | None = None,
 ):
     cover = prs.slides.add_slide(prs.slide_layouts[6])
     cover.background.fill.solid()
-    cover.background.fill.fore_color.rgb = NAVY
+    cover.background.fill.fore_color.rgb = _brand_color(brand_kit, "primary_color", NAVY)
     strip = cover.shapes.add_shape(1, Inches(0), Inches(0), Inches(0.18), Inches(7.5))
     strip.fill.solid()
-    strip.fill.fore_color.rgb = TEAL
+    strip.fill.fore_color.rgb = _brand_color(brand_kit, "accent_color", TEAL)
     strip.line.fill.background()
+    branded = bool(brand_kit)
+    top = 1.15
+    title_top = 1.75
+    if branded:
+        logo_data_url = brand_kit["logo_data_url"]
+        if logo_data_url:
+            logo = cover.shapes.add_picture(
+                io.BytesIO(_logo_bytes(brand_kit)),
+                Inches(0.9),
+                Inches(0.64),
+                width=Inches(1.8),
+            )
+            if logo.height > Inches(0.7):
+                scale = Inches(0.7) / logo.height
+                logo.width = int(logo.width * scale)
+                logo.height = Inches(0.7)
+        elif brand_kit["logo_text"]:
+            logo = cover.shapes.add_shape(
+                1, Inches(0.9), Inches(0.62), Inches(1.8), Inches(0.62)
+            )
+            logo.fill.solid()
+            logo.fill.fore_color.rgb = _brand_color(brand_kit, "accent_color", TEAL)
+            logo.line.fill.background()
+            _add_text(
+                cover,
+                brand_kit["logo_text"],
+                1.0,
+                0.72,
+                1.6,
+                0.35,
+                size=15,
+                color=WHITE,
+                bold=True,
+            )
+        _add_text(
+            cover,
+            brand_kit["name"],
+            0.9,
+            1.36,
+            10.9,
+            0.3,
+            size=12,
+            color=RGBColor(191, 211, 204),
+            bold=True,
+        )
+        top = 1.78
+        title_top = 2.18
     _add_text(
         cover,
         "BUSINESS REPORT",
         0.9,
-        1.15,
+        top,
         10.9,
         0.38,
         size=14,
         color=RGBColor(127, 201, 183),
         bold=True,
     )
-    _add_text(cover, slide_title, 0.9, 1.75, 11.5, 1.65, size=36, color=WHITE, bold=True)
+    cover_title = slide_title
+    if branded and brand_kit["cover_title"]:
+        cover_title = brand_kit["cover_title"]
+    _add_text(cover, cover_title, 0.9, title_top, 11.5, 1.65, size=36, color=WHITE, bold=True)
+    if branded and brand_kit["cover_subtitle"]:
+        _add_text(
+            cover,
+            brand_kit["cover_subtitle"],
+            0.95,
+            4.0,
+            10.9,
+            0.7,
+            size=18,
+            color=RGBColor(220, 231, 226),
+        )
+    if branded and brand_kit["cover_text"]:
+        _add_text(
+            cover,
+            brand_kit["cover_text"],
+            0.95,
+            4.9,
+            10.9,
+            0.9,
+            size=13,
+            color=RGBColor(220, 231, 226),
+        )
     if sources:
         _add_text(
             cover,
             "Source notes: " + ", ".join(sources),
             0.95,
-            6.55,
+            6.75 if branded and brand_kit["footer_text"] else 6.55,
             11.1,
             0.42,
             size=11,
+            color=RGBColor(191, 211, 204),
+        )
+    if branded and brand_kit["footer_text"]:
+        _add_text(
+            cover,
+            brand_kit["footer_text"],
+            0.95,
+            6.35,
+            11.1,
+            0.32,
+            size=10,
             color=RGBColor(191, 211, 204),
         )
     _add_notes(cover, notes)
@@ -633,10 +771,13 @@ def export_pptx(
     charts=None,
     notes: dict | None = None,
     layout: str = "standard",
+    brand_kit: dict | None = None,
 ) -> bytes:
     """Build an editable deck from report sections and selected evidence charts."""
     if layout not in {"standard", "compact", "table"}:
         raise ValueError(f"Unknown slide layout: {layout}")
+    if brand_kit is not None:
+        brand_kit = normalize_brand_kit(brand_kit)
     _, parsed_sections, introduction = _parse(markdown)
     sources = _source_names(evidence)
     findings = _findings(parsed_sections, introduction)
@@ -690,7 +831,9 @@ def export_pptx(
     page = 2
     for item in order:
         if item == "title":
-            _add_title_slide(prs, sources, speaker_notes, title_slide_title)
+            _add_title_slide(
+                prs, sources, speaker_notes, title_slide_title, brand_kit
+            )
         elif item == "findings":
             _add_findings_slide(
                 prs,
@@ -699,6 +842,7 @@ def export_pptx(
                 page,
                 speaker_notes,
                 findings_slide_title,
+                brand_kit,
             )
             page += 1
         elif item in section_by_order:
@@ -711,9 +855,12 @@ def export_pptx(
                 slide_title=slide_title,
                 layout=section_layout,
                 notes=speaker_notes,
+                brand_kit=brand_kit,
             ) + 1
         elif item in chart_by_order:
-            _add_chart_slide(prs, chart_by_order[item], page, sources, speaker_notes)
+            _add_chart_slide(
+                prs, chart_by_order[item], page, sources, speaker_notes, brand_kit
+            )
             page += 1
 
     output = io.BytesIO()
