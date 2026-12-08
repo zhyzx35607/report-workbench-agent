@@ -38,6 +38,8 @@ class Store:
                 conn.execute("ALTER TABLE jobs ADD COLUMN chart_blocks TEXT NOT NULL DEFAULT '[]'")
             if 'import_summary' not in columns:
                 conn.execute("ALTER TABLE jobs ADD COLUMN import_summary TEXT NOT NULL DEFAULT '{}'")
+            if 'section_checklists' not in columns:
+                conn.execute("ALTER TABLE jobs ADD COLUMN section_checklists TEXT NOT NULL DEFAULT '[]'")
             conn.execute('''CREATE TABLE IF NOT EXISTS report_resources (
                 id TEXT NOT NULL, report_id TEXT NOT NULL, workspace TEXT NOT NULL,
                 filename TEXT NOT NULL, media_type TEXT NOT NULL, content BLOB NOT NULL,
@@ -47,6 +49,9 @@ class Store:
                 id TEXT PRIMARY KEY, report_id TEXT NOT NULL, workspace TEXT NOT NULL,
                 name TEXT NOT NULL, saved_at TEXT NOT NULL, title TEXT NOT NULL,
                 markdown TEXT NOT NULL, chart_blocks TEXT NOT NULL DEFAULT '[]')''')
+            version_columns = {row['name'] for row in conn.execute('PRAGMA table_info(report_versions)')}
+            if 'section_checklists' not in version_columns:
+                conn.execute("ALTER TABLE report_versions ADD COLUMN section_checklists TEXT NOT NULL DEFAULT '[]'")
             conn.execute('CREATE INDEX IF NOT EXISTS report_versions_report ON report_versions(report_id, workspace, saved_at)')
             conn.execute('''CREATE TABLE IF NOT EXISTS report_version_resources (
                 version_id TEXT NOT NULL, id TEXT NOT NULL, filename TEXT NOT NULL,
@@ -128,7 +133,7 @@ class Store:
         item = dict(row)
         item.pop("workspace", None)
         item["sources"] = json.loads(item["sources"])
-        for key in ('trace', 'evidence', 'faithfulness', 'dependencies', 'chart_blocks', 'import_summary'):
+        for key in ('trace', 'evidence', 'faithfulness', 'dependencies', 'chart_blocks', 'import_summary', 'section_checklists'):
             if key in item:
                 item[key] = json.loads(item[key])
         return item
@@ -139,7 +144,7 @@ class Store:
 
     def history(self, workspace):
         with self.connect() as conn:
-            rows = conn.execute("SELECT id,title,mode,status,stage,progress,sources,error,created_at,updated_at,template,batch_id,attempt,retry_of FROM jobs WHERE workspace=? ORDER BY created_at DESC LIMIT 100", (workspace,)).fetchall()
+            rows = conn.execute("SELECT id,title,mode,status,stage,progress,sources,error,created_at,updated_at,template,batch_id,attempt,retry_of,section_checklists FROM jobs WHERE workspace=? ORDER BY created_at DESC LIMIT 100", (workspace,)).fetchall()
             return [self.decode(r) for r in rows]
 
     def update(self, job_id, **fields):
@@ -163,10 +168,10 @@ class Store:
         saved_at = saved_at or now()
         version_id = str(uuid4())
         conn.execute('''INSERT INTO report_versions(
-            id,report_id,workspace,name,saved_at,title,markdown,chart_blocks
-        ) VALUES(?,?,?,?,?,?,?,?)''', (
+            id,report_id,workspace,name,saved_at,title,markdown,chart_blocks,section_checklists
+        ) VALUES(?,?,?,?,?,?,?,?,?)''', (
             version_id, report['id'], report['workspace'], version_name, saved_at,
-            report['title'], report['markdown'], report['chart_blocks'],
+            report['title'], report['markdown'], report['chart_blocks'], report['section_checklists'],
         ))
         resource_ids = set(re.findall(r'/resources/([^/?#)]+)', report['markdown']))
         if resource_ids:
@@ -188,7 +193,7 @@ class Store:
 
     def report_version(self, report_id, workspace, version_id):
         with self.connect() as conn:
-            row = conn.execute('''SELECT id,name,saved_at,title,markdown,chart_blocks
+            row = conn.execute('''SELECT id,name,saved_at,title,markdown,chart_blocks,section_checklists
                 FROM report_versions WHERE id=? AND report_id=? AND workspace=?''',
                                (version_id, report_id, workspace)).fetchone()
             if row is None:
@@ -197,6 +202,7 @@ class Store:
                 FROM report_version_resources WHERE version_id=? ORDER BY rowid''', (version_id,))]
         version = dict(row)
         version['chart_blocks'] = json.loads(version['chart_blocks'])
+        version['section_checklists'] = json.loads(version['section_checklists'])
         version['resources'] = resources
         return version
 
@@ -281,12 +287,18 @@ class Store:
                 resource['media_type'], resource['content'],
             ))
 
-    def update_completed_report(self, report_id, workspace, title, markdown, chart_blocks, version_name=None):
+    def update_completed_report(self, report_id, workspace, title, markdown, chart_blocks,
+                                version_name=None, section_checklists=None):
         timestamp = now()
         with self.connect() as conn:
-            cursor = conn.execute('''UPDATE jobs SET title=?,markdown=?,chart_blocks=?,updated_at=?
-                WHERE id=? AND workspace=? AND status='completed' ''',
-                                  (title, markdown, json.dumps(chart_blocks, ensure_ascii=False), timestamp, report_id, workspace))
+            updates = ['title=?', 'markdown=?', 'chart_blocks=?', 'updated_at=?']
+            values = [title, markdown, json.dumps(chart_blocks, ensure_ascii=False), timestamp]
+            if section_checklists is not None:
+                updates.append('section_checklists=?')
+                values.append(json.dumps(section_checklists, ensure_ascii=False))
+            values.extend((report_id, workspace))
+            cursor = conn.execute(f'''UPDATE jobs SET {','.join(updates)}
+                WHERE id=? AND workspace=? AND status='completed' ''', values)
             if cursor.rowcount == 1:
                 report = conn.execute('SELECT * FROM jobs WHERE id=? AND workspace=?', (report_id, workspace)).fetchone()
                 self._snapshot_report(conn, report, version_name, timestamp)

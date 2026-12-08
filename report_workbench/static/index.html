@@ -231,6 +231,19 @@
       <summary>编辑报告 Markdown</summary>
       <label for="report-markdown-editor">报告内容</label>
       <textarea id="report-markdown-editor" rows="18" spellcheck="false"></textarea>
+      <section id="report-checklists" class="report-checklists" aria-labelledby="report-checklists-title">
+        <div class="report-checklists-heading">
+          <div><h3 id="report-checklists-title">章节核对清单</h3><p>按章节添加待办内容，完成后勾选；清单会随报告保存，并出现在 Markdown、HTML 和打印版中。</p></div>
+          <div class="report-checklists-summary"><span id="report-checklist-progress" role="status">尚无核对项</span><label>显示<select id="report-checklist-filter" aria-label="筛选核对项"><option value="all">全部</option><option value="pending">仅未完成</option></select></label></div>
+        </div>
+        <div class="report-checklist-create">
+          <label>所属章节<select id="report-checklist-section"></select></label>
+          <label>核对内容<input id="report-checklist-item" maxlength="500" placeholder="例如：核对本节数据与来源记录"></label>
+          <button id="report-checklist-add" class="button secondary" type="button">添加核对项</button>
+        </div>
+        <p id="report-checklist-status" class="report-checklist-status" role="status"></p>
+        <div id="report-checklist-groups" class="report-checklist-groups"></div>
+      </section>
       <section class="review-anchor-navigator" aria-labelledby="review-anchor-navigator-title">
         <div class="review-anchor-navigator-heading"><h3 id="review-anchor-navigator-title">章节审阅入口</h3><p>在对应章节旁添加意见，已保存的意见会保留在下方讨论列表。</p></div>
         <div id="review-anchor-list" class="review-anchor-list"></div>

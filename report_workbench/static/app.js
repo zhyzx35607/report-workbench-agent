@@ -4,7 +4,7 @@ let workspace = localStorage.getItem("report-workspace") || crypto.randomUUID();
 localStorage.setItem("report-workspace", workspace);
 let sources = [], activeId = null, stream = null, activeJob = null;
 let reportEditorSourceId = null, reportEditorDirty = false;
-let reportChartBlocks = [], reportChartBlockEditor = null;
+let reportChartBlocks = [], reportChartBlockEditor = null, reportSectionChecklists = [];
 let reportVersionsReportId = null, reportVersions = [], reportVersionsRequest = 0, reportCompareRequest = 0;
 let reviewCommentsReportId = null, reviewComments = [], reviewCommentsProgress = {}, reviewCommentRequest = 0;
 let selectionVersion = 0, historyVersion = 0;
@@ -30,8 +30,115 @@ async function api(path, options = {}) {
 function refreshReportEditorDirty() {
   if (!activeJob || activeJob.id !== activeId) return;
   reportEditorDirty = $('report-markdown-editor').value !== (activeJob.markdown || '') ||
-    JSON.stringify(reportChartBlocks) !== JSON.stringify(activeJob.chart_blocks || []);
+    JSON.stringify(reportChartBlocks) !== JSON.stringify(activeJob.chart_blocks || []) ||
+    JSON.stringify(reportSectionChecklists) !== JSON.stringify(activeJob.section_checklists || []);
   $('report-editor-status').textContent = reportEditorDirty ? '有未保存编辑' : '';
+}
+function checklistItemId() {
+  return crypto.randomUUID ? crypto.randomUUID() : `checklist-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+function refreshReportChecklistSections() {
+  const select = $('report-checklist-section');
+  if (!select) return;
+  const current = select.value;
+  const sections = reviewCommentAnchors().filter(anchor => anchor.type === 'section').map(anchor => anchor.name);
+  if (!sections.length) sections.push('报告正文');
+  for (const group of reportSectionChecklists) {
+    if (group.section && !sections.includes(group.section)) sections.push(group.section);
+  }
+  const options = sections.map(section => {
+    const option = textNode('option', section);
+    option.value = section;
+    return option;
+  });
+  select.replaceChildren(...options);
+  select.value = sections.includes(current) ? current : (sections[0] || '');
+}
+function renderReportChecklists() {
+  const groupsNode = $('report-checklist-groups');
+  if (!groupsNode) return;
+  const allItems = reportSectionChecklists.flatMap(group => group.items || []);
+  const completeCount = allItems.filter(item => item.completed === true).length;
+  const pendingCount = allItems.length - completeCount;
+  $('report-checklist-progress').textContent = allItems.length
+    ? `已完成 ${completeCount}/${allItems.length} 项 · ${pendingCount} 项未完成`
+    : '尚无核对项';
+  groupsNode.replaceChildren();
+  const pendingOnly = $('report-checklist-filter').value === 'pending';
+  let visibleCount = 0;
+  for (const group of reportSectionChecklists) {
+    const items = (group.items || []).filter(item => !pendingOnly || item.completed !== true);
+    if (!items.length) continue;
+    visibleCount += items.length;
+    const article = document.createElement('section');
+    article.className = 'report-checklist-group';
+    const heading = textNode('h4', `${group.section} · ${group.items.filter(item => item.completed === true).length}/${group.items.length}`,
+      'report-checklist-group-heading');
+    const list = document.createElement('div');
+    list.className = 'report-checklist-items';
+    for (const item of items) {
+      const row = document.createElement('div');
+      row.className = 'report-checklist-item-row';
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = item.completed === true;
+      checkbox.setAttribute('aria-label', `${group.section}：${item.text}，完成状态`);
+      checkbox.onchange = () => {
+        item.completed = checkbox.checked;
+        refreshReportEditorDirty();
+        renderReportChecklists();
+      };
+      const text = document.createElement('input');
+      text.type = 'text';
+      text.maxLength = 500;
+      text.value = item.text;
+      text.setAttribute('aria-label', `${group.section}核对内容`);
+      text.className = 'report-checklist-item-text';
+      text.oninput = () => {
+        item.text = text.value;
+        refreshReportEditorDirty();
+      };
+      const remove = textNode('button', '删除', 'button secondary');
+      remove.type = 'button';
+      remove.setAttribute('aria-label', `删除${group.section}中的核对项`);
+      remove.onclick = () => {
+        group.items = group.items.filter(candidate => candidate.id !== item.id);
+        reportSectionChecklists = reportSectionChecklists.filter(candidate => candidate.items.length);
+        refreshReportChecklistSections();
+        renderReportChecklists();
+        refreshReportEditorDirty();
+      };
+      row.append(checkbox, text, remove);
+      list.append(row);
+    }
+    article.append(heading, list);
+    groupsNode.append(article);
+  }
+  if (!visibleCount) {
+    const empty = textNode('p', allItems.length ? '没有未完成的核对项。' : '还没有核对项，请选择章节并添加内容。', 'report-checklists-empty');
+    groupsNode.append(empty);
+  }
+}
+function addReportChecklistItem() {
+  const section = $('report-checklist-section').value;
+  const input = $('report-checklist-item');
+  const value = input.value.trim();
+  if (!value) {
+    $('report-checklist-status').textContent = '请填写核对内容。';
+    input.focus();
+    return;
+  }
+  let group = reportSectionChecklists.find(candidate => candidate.section === section);
+  if (!group) {
+    group = {section, items: []};
+    reportSectionChecklists.push(group);
+  }
+  group.items.push({id: checklistItemId(), text: value, completed: false});
+  input.value = '';
+  $('report-checklist-status').textContent = '已添加核对项，保存报告后生效。';
+  renderReportChecklists();
+  refreshReportEditorDirty();
+  input.focus();
 }
 reportChartBlockEditor = window.ReportChartBlocks.mount($('report-chart-block-editor'), {
   blocks: [],
@@ -672,6 +779,7 @@ function renderJob(job) {
   if (newReport) {
     reportEditorSourceId = job.id;
     reportEditorDirty = false;
+    reportSectionChecklists = Array.isArray(job.section_checklists) ? job.section_checklists : [];
     reportVersionsReportId = null;
     reportVersions = [];
     reviewCommentRequest++;
@@ -699,8 +807,11 @@ function renderJob(job) {
   if (!reportEditorDirty && job.markdown !== undefined) {
     $('report-markdown-editor').value = job.markdown;
     reportChartBlocks = job.chart_blocks || [];
+    reportSectionChecklists = Array.isArray(job.section_checklists) ? job.section_checklists : [];
     reportChartBlockEditor.setBlocks(reportChartBlocks);
   }
+  refreshReportChecklistSections();
+  renderReportChecklists();
   if (done) {
     refreshReviewCommentAnchors();
     if (reviewCommentsReportId !== job.id) loadReviewComments(job.id);
@@ -730,7 +841,7 @@ async function selectJob(id) {
   const version = ++selectionVersion, requestedWorkspace = workspace;
   const current = () => version === selectionVersion && activeId === id && requestedWorkspace === workspace;
   activeId=id;notice();if(stream){stream.close();stream=null;}
-  activeJob=null;reportEditorDirty=false;reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;$('report-version-results').replaceChildren();["preview","result-meta","cancel","progress-panel","agent-trace","failure","report-editor","report-version-compare"].forEach(panel=>$(panel).hidden=true);
+  activeJob=null;reportEditorDirty=false;reportSectionChecklists=[];renderReportChecklists();reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;$('report-version-results').replaceChildren();["preview","result-meta","cancel","progress-panel","agent-trace","failure","report-editor","report-version-compare"].forEach(panel=>$(panel).hidden=true);
   reviewCommentRequest++;reviewCommentsReportId=null;reviewComments=[];reviewCommentsProgress={};$('review-comments').hidden=true;$('export-review-comments-wrap').hidden=true;$('review-comment-list').replaceChildren();$('review-comment-status').textContent='';
   ["export-md","export-html","export-pptx","print","compare-active-edition"].forEach(button=>$(button).disabled=true);
   try {
@@ -944,7 +1055,8 @@ function resetEditor() {
   reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;
   reviewCommentRequest++;reviewCommentsReportId=null;reviewComments=[];reviewCommentsProgress={};$('review-comments').hidden=true;$('export-review-comments-wrap').hidden=true;$('review-comment-list').replaceChildren();$('review-comment-status').textContent='';
   if(stream){stream.close();stream=null;}activeId=null;activeJob=null;reportEditorSourceId=null;reportEditorDirty=false;sources=[];renderSources();notice();
-  reportChartBlocks = []; reportChartBlockEditor.reset(); reportChartBlockEditor.setBlocks([]);
+  reportChartBlocks = []; reportSectionChecklists = []; reportChartBlockEditor.reset(); reportChartBlockEditor.setBlocks([]);
+  renderReportChecklists();
   $("generate").disabled=false;$("progress-panel").hidden=true;$("result-empty").hidden=false;$("preview").hidden=true;$("failure").hidden=true;$("result-meta").hidden=true;$("agent-trace").hidden=true;
   $('report-editor').hidden=true;$('report-version-compare').hidden=true;$('report-version-results').replaceChildren();$('save-report-template').disabled=true;
   ["export-md","export-html","export-pptx","print","compare-active-edition"].forEach(id=>$(id).disabled=true);$("title").focus();
@@ -2803,9 +2915,18 @@ $('template-value-fields').oninput = queueTemplatePreview;
 $('template-value-fields').onchange = queueTemplatePreview;
 $('template-report-title').oninput = () => { if (selectedReportTemplate) $('template-create-submit').disabled = missingTemplateFields(selectedReportTemplate, fieldValues(selectedReportTemplate)).length > 0 || !$('template-report-title').value.trim(); };
 $('report-markdown-editor').oninput = () => {
+  refreshReportChecklistSections();
   refreshReportEditorDirty();
   refreshReviewCommentAnchors();
 };
+$('report-checklist-add').onclick = addReportChecklistItem;
+$('report-checklist-item').onkeydown = event => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    addReportChecklistItem();
+  }
+};
+$('report-checklist-filter').onchange = renderReportChecklists;
 $('report-version-left').onchange = $('report-version-right').onchange = () => {
   reportCompareRequest++;
   updateReportVersionControls();
@@ -2851,7 +2972,7 @@ $('save-report-edits').onclick = async () => {
   try {
     const response = await api(`/api/jobs/${encodeURIComponent(id)}`, {
       method: 'PATCH', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({title: activeJob.title, markdown: $('report-markdown-editor').value, chart_blocks: reportChartBlocks, version_name: $('report-version-name').value.trim()}),
+      body: JSON.stringify({title: activeJob.title, markdown: $('report-markdown-editor').value, chart_blocks: reportChartBlocks, section_checklists: reportSectionChecklists, version_name: $('report-version-name').value.trim()}),
     });
     const updated = await response.json();
     if (owner !== workspace || activeId !== id) return;

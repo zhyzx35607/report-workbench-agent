@@ -49,6 +49,10 @@ from report_workbench_agent.chart_blocks import (
 from report_workbench_agent.docx_import import convert_docx
 from report_workbench_agent.version_compare.core import compare_sections
 from report_workbench_agent.review_comments import ReviewCommentNotFound, ReviewComments
+from report_workbench_agent.section_checklists.core import (
+    normalize_section_checklists,
+    section_checklists_markdown,
+)
 
 from . import agent, engine
 from .charts import chart_specs, compare_reports, render_charts, render_svg
@@ -140,6 +144,7 @@ class EditSavedReport(BaseModel):
     markdown: str = Field(min_length=1, max_length=30000)
     chart_blocks: list[dict] = Field(default_factory=list, max_length=12)
     version_name: str | None = Field(default=None, max_length=80)
+    section_checklists: list[dict] | None = Field(default=None, max_length=80)
 
 
 class NewReviewComment(BaseModel):
@@ -1226,10 +1231,15 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 prefix = str(UUID(job['id']))
                 files = []
                 if job['status'] == 'completed':
+                    checklist_markdown = section_checklists_markdown(job.get('section_checklists', []))
                     markdown = "\n\n".join(part for part in (
-                        job['markdown'], chart_blocks_markdown(job.get('chart_blocks', []))
+                        job['markdown'], chart_blocks_markdown(job.get('chart_blocks', [])),
+                        checklist_markdown,
                     ) if part)
-                    for suffix, content in [('md', markdown), ('html', export_html(job['markdown'], job['title'], job['evidence'], job.get('chart_blocks', [])))]:
+                    for suffix, content in [('md', markdown), ('html', export_html(
+                        job['markdown'], job['title'], job['evidence'],
+                        job.get('chart_blocks', []), checklist_markdown,
+                    ))]:
                         filename = prefix + '.' + suffix
                         archive.writestr(filename, content)
                         files.append(filename)
@@ -1415,8 +1425,11 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         block_ids = [block["id"] for block in chart_blocks]
         if len(block_ids) != len(set(block_ids)):
             raise HTTPException(422, "图表标识不能重复")
+        section_checklists = None
+        if body.section_checklists is not None:
+            section_checklists = normalize_section_checklists(body.section_checklists)
         if not app.state.store.update_completed_report(job_id, workspace, body.title.strip(), body.markdown,
-                                                       chart_blocks, body.version_name):
+                                                       chart_blocks, body.version_name, section_checklists):
             raise HTTPException(409, "报告状态已变化，请重新打开后再保存")
         return owned(job_id, workspace)
 
@@ -1782,6 +1795,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.get("/api/jobs/{job_id}/presentation")
     def presentation(job_id: str, x_workspace_id: str | None = Header(default=None)):
         job = presentation_report(job_id, normalize_workspace(x_workspace_id))
+        checklist_markdown = section_checklists_markdown(job.get("section_checklists", []))
+        report_markdown = "\n\n".join(part for part in (job["markdown"], checklist_markdown) if part)
         report_date = job["created_at"][:10]
         sources = presentation_sources(job)
         charts = [
@@ -1792,7 +1807,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             {"id": spec["id"], "kind": spec["kind"], "title": spec["title"], "native": True}
             for spec in chart_blocks_for_presentation(job.get("chart_blocks", []))
         ]
-        sections = presentation_sections(job["markdown"])
+        sections = presentation_sections(report_markdown)
         return {
             "id": job["id"], "title": job["title"], "created_at": job["created_at"],
             "report_date": report_date, "sources": sources,
@@ -1806,8 +1821,14 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         x_workspace_id: str | None = Header(default=None),
     ):
         job = presentation_report(job_id, normalize_workspace(x_workspace_id))
-        available_sections = presentation_sections(job["markdown"])
+        checklist_markdown = section_checklists_markdown(job.get("section_checklists", []))
+        report_markdown = "\n\n".join(part for part in (job["markdown"], checklist_markdown) if part)
+        available_sections = presentation_sections(report_markdown)
         section_by_id = {section["id"]: section for section in available_sections}
+        checklist_section_id = (
+            f"section-{len(presentation_sections(job['markdown']))}"
+            if checklist_markdown else None
+        )
         requested_sections = {}
         for selection in body.sections:
             if selection.id not in section_by_id:
@@ -1815,6 +1836,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             if selection.id in requested_sections:
                 raise HTTPException(422, "报告章节不能重复")
             requested_sections[selection.id] = selection
+        if checklist_section_id:
+            checklist_section = section_by_id[checklist_section_id]
+            requested_sections[checklist_section_id] = PresentationSection(
+                id=checklist_section_id, included=True,
+                slide_title=checklist_section["title"], layout="standard",
+            )
 
         available_charts = chart_specs(job["evidence"]) + chart_blocks_for_presentation(job.get("chart_blocks", []))
         chart_by_id = {chart["id"]: chart for chart in available_charts}
@@ -1847,6 +1874,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             if body.include_findings:
                 order.append("findings")
             order.extend(section_order + chart_order)
+        elif checklist_section_id:
+            checklist_slide = f"section:{checklist_section_id}"
+            if checklist_slide not in order:
+                order.append(checklist_slide)
         if not available_order:
             raise HTTPException(422, "请至少选择一张幻灯片")
         if len(order) != len(set(order)) or set(order) != available_order:
@@ -1873,12 +1904,15 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         sources = presentation_sources(job)
         report_date = job["created_at"][:10]
         deck_title = (body.deck_title or "").strip() or job["title"]
-        markdown = job["markdown"] + "\n\n" + chart_blocks_markdown(job.get("chart_blocks", []))
+        markdown = "\n\n".join(part for part in (
+            job["markdown"], checklist_markdown,
+            chart_blocks_markdown(job.get("chart_blocks", [])),
+        ) if part)
         if body.include_review_comments:
             appendix = app.state.review_comments.appendix(job_id, normalize_workspace(x_workspace_id))
             if appendix:
                 markdown += "\n\n" + appendix
-                appendix_id = f"section-{len(available_sections)}"
+                appendix_id = f"section-{len(presentation_sections(markdown)) - 1}"
                 ordered_sections.append({
                     "id": appendix_id,
                     "title": "审阅意见",
@@ -2002,7 +2036,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if format not in {"md", "html", "pptx"}:
             raise HTTPException(400, "只支持 md、html 或 pptx 导出")
         headers = {"Content-Disposition": f'attachment; filename="report-{job_id[:8]}.{format}"', "X-Content-Type-Options": "nosniff"}
-        markdown = "\n\n".join(part for part in (job['markdown'], chart_blocks_markdown(job.get('chart_blocks', []))) if part)
+        checklist_markdown = section_checklists_markdown(job.get('section_checklists', []))
+        markdown = "\n\n".join(part for part in (
+            job['markdown'], chart_blocks_markdown(job.get('chart_blocks', [])), checklist_markdown,
+        ) if part)
         if include_review_comments:
             appendix = app.state.review_comments.appendix(job_id, workspace)
             if appendix:
@@ -2015,9 +2052,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             return Response(content, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation", headers=headers)
         resources = app.state.store.report_resources(job_id, workspace)
         markdown_with_images = inline_report_resources(job['markdown'], job_id, workspace, resources)
-        appendix = ""
+        appendix_parts = [checklist_markdown]
         if include_review_comments:
-            appendix = app.state.review_comments.appendix(job_id, workspace)
+            appendix_parts.append(app.state.review_comments.appendix(job_id, workspace))
+        appendix = "\n\n".join(part for part in appendix_parts if part)
         return HTMLResponse(export_html(
             markdown_with_images, job['title'], job['evidence'], job.get('chart_blocks', []), appendix,
         ), headers=headers)
@@ -2032,9 +2070,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             raise HTTPException(409, "报告尚未完成")
         resources = app.state.store.report_resources(job_id, workspace_id)
         markdown = inline_report_resources(job['markdown'], job_id, workspace_id, resources)
-        appendix = ""
+        appendix_parts = [section_checklists_markdown(job.get('section_checklists', []))]
         if include_review_comments:
-            appendix = app.state.review_comments.appendix(job_id, workspace_id)
+            appendix_parts.append(app.state.review_comments.appendix(job_id, workspace_id))
+        appendix = "\n\n".join(part for part in appendix_parts if part)
         return HTMLResponse(export_html(
             markdown, job['title'], job['evidence'], job.get('chart_blocks', []), appendix,
         ))
