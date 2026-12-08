@@ -44,6 +44,7 @@ reportChartBlockEditor = window.ReportChartBlocks.mount($('report-chart-block-ed
   onChange: blocks => {
     reportChartBlocks = blocks;
     refreshReportEditorDirty();
+    refreshReviewCommentAnchors();
   },
 });
 function renderSources() {
@@ -93,29 +94,41 @@ function reviewCommentDate(value) {
 function reviewCommentAnchors() {
   const markdown = $('report-markdown-editor').value || '';
   const headings = [...markdown.matchAll(/^#{1,6}\s+(.+?)\s*#*\s*$/gm)];
-  const anchors = [{type: 'section', id: 'section:0:报告正文', label: '报告正文'}];
+  const anchors = [{type: 'section', id: 'section:0', label: '报告正文', name: '报告正文'}];
   headings.forEach((match, index) => {
     const label = match[1].trim();
-    anchors.push({type: 'section', id: `section:${index + 1}:${label}`, label: `章节 · ${label}`});
+    anchors.push({type: 'section', id: `section:${index + 1}`, label: `章节 · ${label}`, name: label});
   });
   (reportChartBlocks || []).forEach((block, index) => {
-    if (block.id) anchors.push({type: 'block', id: String(block.id), label: `内容块 · ${block.title || `图表 ${index + 1}`}`});
+    if (block.id) {
+      const name = block.title || `图表 ${index + 1}`;
+      anchors.push({type: 'block', id: String(block.id), label: `内容块 · ${name}`, name});
+    }
   });
   return anchors;
 }
 function refreshReviewCommentAnchors() {
   const select = $('review-comment-anchor');
   if (!select) return;
-  const previous = `${select.selectedOptions[0]?.dataset.type || ''}:${select.value}`;
+  const currentOptions = [...(select.options || select.children || [])];
+  const current = select.selectedOptions?.[0] || currentOptions.find(option => option.value === select.value);
+  const previous = `${current?.dataset.type || ''}:${select.value}`;
   const anchors = reviewCommentAnchors();
   select.replaceChildren(...anchors.map(anchor => {
     const option = textNode('option', anchor.label);
     option.value = anchor.id;
     option.dataset.type = anchor.type;
+    option.dataset.label = anchor.name;
     return option;
   }));
-  const matching = [...select.options].find(option => `${option.dataset.type}:${option.value}` === previous);
+  const matching = [...(select.options || select.children || [])].find(option => `${option.dataset.type}:${option.value}` === previous);
   if (matching) select.value = matching.value;
+}
+function reviewCommentsExportEnabled() {
+  return $('export-review-comments').checked;
+}
+function reviewCommentsQuery(separator) {
+  return reviewCommentsExportEnabled() ? `${separator}include_review_comments=true` : '';
 }
 function renderReviewComments() {
   const list = $('review-comment-list');
@@ -131,7 +144,8 @@ function renderReviewComments() {
   reviewComments.forEach(comment => {
     const card = document.createElement('article'); card.className = 'review-comment';
     const header = document.createElement('div'); header.className = 'review-comment-header';
-    const identity = textNode('strong', `${comment.anchor_label || '报告正文'} · ${comment.author || '未署名'}`);
+    const anchorKind = comment.anchor_type === 'block' ? '内容块' : '章节';
+    const identity = textNode('strong', `${anchorKind} · ${comment.anchor_label || '报告正文'} · ${comment.author || '未署名'}`);
     const time = textNode('small', reviewCommentDate(comment.updated_at || comment.created_at));
     const state = textNode('span', comment.status === 'resolved' ? '已处理' : '未处理', `review-comment-state ${comment.status === 'resolved' ? 'resolved' : ''}`);
     header.append(identity, time, state);
@@ -176,6 +190,7 @@ function renderReviewComments() {
 async function loadReviewComments(reportId = activeId) {
   if (!reportId) return;
   const request = ++reviewCommentRequest, owner = workspace;
+  reviewCommentsReportId = reportId;
   $('review-comment-status').textContent = '';
   try {
     const filter = $('review-comments-filter').value;
@@ -218,6 +233,37 @@ async function submitReviewReply(commentId, body) {
     if (owner === workspace && reportId === activeId) await loadReviewComments(reportId);
   } catch (error) { if (owner === workspace && reportId === activeId) $('review-comment-status').textContent = error.message; }
 }
+async function submitReviewComment(body) {
+  const anchor = $('review-comment-anchor').selectedOptions[0];
+  const reportId = activeId, owner = workspace;
+  if (!body || !anchor || !reportId) return;
+  if (reportEditorDirty) {
+    $('review-comment-status').textContent = '请先保存报告内容，再添加审阅意见。';
+    return;
+  }
+  $('review-comment-status').textContent = '正在添加意见…';
+  try {
+    await api(`/api/jobs/${encodeURIComponent(reportId)}/review-comments`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        anchor_type: anchor.dataset.type, anchor_id: anchor.value, anchor_label: anchor.dataset.label,
+        body, author: $('review-comment-author').value.trim(),
+      }),
+    });
+    if (owner === workspace && reportId === activeId) {
+      $('review-comment-body').value = '';
+      await loadReviewComments(reportId);
+    }
+  } catch (error) {
+    if (owner === workspace && reportId === activeId) $('review-comment-status').textContent = error.message;
+  }
+}
+const reviewCommentForm = $('review-comment-form');
+reviewCommentForm.onsubmit = event => {
+  event.preventDefault();
+  submitReviewComment($('review-comment-body').value.trim());
+};
+$('review-comments-filter').onchange = () => loadReviewComments();
 function updateReportVersionControls() {
   const left = $('report-version-left').value, right = $('report-version-right').value;
   const ready = reportVersions.length >= 2 && left && right && left !== right;
@@ -525,6 +571,10 @@ function renderJob(job) {
     reportEditorDirty = false;
     reportVersionsReportId = null;
     reportVersions = [];
+    reviewCommentRequest++;
+    reviewCommentsReportId = null;
+    reviewComments = [];
+    reviewCommentsProgress = {};
     $('report-version-results').replaceChildren();
     $('report-version-name').value = '';
     reportChartBlockEditor.reset();
@@ -537,6 +587,8 @@ function renderJob(job) {
   $("result-meta").hidden=!done;
   $("result-meta").textContent=`${job.title} · ${modeNames[job.mode]} · ${job.sources.length} 份输入 · ${new Date(job.created_at).toLocaleString("zh-CN")}`;
   $('report-editor').hidden = !done;
+  $('review-comments').hidden = !done;
+  $('export-review-comments-wrap').hidden = !done;
   $('report-editor').open = job.template === 'docx-import';
   $('report-version-compare').hidden = !done;
   renderDocxImportSummary(job);
@@ -545,6 +597,10 @@ function renderJob(job) {
     $('report-markdown-editor').value = job.markdown;
     reportChartBlocks = job.chart_blocks || [];
     reportChartBlockEditor.setBlocks(reportChartBlocks);
+  }
+  if (done) {
+    refreshReviewCommentAnchors();
+    if (reviewCommentsReportId !== job.id) loadReviewComments(job.id);
   }
   $("agent-trace").hidden=job.mode!=="agent";$("trace-list").replaceChildren();
   (job.trace||[]).forEach(entry=>{const li=document.createElement("li");li.dataset.status=entry.status;const round=document.createElement("span");round.textContent=`第 ${entry.round} 轮`;const summary=document.createElement("span");summary.textContent=entry.summary+(entry.arguments?' · 参数 '+JSON.stringify(entry.arguments):'')+(entry.duration_ms!==undefined?` · ${entry.duration_ms} ms`:'')+(entry.kind==='model'&&entry.status==='completed'?' · tokens '+(entry.usage?JSON.stringify(entry.usage):'未提供'):'');li.append(round,summary);$("trace-list").append(li);});
@@ -572,6 +628,7 @@ async function selectJob(id) {
   const current = () => version === selectionVersion && activeId === id && requestedWorkspace === workspace;
   activeId=id;notice();if(stream){stream.close();stream=null;}
   activeJob=null;reportEditorDirty=false;reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;$('report-version-results').replaceChildren();["preview","result-meta","cancel","progress-panel","agent-trace","failure","report-editor","report-version-compare"].forEach(panel=>$(panel).hidden=true);
+  reviewCommentRequest++;reviewCommentsReportId=null;reviewComments=[];reviewCommentsProgress={};$('review-comments').hidden=true;$('export-review-comments-wrap').hidden=true;$('review-comment-list').replaceChildren();$('review-comment-status').textContent='';
   ["export-md","export-html","export-pptx","print","compare-active-edition"].forEach(button=>$(button).disabled=true);
   try {
     const job=await(await api(`/api/jobs/${id}`)).json();
@@ -605,7 +662,7 @@ async function download(format) {
   if(activeJob?.id!==activeId || activeJob?.status!=="completed")return;
   const id=activeId, requestedWorkspace=workspace;
   try {
-    const response=await api(`/api/jobs/${id}/export/${format}`), blob=await response.blob();
+    const response=await api(`/api/jobs/${id}/export/${format}${reviewCommentsQuery('?')}`), blob=await response.blob();
     if(workspace!==requestedWorkspace)return;
     const url=URL.createObjectURL(blob), link=document.createElement("a");link.href=url;link.download=`报告-${id.slice(0,8)}.${format}`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }catch(e){if(workspace===requestedWorkspace)notice(e.message);}
@@ -757,6 +814,7 @@ $("presentation-download").onclick = async () => {
     include_findings: selected.some(item => item.dataset.kind === 'findings'),
     filters: $('presentation-filters').value,
     deck_title: $('presentation-title').value.trim(),
+    include_review_comments: reviewCommentsExportEnabled(),
   };
   try {
     $('presentation-download').disabled = true;
@@ -776,11 +834,12 @@ $("presentation-download").onclick = async () => {
     if (owner === workspace && version === presentationRequestVersion) refreshPresentationPreview();
   }
 };
-$("print").onclick=()=>{if(activeJob?.id===activeId && activeJob?.status==="completed")window.open(`/api/jobs/${activeId}/preview?workspace=${encodeURIComponent(workspace)}`,"_blank","noopener,noreferrer");};
+$("print").onclick=()=>{if(activeJob?.id===activeId && activeJob?.status==="completed")window.open(`/api/jobs/${encodeURIComponent(activeId)}/preview?workspace=${encodeURIComponent(workspace)}${reviewCommentsQuery('&')}`,"_blank","noopener,noreferrer");};
 function resetEditor() {
   selectionVersion++;
   batchVersion++;activeBatchId=null;compareVersion++;$('batch-panel').hidden=true;$('comparison').hidden=true;
   reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;
+  reviewCommentRequest++;reviewCommentsReportId=null;reviewComments=[];reviewCommentsProgress={};$('review-comments').hidden=true;$('export-review-comments-wrap').hidden=true;$('review-comment-list').replaceChildren();$('review-comment-status').textContent='';
   if(stream){stream.close();stream=null;}activeId=null;activeJob=null;reportEditorSourceId=null;reportEditorDirty=false;sources=[];renderSources();notice();
   reportChartBlocks = []; reportChartBlockEditor.reset(); reportChartBlockEditor.setBlocks([]);
   $("generate").disabled=false;$("progress-panel").hidden=true;$("result-empty").hidden=false;$("preview").hidden=true;$("failure").hidden=true;$("result-meta").hidden=true;$("agent-trace").hidden=true;
@@ -2642,6 +2701,7 @@ $('template-value-fields').onchange = queueTemplatePreview;
 $('template-report-title').oninput = () => { if (selectedReportTemplate) $('template-create-submit').disabled = missingTemplateFields(selectedReportTemplate, fieldValues(selectedReportTemplate)).length > 0 || !$('template-report-title').value.trim(); };
 $('report-markdown-editor').oninput = () => {
   refreshReportEditorDirty();
+  refreshReviewCommentAnchors();
 };
 $('report-version-left').onchange = $('report-version-right').onchange = () => {
   reportCompareRequest++;
@@ -2694,6 +2754,7 @@ $('save-report-edits').onclick = async () => {
     if (owner !== workspace || activeId !== id) return;
     reportEditorDirty = false;
     renderJob(updated);
+    refreshReviewCommentAnchors();
     $('report-editor-status').textContent = '报告已保存。';
     $('preview').src = `/api/jobs/${encodeURIComponent(id)}/preview?workspace=${encodeURIComponent(workspace)}&revision=${Date.now()}`;
     $('report-version-name').value = '';

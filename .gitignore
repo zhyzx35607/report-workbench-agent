@@ -11,3 +11,4 @@ artifacts/
 .worktrees/
 node_modules/
 .env.*
+.http-smoke-data/
