@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 
 
 def now() -> str:
@@ -41,6 +43,15 @@ class Store:
                 filename TEXT NOT NULL, media_type TEXT NOT NULL, content BLOB NOT NULL,
                 PRIMARY KEY (id, report_id, workspace))''')
             conn.execute('CREATE INDEX IF NOT EXISTS report_resources_report ON report_resources(report_id, workspace)')
+            conn.execute('''CREATE TABLE IF NOT EXISTS report_versions (
+                id TEXT PRIMARY KEY, report_id TEXT NOT NULL, workspace TEXT NOT NULL,
+                name TEXT NOT NULL, saved_at TEXT NOT NULL, title TEXT NOT NULL,
+                markdown TEXT NOT NULL, chart_blocks TEXT NOT NULL DEFAULT '[]')''')
+            conn.execute('CREATE INDEX IF NOT EXISTS report_versions_report ON report_versions(report_id, workspace, saved_at)')
+            conn.execute('''CREATE TABLE IF NOT EXISTS report_version_resources (
+                version_id TEXT NOT NULL, id TEXT NOT NULL, filename TEXT NOT NULL,
+                media_type TEXT NOT NULL, content BLOB NOT NULL,
+                PRIMARY KEY (version_id, id))''')
             conn.execute('CREATE TABLE IF NOT EXISTS batches (id TEXT PRIMARY KEY, workspace TEXT NOT NULL, title TEXT NOT NULL, created_at TEXT NOT NULL)')
             conn.execute('''CREATE TABLE IF NOT EXISTS budget_variance (
                 id TEXT PRIMARY KEY, workspace TEXT NOT NULL, payload TEXT NOT NULL,
@@ -60,6 +71,8 @@ class Store:
                 created_at TEXT NOT NULL, updated_at TEXT NOT NULL)''')
             conn.execute('CREATE INDEX IF NOT EXISTS report_templates_workspace ON report_templates(workspace, updated_at)')
             conn.execute("UPDATE jobs SET status='cancelled', stage='服务重启，任务已中止', updated_at=? WHERE status IN ('queued','running')", (now(),))
+            for report in conn.execute("SELECT * FROM jobs WHERE status='completed' AND NOT EXISTS (SELECT 1 FROM report_versions WHERE report_id=jobs.id AND workspace=jobs.workspace)").fetchall():
+                self._snapshot_report(conn, report, '初始版本', report['updated_at'])
 
     @contextmanager
     def connect(self):
@@ -135,7 +148,57 @@ class Store:
             raise ValueError("Invalid update")
         fields["updated_at"] = now()
         with self.connect() as conn:
-            conn.execute(f"UPDATE jobs SET {','.join(k + '=?' for k in fields)} WHERE id=? AND status NOT IN ('completed','failed','cancelled')", (*fields.values(), job_id))
+            cursor = conn.execute(f"UPDATE jobs SET {','.join(k + '=?' for k in fields)} WHERE id=? AND status NOT IN ('completed','failed','cancelled')", (*fields.values(), job_id))
+            if cursor.rowcount == 1 and fields.get('status') == 'completed':
+                report = conn.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone()
+                self._snapshot_report(conn, report, '初始版本', fields['updated_at'])
+
+    @staticmethod
+    def _snapshot_report(conn, report, name, saved_at=None):
+        if report is None:
+            return None
+        count = conn.execute('SELECT COUNT(*) FROM report_versions WHERE report_id=? AND workspace=?',
+                             (report['id'], report['workspace'])).fetchone()[0]
+        version_name = (name or '').strip() or ('初始版本' if count == 0 else f'版本 {count + 1}')
+        saved_at = saved_at or now()
+        version_id = str(uuid4())
+        conn.execute('''INSERT INTO report_versions(
+            id,report_id,workspace,name,saved_at,title,markdown,chart_blocks
+        ) VALUES(?,?,?,?,?,?,?,?)''', (
+            version_id, report['id'], report['workspace'], version_name, saved_at,
+            report['title'], report['markdown'], report['chart_blocks'],
+        ))
+        resource_ids = set(re.findall(r'/resources/([^/?#)]+)', report['markdown']))
+        if resource_ids:
+            resources = conn.execute('''SELECT id,filename,media_type,content FROM report_resources
+                WHERE report_id=? AND workspace=?''', (report['id'], report['workspace'])).fetchall()
+            conn.executemany('''INSERT INTO report_version_resources(
+                version_id,id,filename,media_type,content
+            ) VALUES(?,?,?,?,?)''', [
+                (version_id, resource['id'], resource['filename'], resource['media_type'], resource['content'])
+                for resource in resources if resource['id'] in resource_ids
+            ])
+        return version_id
+
+    def report_versions(self, report_id, workspace):
+        with self.connect() as conn:
+            return [dict(row) for row in conn.execute('''SELECT id,name,saved_at,title
+                FROM report_versions WHERE report_id=? AND workspace=? ORDER BY saved_at,rowid''',
+                                                      (report_id, workspace))]
+
+    def report_version(self, report_id, workspace, version_id):
+        with self.connect() as conn:
+            row = conn.execute('''SELECT id,name,saved_at,title,markdown,chart_blocks
+                FROM report_versions WHERE id=? AND report_id=? AND workspace=?''',
+                               (version_id, report_id, workspace)).fetchone()
+            if row is None:
+                return None
+            resources = [dict(resource) for resource in conn.execute('''SELECT id,filename,media_type,content
+                FROM report_version_resources WHERE version_id=? ORDER BY rowid''', (version_id,))]
+        version = dict(row)
+        version['chart_blocks'] = json.loads(version['chart_blocks'])
+        version['resources'] = resources
+        return version
 
     def save_report_template(self, template_id, workspace, payload):
         timestamp = now()
@@ -171,6 +234,8 @@ class Store:
                 report_id, workspace, title, 'rules', 'completed', '报告已保存', 100, '[]', markdown, '',
                 timestamp, timestamp, f'report-template:{template_id}', None, '[]', '[]', 'null', '[]', 0, None,
             ))
+            report = conn.execute('SELECT * FROM jobs WHERE id=? AND workspace=?', (report_id, workspace)).fetchone()
+            self._snapshot_report(conn, report, '初始版本', timestamp)
 
     def create_imported_report(self, report_id, workspace, title, markdown, source, summary, resources):
         timestamp = now()
@@ -192,6 +257,8 @@ class Store:
                  resource['media_type'], resource['content'])
                 for resource in resources
             ])
+            report = conn.execute('SELECT * FROM jobs WHERE id=? AND workspace=?', (report_id, workspace)).fetchone()
+            self._snapshot_report(conn, report, '初始版本', timestamp)
 
     def report_resources(self, report_id, workspace):
         with self.connect() as conn:
@@ -214,11 +281,15 @@ class Store:
                 resource['media_type'], resource['content'],
             ))
 
-    def update_completed_report(self, report_id, workspace, title, markdown, chart_blocks):
+    def update_completed_report(self, report_id, workspace, title, markdown, chart_blocks, version_name=None):
+        timestamp = now()
         with self.connect() as conn:
             cursor = conn.execute('''UPDATE jobs SET title=?,markdown=?,chart_blocks=?,updated_at=?
                 WHERE id=? AND workspace=? AND status='completed' ''',
-                                  (title, markdown, json.dumps(chart_blocks, ensure_ascii=False), now(), report_id, workspace))
+                                  (title, markdown, json.dumps(chart_blocks, ensure_ascii=False), timestamp, report_id, workspace))
+            if cursor.rowcount == 1:
+                report = conn.execute('SELECT * FROM jobs WHERE id=? AND workspace=?', (report_id, workspace)).fetchone()
+                self._snapshot_report(conn, report, version_name, timestamp)
         return cursor.rowcount == 1
 
     def save_budget_variance(self, report_id, workspace, payload):
