@@ -134,7 +134,8 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
             expect(page.locator("#report-editor")).to_be_visible()
 
             save_version(page, report_id, "初稿", "市场有所扩大", 10, (255, 0, 0))
-            current_markdown = save_version(page, report_id, "数据修订", "市场持续扩大", 12, (0, 0, 255))
+            save_version(page, report_id, "数据修订", "市场逐步扩大", 11, (0, 160, 0))
+            current_markdown = save_version(page, report_id, "定稿", "市场持续扩大", 12, (0, 0, 255))
 
             def read(path: str) -> dict:
                 response = context.request.get(base_url + path, headers={"X-Workspace-Id": workspace})
@@ -144,9 +145,10 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
             report_path = f"/api/jobs/{report_id}"
             before = {"报告": read(report_path), "版本列表": read(report_path + "/versions")}
             versions = {version["name"]: version for version in before["版本列表"]["versions"]}
-            assert {"初稿", "数据修订"} <= versions.keys()
+            assert {"初稿", "数据修订", "定稿"} <= versions.keys()
+            assert len(versions) == 4, "报告初始快照及三次命名保存应共生成四个版本"
             page.locator("#report-version-left").select_option(versions["初稿"]["id"])
-            page.locator("#report-version-right").select_option(versions["数据修订"]["id"])
+            page.locator("#report-version-right").select_option(versions["定稿"]["id"])
             open_editor(page)
             draft = current_markdown + "\n" + DRAFT
             page.locator("#report-markdown-editor").fill(draft)
@@ -158,7 +160,7 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
             expect(page.locator("#report-version-compare-button")).to_be_enabled()
             expect(results.locator(".report-version-section h4")).to_have_text(["销售复盘", "结论", "明细", "图片", "附录"])
             expect(results.locator(".report-version-pair-label")).to_contain_text("初稿")
-            expect(results.locator(".report-version-pair-label")).to_contain_text("数据修订")
+            expect(results.locator(".report-version-pair-label")).to_contain_text("定稿")
             expect(results.locator(".is-removed")).to_have_text("有所")
             expect(results.locator(".is-added")).to_have_text("持续")
             expect(results.locator(".is-before-changed")).to_have_text("10")
@@ -198,9 +200,9 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
             exported.on("request", lambda request: network_requests.append(request.url)
                         if request.url.startswith(("http:", "https:")) else None)
             exported.goto(export_path.as_uri(), wait_until="load")
-            expect(exported.locator("h1")).to_have_text("初稿 与 数据修订 的报告改动清单")
+            expect(exported.locator("h1")).to_have_text("初稿 与 定稿 的报告改动清单")
             expect(exported.locator("section h2")).to_have_text(["结论", "明细", "图片"])
-            for name in ("初稿", "数据修订"):
+            for name in ("初稿", "定稿"):
                 expect(exported.locator("main")).to_contain_text(versions[name]["saved_at"])
             expect(exported.locator("del")).to_have_text("有所")
             expect(exported.locator("ins")).to_have_text("持续")
@@ -213,8 +215,8 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
             assert not bad_responses, bad_responses
             return {
                 "结果": "通过", "浏览器": browser.version,
-                "操作": "页面上传资料、规则生成同一报告、编辑并保存初稿和数据修订、选择版本、比较、往返切换只看变化、下载 HTML、离线浏览、重开当前报告",
-                "版本": [{"名称": name, "保存时间": versions[name]["saved_at"]} for name in ("初稿", "数据修订")],
+                "操作": "页面上传资料、规则生成同一报告、连续编辑并保存初稿、数据修订和定稿三个版本、选择版本、比较、往返切换只看变化、下载 HTML、离线浏览、重开当前报告",
+                "版本": [{"名称": name, "保存时间": versions[name]["saved_at"]} for name in ("初稿", "数据修订", "定稿")],
                 "核对": {"文字": "有所 → 持续", "表格": "订单 10 → 12，前后单元格均高亮",
                          "图片": "120×72 红色 → 蓝色，页面与离线清单像素一致",
                          "筛选": "全部 5 节；只看变化 3 节，附录未变化且被隐藏",
@@ -239,11 +241,13 @@ def main() -> None:
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
+    temporary_root = ROOT / ".tmp"
+    temporary_root.mkdir(exist_ok=True)
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
     base_url = f"http://127.0.0.1:{port}"
-    with tempfile.TemporaryDirectory(prefix="report-version-compare-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="report-version-compare-", dir=temporary_root) as temporary:
         environment = {key: value for key, value in os.environ.items() if not key.startswith("REPORT_MODEL_")}
         environment["REPORT_DATA_DIR"] = temporary
         with (output / "应用日志.txt").open("w", encoding="utf-8") as log:
