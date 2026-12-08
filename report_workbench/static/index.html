@@ -272,19 +272,6 @@
         </div>
         <div class="report-brand-kit-actions"><button id="report-brand-kit-apply" class="button secondary" type="button">套用所选样式</button><button id="report-brand-kit-save" class="button secondary" type="button">保存样式到报告</button><span id="report-brand-kit-status" role="status"></span></div>
       </section>
-      <section id="report-checklists" class="report-checklists" aria-labelledby="report-checklists-title">
-        <div class="report-checklists-heading">
-          <div><h3 id="report-checklists-title">章节核对清单</h3><p>按章节添加待办内容，完成后勾选；清单会随报告保存，并出现在 Markdown、HTML 和打印版中。</p></div>
-          <div class="report-checklists-summary"><span id="report-checklist-progress" role="status">尚无核对项</span><label>显示<select id="report-checklist-filter" aria-label="筛选核对项"><option value="all">全部</option><option value="pending">仅未完成</option></select></label></div>
-        </div>
-        <div class="report-checklist-create">
-          <label>所属章节<select id="report-checklist-section"></select></label>
-          <label>核对内容<input id="report-checklist-item" maxlength="500" placeholder="例如：核对本节数据与来源记录"></label>
-          <button id="report-checklist-add" class="button secondary" type="button">添加核对项</button>
-        </div>
-        <p id="report-checklist-status" class="report-checklist-status" role="status"></p>
-        <div id="report-checklist-groups" class="report-checklist-groups"></div>
-      </section>
       <section class="review-anchor-navigator" aria-labelledby="review-anchor-navigator-title">
         <div class="review-anchor-navigator-heading"><h3 id="review-anchor-navigator-title">章节审阅入口</h3><p>在对应章节旁添加意见，已保存的意见会保留在下方讨论列表。</p></div>
         <div id="review-anchor-list" class="review-anchor-list"></div>
@@ -293,8 +280,21 @@
         <div><h3>数据图表</h3><p>上传 CSV，选择分类和数值字段，插入图表后再保存报告。</p></div>
         <div id="report-chart-block-editor"></div>
       </section>
-      <div class="report-editor-actions"><label class="report-version-name">版本名称<input id="report-version-name" maxlength="80" placeholder="留空时自动命名"></label><label class="button secondary">插入图片<input id="report-image-file" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp" hidden></label><button id="save-report-edits" class="button secondary" type="button">保存编辑</button><span id="report-editor-status" role="status"></span></div>
     </details>
+    <section id="report-checklists" class="report-checklists" hidden aria-labelledby="report-checklists-title">
+      <div class="report-checklists-heading">
+        <div><h3 id="report-checklists-title">章节核对清单</h3><p>按章节添加待办内容，完成后勾选；清单会随报告保存，并出现在 Markdown、HTML 和打印版中。</p></div>
+        <div class="report-checklist-summary"><span id="report-checklist-progress" role="status">尚无核对项</span><label>显示<select id="report-checklist-filter" aria-label="筛选核对项"><option value="all">全部</option><option value="pending">仅未完成</option></select></label></div>
+      </div>
+      <div class="report-checklist-create">
+        <label>所属章节<select id="report-checklist-section"></select></label>
+        <label>核对内容<input id="report-checklist-item" maxlength="500" placeholder="例如：核对本节数据与来源记录"></label>
+        <button id="report-checklist-add" class="button secondary" type="button">添加核对项</button>
+      </div>
+      <p id="report-checklist-status" class="report-checklist-status" role="status"></p>
+      <div id="report-checklist-groups" class="report-checklist-groups"></div>
+      <div id="report-editor-actions" class="report-editor-actions"><label class="report-version-name">版本名称<input id="report-version-name" maxlength="80" placeholder="留空时自动命名"></label><label class="button secondary">插入图片<input id="report-image-file" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp" hidden></label><button id="save-report-edits" class="button secondary" type="button">保存编辑</button><span id="report-editor-status" role="status"></span></div>
+    </section>
     <section id="review-comments" class="review-comments" hidden aria-labelledby="review-comments-title">
       <div class="review-comments-heading"><div><h3 id="review-comments-title">章节审阅意见</h3><p id="review-comments-progress" role="status">正在读取处理进度…</p></div><label>显示<select id="review-comments-filter"><option value="open">仅未处理</option><option value="all">全部意见</option></select></label></div>
       <form id="review-comment-form" class="review-comment-form">
