@@ -18,7 +18,9 @@ async function harness() {
   const checkedTemplates = ['study', 'comparison', 'overview'];
   let automaticHistory = true, uuid = 0;
   function element() {
-    return { hidden: false, textContent: '', disabled: false, src: '', value: '', dataset: {}, children: [],
+    return { hidden: false, textContent: '', disabled: false, src: '', value: '', dataset: {}, children: [], listeners: {},
+      addEventListener(name, callback) { (this.listeners[name] ||= []).push(callback); },
+      dispatchEvent(event) { for (const callback of this.listeners[event.type] || []) callback.call(this, event); },
       replaceChildren(...values) { this.children = values; },
       append(...values) { this.children.push(...values); },
       getAttribute(name) { return this[name]; }, focus() {},
@@ -71,6 +73,28 @@ async function harness() {
     response,
   };
 }
+
+test('report cover and footer edits enable a report-specific save', async () => {
+  const h = await harness(), selecting = h.run("selectJob('A')");
+  const job = report('A');
+  job.brand_kit = {name: 'Product Team', cover_title: 'Existing cover', footer_text: 'Internal'};
+  h.respond('/api/jobs/A', job); await selecting;
+  assert.equal(h.el('report-brand-kit-save').disabled, true);
+
+  const cover = h.el('report-brand-cover-title');
+  cover.value = 'New cover'; cover.dispatchEvent({type: 'input', target: cover});
+  assert.equal(h.el('report-brand-kit-save').disabled, false);
+  assert.equal(h.el('report-brand-kit-status').textContent, '封面与页脚有未保存编辑');
+
+  const saving = h.el('report-brand-kit-save').onclick(), request = h.take('/api/jobs/A/brand-kit');
+  const payload = JSON.parse(request.options.body);
+  assert.equal(request.options.method, 'PUT');
+  assert.equal(payload.cover_title, 'New cover');
+  assert.equal(payload.footer_text, 'Internal');
+  request.resolve(h.response({...job, brand_kit: payload})); await saving;
+  assert.equal(h.el('report-brand-kit-save').disabled, true);
+  assert.equal(h.el('report-brand-kit-status').textContent, '报告封面与页脚已保存');
+});
 
 test('review section anchors stay with their headings and distinguish duplicate titles', async () => {
   const h = await harness();
