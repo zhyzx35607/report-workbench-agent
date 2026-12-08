@@ -238,7 +238,7 @@ flowchart TD
     API --> C[取消：终止等待及后续工具调用]
 ```
 
-核心文件：`connectors.py` 与 `sql_sandbox.py` 负责多源摄取和只读查询；`analytics.py` 实现统计；`faithfulness.py` 核验数字；`connectors.py` 与 `sql_sandbox.py` 负责多源摄取和只读查询；`analytics.py` 实现统计；`faithfulness.py` 核验模型数字；`report_workbench/agent.py` 实现工具协议与有限循环；`engine.py` 负责模板、输入、统计和模型网关；`charts.py` 从持久化证据生成 SVG 与指标对比；`store.py` 负责参数化 SQLite 存取；`app.py` 负责有界并发与 DAG 任务队列、批次、隔离、SSE、上传与导出；`static/` 包含界面。
+核心文件：`connectors.py` 与 `sql_sandbox.py` 负责多源摄取和只读查询；`analytics.py` 实现统计；`faithfulness.py` 核验模型数字；`report_workbench/agent.py` 实现工具协议与有限循环；`engine.py` 负责模板、输入、统计和模型网关；`charts.py` 从持久化证据生成 SVG 与指标对比；`store.py` 负责参数化 SQLite 存取；`app.py` 负责有界并发与 DAG 任务队列、批次、隔离、SSE、上传与导出；`static/` 包含界面。
 
 新增接口均使用 `X-Workspace-Id`：`POST/GET /api/batches`、`GET /api/batches/{id}`、`GET /api/batches/{id}/export/zip`、`GET /api/compare?left={id}&right={id}`、`GET /api/jobs/{id}/trace`。单份任务请求增加 `template`，批次请求使用不重复的 `templates` 列表。已完成报告还可通过 `GET /api/jobs/{id}/export/pptx` 下载 PowerPoint 文件。
 
@@ -247,11 +247,13 @@ flowchart TD
 ```bash
 python -m pip install -e '.[test]'
 python -m pytest -q
+python -m pytest -q report_workbench_agent/variance_brief/tests
 node --test tests/ui-races.test.cjs
+# 可选：运行固定离线评测
 python scripts/evaluate_runtime.py
 ```
 
-Python 测试覆盖连接器、SQL 沙盒、统计精度、忠实度、六模板、图表、并发 DAG、取消、重试、持久化、API、周度 CSV 简报与 PowerPoint 导出。模型测试使用 HTTP MockTransport，不访问真实供应商或消耗额度。GitHub Actions 在 Python 3.11 / 3.12 上运行测试。
+Python 测试覆盖连接器、SQL 沙盒、统计精度、忠实度、六模板、图表、并发 DAG、取消、重试、持久化、API、章节核对清单保存/重开/导出、周度 CSV 简报与 PowerPoint 导出。模型测试使用 HTTP MockTransport，不访问真实供应商或消耗额度。GitHub Actions 在 Python 3.11 / 3.12 上运行上述安装、Python 测试和 JavaScript 测试命令。
 
 采用 MIT 许可证。
 
