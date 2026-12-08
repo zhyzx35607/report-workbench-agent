@@ -1400,12 +1400,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         job = owned(job_id, workspace)
         if job['status'] != 'completed':
             raise HTTPException(409, '只有已完成的报告可以查看保存版本')
-        app.state.store.ensure_report_version(job_id, workspace, job['title'], job['markdown'],
-                                              job.get('chart_blocks', []))
         return {'versions': app.state.store.report_versions(job_id, workspace)}
 
-    def version_comparison(job_id: str, workspace: str, left_id: str, right_id: str,
-                           changes_only: bool):
+    def version_pair(job_id: str, workspace: str, left_id: str, right_id: str):
         job = owned(job_id, workspace)
         if job['status'] != 'completed':
             raise HTTPException(409, '只有已完成的报告可以比较保存版本')
@@ -1413,6 +1410,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         right = app.state.store.report_version(job_id, workspace, right_id)
         if left is None or right is None:
             raise HTTPException(404, '找不到所选保存版本')
+        return left, right
+
+    def version_comparison(left: dict, right: dict, changes_only: bool):
         return {
             'left': {key: left[key] for key in ('id', 'name', 'saved_at')},
             'right': {key: right[key] for key in ('id', 'name', 'saved_at')},
@@ -1425,7 +1425,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         changes_only: bool = Query(default=False),
         x_workspace_id: str | None = Header(default=None),
     ):
-        return version_comparison(job_id, normalize_workspace(x_workspace_id), left, right, changes_only)
+        versions = version_pair(job_id, normalize_workspace(x_workspace_id), left, right)
+        return version_comparison(*versions, changes_only)
 
     @app.get('/api/jobs/{job_id}/versions/export.html')
     def export_saved_report_version_comparison(
@@ -1434,13 +1435,13 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         x_workspace_id: str | None = Header(default=None),
     ):
         workspace = normalize_workspace(x_workspace_id)
-        comparison = version_comparison(job_id, workspace, left, right, changes_only)
-        resources = app.state.store.report_resources(job_id, workspace)
-        image_data = {
+        versions = version_pair(job_id, workspace, left, right)
+        comparison = version_comparison(*versions, changes_only)
+        image_data = [{
             f'/api/jobs/{job_id}/resources/{resource["id"]}?workspace={workspace}':
                 f'data:{resource["media_type"]};base64,{base64.b64encode(resource["content"]).decode("ascii")}'
-            for resource in resources
-        }
+            for resource in version['resources']
+        } for version in versions]
         sections = []
         for section in comparison['sections']:
             changes = []
@@ -1450,8 +1451,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 if change['type'] == 'image':
                     before_source = change.get('before_url', '')
                     after_source = change.get('after_url', '')
-                    before_url = image_data.get(before_source, before_source if before_source.startswith('data:image/') else '')
-                    after_url = image_data.get(after_source, after_source if after_source.startswith('data:image/') else '')
+                    before_url = image_data[0].get(before_source, before_source if before_source.startswith('data:image/') else '')
+                    after_url = image_data[1].get(after_source, after_source if after_source.startswith('data:image/') else '')
                     before = f'<img alt="{html.escape(change.get("before_alt", ""), quote=True)}" src="{html.escape(before_url, quote=True)}">' if before_url else ''
                     after = f'<img alt="{html.escape(change.get("after_alt", ""), quote=True)}" src="{html.escape(after_url, quote=True)}">' if after_url else ''
                 elif change['type'] == 'text':

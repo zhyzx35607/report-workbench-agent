@@ -1,3 +1,4 @@
+import base64
 import re
 import struct
 import time
@@ -61,6 +62,7 @@ def test_three_saved_report_versions_compare_and_export_offline(tmp_path):
         versions = client.get(f"/api/jobs/{report_id}/versions", headers=workspace).json()["versions"]
         assert {version["name"] for version in versions} >= {"初始版本", "初稿", "数据修订", "复核完成"}
         by_name = {version["name"]: version["id"] for version in versions}
+        current_before = client.get(f"/api/jobs/{report_id}", headers=workspace).json()
 
         compared = client.get(f"/api/jobs/{report_id}/compare", headers=workspace, params={
             "left": by_name["数据修订"], "right": by_name["复核完成"], "changes_only": "false",
@@ -79,15 +81,25 @@ def test_three_saved_report_versions_compare_and_export_offline(tmp_path):
             "left": by_name["数据修订"], "right": by_name["复核完成"], "changes_only": "true",
         }).json()
         assert all(section["status"] != "unchanged" for section in filtered["sections"])
-        current_before = client.get(f"/api/jobs/{report_id}", headers=workspace).json()
+        # 离线清单使用保存时的图片，即使当前资源已清理也可完整查看。
+        with client.app.state.store.connect() as conn:
+            conn.execute("DELETE FROM report_resources WHERE report_id=?", (report_id,))
         exported = client.get(f"/api/jobs/{report_id}/versions/export.html", headers=workspace, params={
             "left": by_name["数据修订"], "right": by_name["复核完成"], "changes_only": "true",
         })
         assert exported.status_code == 200
         assert "数据修订" in exported.text and "复核完成" in exported.text
-        assert "data:image/png;base64," in exported.text
+        for color in ((255, 0, 0, 255), (0, 0, 255, 255)):
+            assert "data:image/png;base64," + base64.b64encode(png(color)).decode("ascii") in exported.text
         assert "15" in exported.text and "12" in exported.text
         assert "<table>" in exported.text and "changed-cell" in exported.text
         current_after = client.get(f"/api/jobs/{report_id}", headers=workspace).json()
-        assert current_after["markdown"] == current_before["markdown"] == third
+        assert current_after == current_before
+        assert current_after["markdown"] == third
+        assert client.get(f"/api/jobs/{report_id}/versions", headers=workspace).json()["versions"] == versions
+        for endpoint in ("versions", "compare", "versions/export.html"):
+            response = client.get(f"/api/jobs/{report_id}/{endpoint}",
+                                  headers={"X-Workspace-Id": str(uuid4())},
+                                  params={"left": by_name["数据修订"], "right": by_name["复核完成"]})
+            assert response.status_code == 404
         assert first != second

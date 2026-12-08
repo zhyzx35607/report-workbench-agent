@@ -126,6 +126,7 @@ function setReportVersionOptions(versions) {
 }
 async function loadReportVersions(reportId, force = false) {
   if (!force && reportVersionsReportId === reportId) return;
+  reportCompareRequest++;
   const owner = workspace, request = ++reportVersionsRequest;
   reportVersionsReportId = reportId;
   $('report-version-status').textContent = '正在读取保存版本…';
@@ -2510,6 +2511,7 @@ $('report-markdown-editor').oninput = () => {
   refreshReportEditorDirty();
 };
 $('report-version-left').onchange = $('report-version-right').onchange = () => {
+  reportCompareRequest++;
   updateReportVersionControls();
   $('report-version-results').replaceChildren();
   if (reportVersions.length >= 2) $('report-version-status').textContent = '已更改所选版本，请重新比较。';

@@ -28,7 +28,7 @@ async function harness() {
   function el(id) { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); }
   const response = body => ({ ok: true, json: async () => body, blob: async () => body });
   const context = {
-    TextEncoder, Date, setTimeout: (callback, delay) => delay === 700 ? timers.push(callback) : callback(),
+    TextEncoder, URLSearchParams, Date, setTimeout: (callback, delay) => delay === 700 ? timers.push(callback) : callback(),
     URL: { createObjectURL: () => 'blob:test-report', revokeObjectURL() {} },
     crypto: { randomUUID: () => `workspace-${++uuid}` },
     localStorage: { getItem: () => null, setItem() {} },
@@ -246,6 +246,41 @@ test('late comparison results cannot cross a workspace boundary', async () => {
   h.respond('/api/compare?left=A&right=B', { left:{title:'Old A'}, right:{title:'Old B'}, note:'old', sources:[], metrics:[] }); await comparing;
   assert.equal(h.el('comparison').hidden, true);
   assert.equal(h.el('comparison').children.length, 0);
+});
+
+test('changing or refreshing saved versions discards an in-flight report comparison', async () => {
+  const h = await harness();
+  const versions = [
+    { id: 'v1', name: '初稿', saved_at: '2026-12-08T10:00:00Z' },
+    { id: 'v2', name: '修订', saved_at: '2026-12-08T11:00:00Z' },
+  ];
+  const selecting = h.run("selectJob('A')");
+  h.respond('/api/jobs/A', report('A')); await selecting;
+  h.respond('/api/jobs/A/versions', { versions }); await settle();
+  h.el('report-version-changes-only').checked = false;
+  const oldComparison = h.el('report-version-compare-button').onclick();
+  const old = h.take('/api/jobs/A/compare?left=v1&right=v2&changes_only=false');
+  h.el('report-version-left').value = 'v2'; h.el('report-version-left').onchange();
+  h.el('report-version-right').value = 'v1'; h.el('report-version-right').onchange();
+  old.resolve(h.response({ left: versions[0], right: versions[1], sections: [] })); await oldComparison;
+  assert.equal(h.el('report-version-results').children.length, 0);
+  assert.equal(h.el('report-version-status').textContent, '已更改所选版本，请重新比较。');
+  assert.equal(h.el('report-version-compare-button').disabled, false);
+
+  const newest = h.el('report-version-compare-button').onclick();
+  const reversed = { left: versions[1], right: versions[0], sections: [] };
+  h.respond('/api/jobs/A/compare?left=v2&right=v1&changes_only=false', reversed); await newest;
+  assert.match(h.el('report-version-results').children[0].textContent, /^修订.* → 初稿/);
+
+  const beforeRefresh = h.el('report-version-compare-button').onclick();
+  const stale = h.take('/api/jobs/A/compare?left=v2&right=v1&changes_only=false');
+  const refreshing = h.run("loadReportVersions('A', true)");
+  stale.resolve(h.response(reversed)); await beforeRefresh;
+  assert.equal(h.el('report-version-results').children.length, 0);
+  assert.equal(h.el('report-version-status').textContent, '正在读取保存版本…');
+  assert.equal(h.el('report-version-compare-button').disabled, true);
+  h.respond('/api/jobs/A/versions', { versions }); await refreshing;
+  assert.equal(h.el('report-version-compare-button').disabled, false);
 });
 
 test('all six report templates have distinct labels and batch options', async () => {
