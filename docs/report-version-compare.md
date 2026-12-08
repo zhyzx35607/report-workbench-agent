@@ -52,9 +52,9 @@ PLAYWRIGHT_BROWSERS_PATH=.tmp/ms-playwright python scripts/smoke_report_version_
 
 - “初稿”中的文字“市场有所扩大”、订单 `10` 和红色 `120×72` PNG，均正确与“定稿”中的“市场持续扩大”、订单 `12` 和蓝色 PNG 对比；前后文字、表格单元格和图片均显示变化。“数据修订”作为中间版本也成功保存并出现在版本列表中。
 - 全部结果显示 5 个章节；切换“只看变化”后显示结论、明细、图片 3 个章节，反复切换结果正确。
-- 比较、筛选和下载期间写请求为 `0`。比较前后完整报告及版本列表的 SHA-256 均为 `b20b606fd1bff8ad5aa3ac72c829afdb2904e0167c9dd0cced9b4bafe3be768f`，报告内容及版本列表完全相等。
+- 比较、筛选和下载期间写请求为 `0`。比较前后完整报告及版本列表的 SHA-256 均为 `494539f594675b799baf0a325fcd3d9807a7c7904397ea16b2bd71514ceb6c6f`，报告内容及版本列表完全相等。
 - 比较前保留的未保存草稿在比较、筛选和下载后仍在编辑器中；重新打开报告后恢复保存正文，草稿未落库。
-- 下载的 HTML 在断网后打开，版本名称和保存时间正确，两个 PNG 均已内嵌，外部请求为 `0`；文件 SHA-256 为 `a18530dd465d2fdcafb8465852917c8c64aaa487c17ccebb4d48d3bf7387779a`。
+- 下载的 HTML 在断网后打开，版本名称和保存时间正确，两个 PNG 均已内嵌，外部请求为 `0`；文件 SHA-256 为 `32ab5af4598c464b1983e5181f524a738b9d7bdc409ddf3938bb0a73046a9f06`。
 - 页面异常和接口错误均为 `0`。验证产物保存在 `artifacts/report-version-compare-rerun/`，包括 `验证结果.json`、三张截图、`报告改动清单.html` 和 `应用日志.txt`。
 
-自动验证结果：完整 Python 测试 `210 passed, 1 warning`（Starlette/httpx 弃用提示）；版本差异核心测试 `4 passed`；variance 检查 `3 passed`；Node 界面竞态测试 `32 passed`。脱敏检查扫描 `141` 个文件，发现 `0` 项。
+自动验证结果：完整 Python 测试 `210 passed, 1 warning`（Starlette/httpx 弃用提示）；版本对比与 variance 定向测试 `8 passed, 1 warning`；Node 界面竞态测试 `32 passed`。Gitleaks 工作区及暂存内容扫描均未发现密钥。
