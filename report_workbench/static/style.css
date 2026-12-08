@@ -381,3 +381,46 @@
 .edition-numeric-change:first-of-type{border-top:0}
 .edition-numeric-change p{margin:3px 0;color:#5e706e}
 @media(max-width:760px){.edition-compare .section-title,.edition-section-title{flex-direction:column}.edition-compare-actions{justify-content:flex-start}.edition-correction-controls{grid-template-columns:1fr}.edition-correction-controls>span{display:none}.edition-diff-panes{grid-template-columns:1fr}}
+
+.review-anchor-navigator,.review-comments{margin-top:18px;padding:16px;border:1px solid var(--line);border-radius:9px;background:#f9fbfa}
+.chart-block-review-marker{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.chart-block-review-count{font-size:9px;color:var(--muted)}
+.chart-block-review-marker .button{padding:5px 8px;font-size:9px}
+.review-anchor-navigator-heading h3,.review-comments-heading h3{margin:0;font-size:13px;font-weight:600}
+.review-anchor-navigator-heading p{margin:3px 0 12px;font-size:10px;color:var(--muted)}
+.review-anchor-list,.review-comment-list{display:grid;gap:9px}
+.review-anchor-item{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 10px;border:1px solid #e5ece8;border-radius:7px;background:#fff}
+.review-anchor-item-details{flex:1;min-width:150px}
+.review-anchor-item-details strong,.review-anchor-item-details small{display:block}
+.review-anchor-item-details strong{font-size:11px;font-weight:600}
+.review-anchor-item-details small,.review-anchor-view{font-size:10px;color:var(--muted)}
+.review-anchor-item .button{padding:6px 9px;font-size:10px}
+.review-comments{background:#fff;margin-top:14px}
+.review-comments-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}
+.review-comments-heading p{margin:3px 0 0;color:var(--muted);font-size:10px}
+.review-comments-heading label{display:flex;align-items:center;gap:7px;white-space:nowrap}
+.review-comments-heading select{padding:6px 8px;font-size:10px}
+.review-comment-form{display:grid;grid-template-columns:minmax(140px,.8fr) minmax(120px,.5fr) minmax(220px,1.8fr) auto;gap:9px;align-items:end;margin-bottom:14px}
+.review-comment-form label{min-width:0}
+.review-comment-form select,.review-comment-form input{display:block;width:100%;margin-top:5px;padding:8px;font-size:11px}
+.review-comment-form textarea{display:block;width:100%;margin-top:5px;padding:8px;font-size:11px}
+.review-comment-form .button{padding:8px 11px;font-size:10px}
+#review-comment-status{grid-column:1/-1;min-height:1em;color:var(--muted);font-size:10px}
+.review-comment{padding:12px;border:1px solid #e2eae6;border-radius:8px;background:#fbfdfc;scroll-margin:20px}
+.review-comment:focus{outline:2px solid #7ac2b5;outline-offset:2px}
+.review-comment-header,.review-comment-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.review-comment-header strong{font-size:11px;font-weight:600}
+.review-comment-header small,.review-comment-reply small{color:var(--muted);font-size:9px}
+.review-comment-state{margin-left:auto;padding:2px 7px;border-radius:20px;background:#fff2df;color:#8a5b29;font-size:9px}
+.review-comment-state.resolved{background:#e7f2eb;color:#3b7057}
+.review-comment-body-text{margin:8px 0;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.review-comment-actions{margin:7px 0}
+.review-comment-actions .button,.review-comment-reply .button,.review-comment-reply-form .button{padding:5px 9px;font-size:10px}
+.review-comment-replies{margin:9px 0 10px 12px;padding-left:12px;border-left:2px solid #dce9e2}
+.review-comment-reply{padding:7px 0;border-bottom:1px solid #e9efec}
+.review-comment-reply p{margin:3px 0 6px;font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere}
+.review-comment-reply-form{display:flex;align-items:flex-end;gap:8px;margin-top:9px}
+.review-comment-reply-form textarea{flex:1;min-width:0;font-size:11px}
+.review-comments-empty{margin:0;padding:12px;color:var(--muted);font-size:11px}
+@media(max-width:900px){.review-comment-form{grid-template-columns:1fr 1fr}.review-comment-form .review-comment-body{grid-column:1/-1}.review-comment-form>.button{justify-self:start}}
+@media(max-width:560px){.review-anchor-navigator,.review-comments{padding:12px}.review-comments-heading{align-items:flex-start;flex-direction:column}.review-comment-form{grid-template-columns:1fr}.review-comment-form .review-comment-body{grid-column:auto}.review-comment-form>.button{justify-self:start}.review-comment-reply-form{align-items:stretch;flex-direction:column}.review-comment-reply-form .button{align-self:flex-start}}

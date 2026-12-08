@@ -13,7 +13,8 @@ class ReviewCommentNotFound(LookupError):
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    # Preserve edit ordering when several actions happen within one second.
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
 
 def _text(value: str, field: str, maximum: int, *, required: bool = True) -> str:

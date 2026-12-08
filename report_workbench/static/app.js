@@ -46,6 +46,18 @@ reportChartBlockEditor = window.ReportChartBlocks.mount($('report-chart-block-ed
     refreshReportEditorDirty();
     refreshReviewCommentAnchors();
   },
+  onReviewAnchor: block => {
+    const anchor = {type: 'block', id: String(block.id), name: block.title || '数据图表'};
+    const marker = document.createElement('div');
+    marker.className = 'chart-block-review-marker';
+    const count = reviewComments.filter(comment => comment.anchor_type === anchor.type && comment.anchor_id === anchor.id).length;
+    marker.append(textNode('span', count ? `${count} 条意见` : '暂无意见', 'chart-block-review-count'));
+    const button = textNode('button', '添加意见', 'button secondary');
+    button.type = 'button';
+    button.onclick = () => openReviewCommentForm(anchor);
+    marker.append(button);
+    return marker;
+  },
 });
 function renderSources() {
   $("sources").replaceChildren();
@@ -91,13 +103,23 @@ function reviewCommentDate(value) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? String(value || '') : date.toLocaleString('zh-CN');
 }
+function reviewSectionSlug(label) {
+  return label.normalize('NFKC').toLocaleLowerCase('zh-CN')
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
+    .replace(/^-|-$/g, '') || encodeURIComponent(label.normalize('NFKC'));
+}
 function reviewCommentAnchors() {
   const markdown = $('report-markdown-editor').value || '';
   const headings = [...markdown.matchAll(/^#{1,6}\s+(.+?)\s*#*\s*$/gm)];
   const anchors = [{type: 'section', id: 'section:0', label: '报告正文', name: '报告正文'}];
-  headings.forEach((match, index) => {
+  const occurrences = new Map();
+  headings.forEach(match => {
     const label = match[1].trim();
-    anchors.push({type: 'section', id: `section:${index + 1}`, label: `章节 · ${label}`, name: label});
+    const slug = reviewSectionSlug(label);
+    const occurrence = (occurrences.get(slug) || 0) + 1;
+    occurrences.set(slug, occurrence);
+    const suffix = occurrence > 1 ? `-${occurrence}` : '';
+    anchors.push({type: 'section', id: `section:heading:${slug}${suffix}`, label: `章节 · ${label}`, name: label});
   });
   (reportChartBlocks || []).forEach((block, index) => {
     if (block.id) {
@@ -106,6 +128,15 @@ function reviewCommentAnchors() {
     }
   });
   return anchors;
+}
+function reviewCommentAnchorMatches(comment, anchor, anchors = reviewCommentAnchors()) {
+  if (comment.anchor_type !== anchor.type) return false;
+  if (comment.anchor_id === anchor.id) return true;
+  if (anchor.type !== 'section' || !/^section:\d+$/.test(comment.anchor_id || '')) return false;
+  const label = (comment.anchor_label || '').trim();
+  if (!label || label === '报告正文') return false;
+  const matches = anchors.filter(item => item.type === 'section' && item.name === label);
+  return matches.length === 1 && matches[0].id === anchor.id;
 }
 function refreshReviewCommentAnchors() {
   const select = $('review-comment-anchor');
@@ -123,6 +154,70 @@ function refreshReviewCommentAnchors() {
   }));
   const matching = [...(select.options || select.children || [])].find(option => `${option.dataset.type}:${option.value}` === previous);
   if (matching) select.value = matching.value;
+  renderReviewAnchors();
+}
+function openReviewCommentForm(anchor) {
+  const select = $('review-comment-anchor');
+  const option = [...(select.options || select.children || [])].find(item =>
+    item.value === anchor.id && item.dataset.type === anchor.type);
+  if (!option) {
+    $('review-comment-status').textContent = '请先保存章节和内容块，再添加审阅意见。';
+    return;
+  }
+  select.value = option.value;
+  $('review-comment-status').textContent = '已选择意见位置，请填写反馈内容。';
+  const body = $('review-comment-body');
+  body.scrollIntoView?.({behavior: 'smooth', block: 'center'});
+  body.focus();
+}
+function renderReviewAnchors() {
+  const list = $('review-anchor-list');
+  if (!list) return;
+  list.replaceChildren();
+  const anchors = reviewCommentAnchors();
+  const addRow = (anchor, matching, historical = false) => {
+    const row = document.createElement('article');
+    row.className = 'review-anchor-item';
+    const details = document.createElement('div');
+    details.className = 'review-anchor-item-details';
+    details.append(textNode('strong', anchor.label));
+    const count = matching.length;
+    details.append(textNode('small', count ? `${count} 条当前筛选意见` : '暂无当前筛选意见'));
+    row.append(details);
+    if (!historical) {
+      const add = textNode('button', '添加意见', 'button secondary');
+      add.type = 'button';
+      add.onclick = () => openReviewCommentForm(anchor);
+      row.append(add);
+    }
+    if (matching.length) {
+      const view = textNode('button', '查看讨论', 'review-anchor-view');
+      view.type = 'button';
+      view.onclick = () => {
+        const card = document.getElementById(`review-comment-${encodeURIComponent(matching[0].id)}`);
+        card?.scrollIntoView?.({behavior: 'smooth', block: 'center'});
+        card?.focus?.();
+      };
+      row.append(view);
+    }
+    list.append(row);
+  };
+  anchors.forEach(anchor => {
+    const matching = reviewComments.filter(comment => reviewCommentAnchorMatches(comment, anchor, anchors));
+    addRow(anchor, matching);
+  });
+  const historical = new Map();
+  reviewComments.forEach(comment => {
+    if (comment.anchor_type !== 'section' || !/^section:\d+$/.test(comment.anchor_id || '')) return;
+    if (anchors.some(anchor => reviewCommentAnchorMatches(comment, anchor, anchors))) return;
+    const key = `${comment.anchor_id}\u0000${comment.anchor_label || ''}`;
+    if (!historical.has(key)) historical.set(key, []);
+    historical.get(key).push(comment);
+  });
+  historical.forEach((matching, key) => {
+    const [, label] = key.split('\u0000');
+    addRow({type: 'section', id: matching[0].anchor_id, label: `历史位置 · ${label || matching[0].anchor_id}`}, matching, true);
+  });
 }
 function reviewCommentsExportEnabled() {
   return $('export-review-comments').checked;
@@ -135,14 +230,21 @@ function renderReviewComments() {
   const progress = reviewCommentsProgress || {};
   const open = Number(progress.open ?? progress.unresolved ?? 0);
   const total = Number(progress.total ?? (reviewComments.length));
-  $('review-comments-progress').textContent = `未处理 ${open} 条 · 共 ${total} 条`;
+  const resolved = Number(progress.resolved ?? Math.max(0, total - open));
+  const percent = Number(progress.progress_percent ?? (total ? Math.round(resolved * 100 / total) : 100));
+  $('review-comments-progress').textContent = total
+    ? `已处理 ${resolved}/${total} 条（${percent}%）· 未处理 ${open} 条`
+    : '暂无审阅意见';
   list.replaceChildren();
   if (!reviewComments.length) {
     list.append(textNode('p', $('review-comments-filter').value === 'open' ? '当前没有未处理意见。' : '还没有审阅意见。', 'review-comments-empty'));
+    renderReviewAnchors();
     return;
   }
   reviewComments.forEach(comment => {
     const card = document.createElement('article'); card.className = 'review-comment';
+    card.id = `review-comment-${encodeURIComponent(comment.id)}`;
+    card.tabIndex = -1;
     const header = document.createElement('div'); header.className = 'review-comment-header';
     const anchorKind = comment.anchor_type === 'block' ? '内容块' : '章节';
     const identity = textNode('strong', `${anchorKind} · ${comment.anchor_label || '报告正文'} · ${comment.author || '未署名'}`);
@@ -186,6 +288,7 @@ function renderReviewComments() {
     };
     card.append(replyForm); list.append(card);
   });
+  renderReviewAnchors();
 }
 async function loadReviewComments(reportId = activeId) {
   if (!reportId) return;

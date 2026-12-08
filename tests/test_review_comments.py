@@ -15,7 +15,9 @@ def test_report_review_thread_persists_and_can_be_reopened(tmp_path):
     comment = comments.reply(report_id, workspace, comment["id"], "已补上去年同期数据", "周作者")
     reply_id = comment["replies"][0]["id"]
     comment = comments.edit_reply(report_id, workspace, comment["id"], reply_id, "已补上去年同期数据及口径说明")
+    previous_update = comment["updated_at"]
     comment = comments.edit(report_id, workspace, comment["id"], "请保留同比口径说明")
+    assert comment["updated_at"] > previous_update
     comment = comments.set_resolved(report_id, workspace, comment["id"], True)
 
     assert comment["status"] == "resolved"

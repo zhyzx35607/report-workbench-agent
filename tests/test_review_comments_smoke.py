@@ -225,8 +225,10 @@ def test_review_comments_persist_resolve_and_export_appendix(tmp_path):
         )
         assert html.status_code == 200
         assert "审阅意见" in html.text
+        assert '<figure class="report-chart-block">' in html.text
         assert "weekly-sales-by-category" not in html.text
         assert "按品类汇总销售额" in html.text
+        assert html.text.index("按品类汇总销售额") < html.text.index("审阅意见")
 
         print_preview = client.get(
             f"/api/jobs/{report_id}/preview?workspace={workspace['X-Workspace-Id']}&include_review_comments=true",
@@ -235,4 +237,5 @@ def test_review_comments_persist_resolve_and_export_appendix(tmp_path):
         assert print_preview.status_code == 200
         assert "审阅意见" in print_preview.text
         assert "已重新核对原始数据，汇总无误。" in print_preview.text
+        assert print_preview.text.index("按品类汇总销售额") < print_preview.text.index("审阅意见")
 

@@ -72,6 +72,44 @@ async function harness() {
   };
 }
 
+test('review section anchors stay with their headings and distinguish duplicate titles', async () => {
+  const h = await harness();
+  const headings = h.el('report-markdown-editor');
+  headings.value = '# 销售趋势\n# 风险\n# 销售趋势';
+  const before = JSON.parse(JSON.stringify(h.run('reviewCommentAnchors()')));
+  headings.value = '# 风险\n# 销售趋势\n# 销售趋势';
+  const after = JSON.parse(JSON.stringify(h.run('reviewCommentAnchors()')));
+  const beforeSales = before.filter(anchor => anchor.name === '销售趋势');
+  const afterSales = after.filter(anchor => anchor.name === '销售趋势');
+  assert.equal(before.find(anchor => anchor.name === '风险').id, after.find(anchor => anchor.name === '风险').id);
+  assert.equal(beforeSales[0].id, afterSales[0].id);
+  assert.notEqual(beforeSales[0].id, beforeSales[1].id);
+  assert.equal(beforeSales[0].id, 'section:heading:销售趋势');
+});
+
+test('legacy section comments follow a unique heading label and ambiguous comments remain reachable', async () => {
+  const h = await harness();
+  h.el('report-markdown-editor').value = '# 结论\n# 附录';
+  h.run(`reviewComments = [
+    {id:'legacy-match', anchor_type:'section', anchor_id:'section:1', anchor_label:'附录', status:'open'},
+    {id:'legacy-missing', anchor_type:'section', anchor_id:'section:8', anchor_label:'已删除章节', status:'open'},
+  ]; renderReviewAnchors()`);
+  const rows = h.el('review-anchor-list').children;
+  const appendix = rows.find(row => row.children[0].children[0].textContent === '章节 · 附录');
+  assert.equal(appendix.children[0].children[1].textContent, '1 条当前筛选意见');
+  assert.equal(appendix.children.some(child => child.textContent === '查看讨论'), true);
+  const missing = rows.find(row => row.children[0].children[0].textContent === '历史位置 · 已删除章节');
+  assert.ok(missing);
+  assert.equal(missing.children.some(child => child.textContent === '添加意见'), false);
+  assert.equal(missing.children.some(child => child.textContent === '查看讨论'), true);
+
+  h.el('report-markdown-editor').value = '# 附录\n# 附录';
+  h.run('renderReviewAnchors()');
+  const ambiguous = h.el('review-anchor-list').children.find(row => row.children[0].children[0].textContent === '历史位置 · 附录');
+  assert.ok(ambiguous);
+  assert.equal(ambiguous.children.some(child => child.textContent === '查看讨论'), true);
+});
+
 test('late A response cannot replace B preview or change B export/print targets', async () => {
   const h = await harness();
   const a = h.run("selectJob('A')"), b = h.run("selectJob('B')");

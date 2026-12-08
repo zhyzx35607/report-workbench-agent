@@ -410,12 +410,13 @@ def normalize_workspace(value: str | None) -> str:
 
 def export_html(
     markdown: str, title: str, evidence: list[dict] | None = None,
-    chart_blocks: list[dict] | None = None,
+    chart_blocks: list[dict] | None = None, appendix_markdown: str = "",
 ) -> str:
     rendered = MarkdownIt("commonmark", {"html": False, "linkify": False}).enable("table").render(markdown)
+    rendered_appendix = MarkdownIt("commonmark", {"html": False, "linkify": False}).enable("table").render(appendix_markdown) if appendix_markdown else ""
     return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:">
-<title>{html.escape(title)}</title><style>body{{font-family:system-ui,sans-serif;max-width:960px;margin:48px auto;padding:0 24px;color:#172a35;line-height:1.75}}table{{border-collapse:collapse;width:100%;font-size:.88rem;display:block;overflow:auto}}td,th{{padding:8px 12px;border:1px solid #ccd8dc;text-align:left}}th{{background:#eef5f5}}pre{{white-space:pre-wrap}}code{{overflow-wrap:anywhere}}blockquote{{border-left:3px solid #2e8b85;padding-left:18px;color:#475d67}}.data-chart,.report-chart-block{{margin:20px 0;border:1px solid #dce6e1;padding:16px;border-radius:10px;break-inside:avoid}}.data-chart svg,.report-chart-block svg{{width:100%;height:auto}}figcaption{{font-size:12px;color:#61756c}}@media print{{body{{margin:0;max-width:none}}table{{font-size:9pt}}}}</style><article>{render_charts(evidence or [])}{rendered}{chart_blocks_html(chart_blocks)}</article></html>"""
+<title>{html.escape(title)}</title><style>body{{font-family:system-ui,sans-serif;max-width:960px;margin:48px auto;padding:0 24px;color:#172a35;line-height:1.75}}table{{border-collapse:collapse;width:100%;font-size:.88rem;display:block;overflow:auto}}td,th{{padding:8px 12px;border:1px solid #ccd8dc;text-align:left}}th{{background:#eef5f5}}pre{{white-space:pre-wrap}}code{{overflow-wrap:anywhere}}blockquote{{border-left:3px solid #2e8b85;padding-left:18px;color:#475d67}}.data-chart,.report-chart-block{{margin:20px 0;border:1px solid #dce6e1;padding:16px;border-radius:10px;break-inside:avoid}}.data-chart svg,.report-chart-block svg{{width:100%;height:auto}}figcaption{{font-size:12px;color:#61756c}}@media print{{body{{margin:0;max-width:none}}table{{font-size:9pt}}}}</style><article>{render_charts(evidence or [])}{rendered}{chart_blocks_html(chart_blocks)}{rendered_appendix}</article></html>"""
 
 
 def inline_report_resources(markdown: str, report_id: str, workspace: str, resources: list[dict]) -> str:
@@ -2014,11 +2015,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             return Response(content, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation", headers=headers)
         resources = app.state.store.report_resources(job_id, workspace)
         markdown_with_images = inline_report_resources(job['markdown'], job_id, workspace, resources)
+        appendix = ""
         if include_review_comments:
             appendix = app.state.review_comments.appendix(job_id, workspace)
-            if appendix:
-                markdown_with_images = "\n\n".join((markdown_with_images, appendix))
-        return HTMLResponse(export_html(markdown_with_images, job['title'], job['evidence'], job.get('chart_blocks', [])), headers=headers)
+        return HTMLResponse(export_html(
+            markdown_with_images, job['title'], job['evidence'], job.get('chart_blocks', []), appendix,
+        ), headers=headers)
 
     @app.get("/api/jobs/{job_id}/preview")
     def preview(
@@ -2030,11 +2032,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             raise HTTPException(409, "报告尚未完成")
         resources = app.state.store.report_resources(job_id, workspace_id)
         markdown = inline_report_resources(job['markdown'], job_id, workspace_id, resources)
+        appendix = ""
         if include_review_comments:
             appendix = app.state.review_comments.appendix(job_id, workspace_id)
-            if appendix:
-                markdown = "\n\n".join((markdown, appendix))
-        return HTMLResponse(export_html(markdown, job['title'], job['evidence'], job.get('chart_blocks', [])))
+        return HTMLResponse(export_html(
+            markdown, job['title'], job['evidence'], job.get('chart_blocks', []), appendix,
+        ))
 
     @app.get("/")
     def index():

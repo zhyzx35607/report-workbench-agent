@@ -81,6 +81,7 @@
 
   function createCard(block, index, onEdit, onRemove) {
     const card = element('article', 'chart-block-saved');
+    if (block.id) card.dataset.blockId = String(block.id);
     const heading = element('div', 'chart-block-saved-heading');
     const title = element('h4', '', block.title || `数据图表 ${index + 1}`);
     const controls = element('div', 'chart-block-card-actions');
@@ -178,8 +179,13 @@
     function renderSaved() {
       list.replaceChildren();
       if (!state.blocks.length) { list.append(element('p', 'chart-block-empty', '尚未插入图表。')); return; }
-      state.blocks.forEach((block, index) => list.append(createCard(block, index,
-        () => loadBlock(block), () => { state.blocks.splice(index, 1); if (state.editingId === block.id) resetForm(); notify(); renderSaved(); })));
+      state.blocks.forEach((block, index) => {
+        const card = createCard(block, index,
+          () => loadBlock(block), () => { state.blocks.splice(index, 1); if (state.editingId === block.id) resetForm(); notify(); renderSaved(); });
+        const reviewMarker = options.onReviewAnchor?.(block);
+        if (reviewMarker) card.querySelector('.chart-block-saved-heading').append(reviewMarker);
+        list.append(card);
+      });
     }
 
     function notify() { options.onChange?.(clone(state.blocks)); }
