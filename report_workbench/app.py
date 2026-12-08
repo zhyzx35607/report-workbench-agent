@@ -48,6 +48,7 @@ from report_workbench_agent.chart_blocks import (
 )
 from report_workbench_agent.docx_import import convert_docx
 from report_workbench_agent.version_compare.core import compare_sections
+from report_workbench_agent.review_comments import ReviewCommentNotFound, ReviewComments
 
 from . import agent, engine
 from .charts import chart_specs, compare_reports, render_charts, render_svg
@@ -94,6 +95,7 @@ class PresentationExport(BaseModel):
     slide_order: list[str] = Field(default_factory=list, max_length=164)
     include_title: bool = True
     include_findings: bool = True
+    include_review_comments: bool = False
     filters: str = Field(default="", max_length=2000)
     deck_title: str | None = Field(default=None, max_length=200)
 
@@ -138,6 +140,28 @@ class EditSavedReport(BaseModel):
     markdown: str = Field(min_length=1, max_length=30000)
     chart_blocks: list[dict] = Field(default_factory=list, max_length=12)
     version_name: str | None = Field(default=None, max_length=80)
+
+
+class NewReviewComment(BaseModel):
+    anchor_type: Literal["section", "block"]
+    anchor_id: str = Field(min_length=1, max_length=160)
+    anchor_label: str = Field(min_length=1, max_length=240)
+    body: str = Field(min_length=1, max_length=10000)
+    author: str = Field(min_length=1, max_length=120)
+
+
+class ReviewCommentUpdate(BaseModel):
+    body: str | None = Field(default=None, min_length=1, max_length=10000)
+    status: Literal["open", "resolved"] | None = None
+
+
+class NewReviewReply(BaseModel):
+    body: str = Field(min_length=1, max_length=10000)
+    author: str = Field(min_length=1, max_length=120)
+
+
+class ReviewReplyUpdate(BaseModel):
+    body: str = Field(min_length=1, max_length=10000)
 
 
 class EditionCompareRequest(BaseModel):
@@ -462,6 +486,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         app.state.queue_concurrency = concurrency
         app.state.queue_slot = asyncio.Semaphore(concurrency)
         app.state.store = Store(data_dir or Path(os.getenv("REPORT_DATA_DIR", "data")))
+        app.state.review_comments = ReviewComments(app.state.store)
         yield
         for task in list(tasks.values()):
             task.cancel()
@@ -1394,6 +1419,100 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             raise HTTPException(409, "报告状态已变化，请重新打开后再保存")
         return owned(job_id, workspace)
 
+    def completed_report(job_id: str, workspace: str):
+        job = owned(job_id, workspace)
+        if job["status"] != "completed":
+            raise HTTPException(409, "只有已完成的报告可以添加审阅意见")
+        return job
+
+    def review_comment(job_id: str, workspace: str, comment_id: str):
+        try:
+            return app.state.review_comments.get(job_id, workspace, comment_id)
+        except ReviewCommentNotFound as exc:
+            raise HTTPException(404, "找不到该审阅意见") from exc
+
+    @app.get("/api/jobs/{job_id}/review-comments")
+    def list_review_comments(
+        job_id: str, status: Literal["all", "open"] = Query(default="all"),
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        workspace = normalize_workspace(x_workspace_id)
+        completed_report(job_id, workspace)
+        comments = app.state.review_comments.list(job_id, workspace, unresolved_only=status == "open")
+        return {"comments": comments, "progress": app.state.review_comments.summary(job_id, workspace)}
+
+    @app.post("/api/jobs/{job_id}/review-comments", status_code=201)
+    def add_review_comment(
+        job_id: str, body: NewReviewComment, x_workspace_id: str | None = Header(default=None),
+    ):
+        workspace = normalize_workspace(x_workspace_id)
+        completed_report(job_id, workspace)
+        try:
+            comment = app.state.review_comments.create(
+                job_id, workspace, body.anchor_type, body.anchor_id.strip(), body.anchor_label.strip(),
+                body.body.strip(), body.author.strip(),
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {**comment, "progress": app.state.review_comments.summary(job_id, workspace)}
+
+    @app.patch("/api/jobs/{job_id}/review-comments/{comment_id}")
+    def update_review_comment(
+        job_id: str, comment_id: str, body: ReviewCommentUpdate,
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        workspace = normalize_workspace(x_workspace_id)
+        completed_report(job_id, workspace)
+        comment = review_comment(job_id, workspace, comment_id)
+        fields = body.model_fields_set
+        if not fields:
+            raise HTTPException(422, "请提供需要更新的内容")
+        if ("body" in fields and body.body is None) or ("status" in fields and body.status is None):
+            raise HTTPException(422, "更新内容不能为空")
+        try:
+            if "body" in fields:
+                app.state.review_comments.edit(job_id, workspace, comment_id, body.body.strip())
+            if "status" in fields:
+                app.state.review_comments.set_resolved(job_id, workspace, comment_id, body.status == "resolved")
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        updated = review_comment(job_id, workspace, comment_id)
+        return {**updated, "progress": app.state.review_comments.summary(job_id, workspace)}
+
+    @app.post("/api/jobs/{job_id}/review-comments/{comment_id}/replies", status_code=201)
+    def add_review_reply(
+        job_id: str, comment_id: str, body: NewReviewReply,
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        workspace = normalize_workspace(x_workspace_id)
+        completed_report(job_id, workspace)
+        review_comment(job_id, workspace, comment_id)
+        try:
+            updated = app.state.review_comments.reply(
+                job_id, workspace, comment_id, body.body.strip(), body.author.strip(),
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {**updated, "progress": app.state.review_comments.summary(job_id, workspace)}
+
+    @app.patch("/api/jobs/{job_id}/review-comments/{comment_id}/replies/{reply_id}")
+    def update_review_reply(
+        job_id: str, comment_id: str, reply_id: str, body: ReviewReplyUpdate,
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        workspace = normalize_workspace(x_workspace_id)
+        completed_report(job_id, workspace)
+        review_comment(job_id, workspace, comment_id)
+        try:
+            updated = app.state.review_comments.edit_reply(
+                job_id, workspace, comment_id, reply_id, body.body.strip(),
+            )
+        except ReviewCommentNotFound as exc:
+            raise HTTPException(404, "找不到该回复") from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {**updated, "progress": app.state.review_comments.summary(job_id, workspace)}
+
     @app.get("/api/jobs/{job_id}/versions")
     def report_versions(job_id: str, x_workspace_id: str | None = Header(default=None)):
         workspace = normalize_workspace(x_workspace_id)
@@ -1721,7 +1840,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             available_order.add("title")
         if body.include_findings:
             available_order.add("findings")
-        order = body.slide_order
+        order = list(body.slide_order)
         if not order:
             order = (["title"] if body.include_title else [])
             if body.include_findings:
@@ -1753,12 +1872,26 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         sources = presentation_sources(job)
         report_date = job["created_at"][:10]
         deck_title = (body.deck_title or "").strip() or job["title"]
+        markdown = job["markdown"] + "\n\n" + chart_blocks_markdown(job.get("chart_blocks", []))
+        if body.include_review_comments:
+            appendix = app.state.review_comments.appendix(job_id, normalize_workspace(x_workspace_id))
+            if appendix:
+                markdown += "\n\n" + appendix
+                appendix_id = f"section-{len(available_sections)}"
+                ordered_sections.append({
+                    "id": appendix_id,
+                    "title": "审阅意见",
+                    "included": True,
+                    "slide_title": "审阅意见",
+                    "layout": "standard",
+                })
+                order.append(f"section:{appendix_id}")
         slide_titles = {
             "title": body.slide_titles.get("title", "").strip() or deck_title,
             "findings": body.slide_titles.get("findings", "").strip() or "关键发现",
         }
         content = export_pptx(
-            job["markdown"] + "\n\n" + chart_blocks_markdown(job.get("chart_blocks", [])),
+            markdown,
             deck_title, job["evidence"],
             sections=ordered_sections, charts=ordered_charts,
             notes={
@@ -1857,32 +1990,50 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     @app.get("/api/jobs/{job_id}/export/{format}")
-    def export(job_id: str, format: str, x_workspace_id: str | None = Header(default=None)):
-        job = owned(job_id, normalize_workspace(x_workspace_id))
+    def export(
+        job_id: str, format: str, include_review_comments: bool = Query(default=False),
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        workspace = normalize_workspace(x_workspace_id)
+        job = owned(job_id, workspace)
         if job['status'] != 'completed':
             raise HTTPException(409, "只有完成的报告可以导出")
         if format not in {"md", "html", "pptx"}:
             raise HTTPException(400, "只支持 md、html 或 pptx 导出")
         headers = {"Content-Disposition": f'attachment; filename="report-{job_id[:8]}.{format}"', "X-Content-Type-Options": "nosniff"}
         markdown = "\n\n".join(part for part in (job['markdown'], chart_blocks_markdown(job.get('chart_blocks', []))) if part)
+        if include_review_comments:
+            appendix = app.state.review_comments.appendix(job_id, workspace)
+            if appendix:
+                markdown = "\n\n".join(part for part in (markdown, appendix) if part)
         if format == "md":
             return Response(markdown, media_type="text/markdown; charset=utf-8", headers=headers)
         if format == "pptx":
             content = export_pptx(markdown, job['title'], job['evidence'],
                                   charts=chart_blocks_for_presentation(job.get('chart_blocks', [])))
             return Response(content, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation", headers=headers)
-        resources = app.state.store.report_resources(job_id, normalize_workspace(x_workspace_id))
-        markdown_with_images = inline_report_resources(job['markdown'], job_id, normalize_workspace(x_workspace_id), resources)
+        resources = app.state.store.report_resources(job_id, workspace)
+        markdown_with_images = inline_report_resources(job['markdown'], job_id, workspace, resources)
+        if include_review_comments:
+            appendix = app.state.review_comments.appendix(job_id, workspace)
+            if appendix:
+                markdown_with_images = "\n\n".join((markdown_with_images, appendix))
         return HTMLResponse(export_html(markdown_with_images, job['title'], job['evidence'], job.get('chart_blocks', [])), headers=headers)
 
     @app.get("/api/jobs/{job_id}/preview")
-    def preview(job_id: str, workspace: str = Query(...)):
+    def preview(
+        job_id: str, workspace: str = Query(...), include_review_comments: bool = Query(default=False),
+    ):
         workspace_id = normalize_workspace(workspace)
         job = owned(job_id, workspace_id)
         if job['status'] != 'completed':
             raise HTTPException(409, "报告尚未完成")
         resources = app.state.store.report_resources(job_id, workspace_id)
         markdown = inline_report_resources(job['markdown'], job_id, workspace_id, resources)
+        if include_review_comments:
+            appendix = app.state.review_comments.appendix(job_id, workspace_id)
+            if appendix:
+                markdown = "\n\n".join((markdown, appendix))
         return HTMLResponse(export_html(markdown, job['title'], job['evidence'], job.get('chart_blocks', [])))
 
     @app.get("/")

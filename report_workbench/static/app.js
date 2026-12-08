@@ -6,6 +6,7 @@ let sources = [], activeId = null, stream = null, activeJob = null;
 let reportEditorSourceId = null, reportEditorDirty = false;
 let reportChartBlocks = [], reportChartBlockEditor = null;
 let reportVersionsReportId = null, reportVersions = [], reportVersionsRequest = 0, reportCompareRequest = 0;
+let reviewCommentsReportId = null, reviewComments = [], reviewCommentsProgress = {}, reviewCommentRequest = 0;
 let selectionVersion = 0, historyVersion = 0;
 let activeBatchId = null, batchVersion = 0, batchHistoryVersion = 0, compareVersion = 0;
 let editionCompareVersion = 0, editionComparisonState = null, editionSectionMatches = {};
@@ -84,6 +85,138 @@ function renderDocxImportSummary(job) {
 function reportVersionDate(value) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? String(value || '') : date.toLocaleString('zh-CN');
+}
+function reviewCommentDate(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value || '') : date.toLocaleString('zh-CN');
+}
+function reviewCommentAnchors() {
+  const markdown = $('report-markdown-editor').value || '';
+  const headings = [...markdown.matchAll(/^#{1,6}\s+(.+?)\s*#*\s*$/gm)];
+  const anchors = [{type: 'section', id: 'section:0:报告正文', label: '报告正文'}];
+  headings.forEach((match, index) => {
+    const label = match[1].trim();
+    anchors.push({type: 'section', id: `section:${index + 1}:${label}`, label: `章节 · ${label}`});
+  });
+  (reportChartBlocks || []).forEach((block, index) => {
+    if (block.id) anchors.push({type: 'block', id: String(block.id), label: `内容块 · ${block.title || `图表 ${index + 1}`}`});
+  });
+  return anchors;
+}
+function refreshReviewCommentAnchors() {
+  const select = $('review-comment-anchor');
+  if (!select) return;
+  const previous = `${select.selectedOptions[0]?.dataset.type || ''}:${select.value}`;
+  const anchors = reviewCommentAnchors();
+  select.replaceChildren(...anchors.map(anchor => {
+    const option = textNode('option', anchor.label);
+    option.value = anchor.id;
+    option.dataset.type = anchor.type;
+    return option;
+  }));
+  const matching = [...select.options].find(option => `${option.dataset.type}:${option.value}` === previous);
+  if (matching) select.value = matching.value;
+}
+function renderReviewComments() {
+  const list = $('review-comment-list');
+  const progress = reviewCommentsProgress || {};
+  const open = Number(progress.open ?? progress.unresolved ?? 0);
+  const total = Number(progress.total ?? (reviewComments.length));
+  $('review-comments-progress').textContent = `未处理 ${open} 条 · 共 ${total} 条`;
+  list.replaceChildren();
+  if (!reviewComments.length) {
+    list.append(textNode('p', $('review-comments-filter').value === 'open' ? '当前没有未处理意见。' : '还没有审阅意见。', 'review-comments-empty'));
+    return;
+  }
+  reviewComments.forEach(comment => {
+    const card = document.createElement('article'); card.className = 'review-comment';
+    const header = document.createElement('div'); header.className = 'review-comment-header';
+    const identity = textNode('strong', `${comment.anchor_label || '报告正文'} · ${comment.author || '未署名'}`);
+    const time = textNode('small', reviewCommentDate(comment.updated_at || comment.created_at));
+    const state = textNode('span', comment.status === 'resolved' ? '已处理' : '未处理', `review-comment-state ${comment.status === 'resolved' ? 'resolved' : ''}`);
+    header.append(identity, time, state);
+    card.append(header, textNode('p', comment.body || '', 'review-comment-body-text'));
+    const actions = document.createElement('div'); actions.className = 'review-comment-actions';
+    const edit = textNode('button', '编辑', 'button secondary'); edit.type = 'button';
+    edit.onclick = () => {
+      const body = window.prompt('编辑审阅意见', comment.body || '');
+      if (body === null || !body.trim()) return;
+      updateReviewComment(comment.id, {body: body.trim()});
+    };
+    const toggle = textNode('button', comment.status === 'resolved' ? '重新打开' : '标记已处理', 'button secondary'); toggle.type = 'button';
+    toggle.onclick = () => updateReviewComment(comment.id, {status: comment.status === 'resolved' ? 'open' : 'resolved'});
+    actions.append(edit, toggle); card.append(actions);
+    if (comment.replies?.length) {
+      const replies = document.createElement('div'); replies.className = 'review-comment-replies';
+      comment.replies.forEach(reply => {
+        const item = document.createElement('div'); item.className = 'review-comment-reply';
+        const meta = textNode('small', `${reply.author || '未署名'} · ${reviewCommentDate(reply.updated_at || reply.created_at)}`);
+        const content = textNode('p', reply.body || '');
+        const editReply = textNode('button', '编辑回复', 'button secondary'); editReply.type = 'button';
+        editReply.onclick = () => {
+          const body = window.prompt('编辑回复', reply.body || '');
+          if (body === null || !body.trim()) return;
+          updateReviewReply(comment.id, reply.id, body.trim());
+        };
+        item.append(meta, content, editReply); replies.append(item);
+      });
+      card.append(replies);
+    }
+    const replyForm = document.createElement('form'); replyForm.className = 'review-comment-reply-form';
+    const replyBody = document.createElement('textarea'); replyBody.rows = 2; replyBody.maxLength = 5000; replyBody.required = true; replyBody.placeholder = '回复这条意见';
+    const replyButton = textNode('button', '回复', 'button secondary'); replyButton.type = 'submit';
+    replyForm.append(replyBody, replyButton);
+    replyForm.onsubmit = event => {
+      event.preventDefault();
+      submitReviewReply(comment.id, replyBody.value.trim());
+    };
+    card.append(replyForm); list.append(card);
+  });
+}
+async function loadReviewComments(reportId = activeId) {
+  if (!reportId) return;
+  const request = ++reviewCommentRequest, owner = workspace;
+  $('review-comment-status').textContent = '';
+  try {
+    const filter = $('review-comments-filter').value;
+    const data = await (await api(`/api/jobs/${encodeURIComponent(reportId)}/review-comments?status=${filter}`)).json();
+    if (request !== reviewCommentRequest || owner !== workspace || activeId !== reportId) return;
+    reviewComments = data.comments || [];
+    reviewCommentsProgress = data.progress || {};
+    reviewCommentsReportId = reportId;
+    renderReviewComments();
+  } catch (error) {
+    if (request === reviewCommentRequest && owner === workspace && activeId === reportId) $('review-comment-status').textContent = error.message;
+  }
+}
+async function updateReviewComment(commentId, body) {
+  const reportId = activeId, owner = workspace;
+  try {
+    await api(`/api/jobs/${encodeURIComponent(reportId)}/review-comments/${encodeURIComponent(commentId)}`, {
+      method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
+    });
+    if (owner === workspace && reportId === activeId) await loadReviewComments(reportId);
+  } catch (error) { if (owner === workspace && reportId === activeId) $('review-comment-status').textContent = error.message; }
+}
+async function updateReviewReply(commentId, replyId, body) {
+  const reportId = activeId, owner = workspace;
+  try {
+    await api(`/api/jobs/${encodeURIComponent(reportId)}/review-comments/${encodeURIComponent(commentId)}/replies/${encodeURIComponent(replyId)}`, {
+      method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({body}),
+    });
+    if (owner === workspace && reportId === activeId) await loadReviewComments(reportId);
+  } catch (error) { if (owner === workspace && reportId === activeId) $('review-comment-status').textContent = error.message; }
+}
+async function submitReviewReply(commentId, body) {
+  if (!body) return;
+  const reportId = activeId, owner = workspace;
+  try {
+    await api(`/api/jobs/${encodeURIComponent(reportId)}/review-comments/${encodeURIComponent(commentId)}/replies`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({body, author: $('review-comment-author').value.trim()}),
+    });
+    if (owner === workspace && reportId === activeId) await loadReviewComments(reportId);
+  } catch (error) { if (owner === workspace && reportId === activeId) $('review-comment-status').textContent = error.message; }
 }
 function updateReportVersionControls() {
   const left = $('report-version-left').value, right = $('report-version-right').value;
