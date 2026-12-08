@@ -155,6 +155,7 @@ def test_review_comments_persist_resolve_and_export_appendix(tmp_path):
         )
         assert comments.status_code == 200
         result = comments.json()
+        assert result["progress"]["unresolved"] == 0
         assert result["progress"]["all_resolved"] is True
         assert result["progress"]["progress_percent"] == 100
         saved_comment = next(item for item in result["comments"] if item["id"] == comment_id)
