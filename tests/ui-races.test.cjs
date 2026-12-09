@@ -24,7 +24,6 @@ async function harness() {
       replaceChildren(...values) { this.children = values; },
       append(...values) { this.children.push(...values); },
       getAttribute(name) { return this[name]; }, focus() {},
-      addEventListener() {},
       click() { downloads.push({ name: this.download, href: this.href }); },
     };
   }
