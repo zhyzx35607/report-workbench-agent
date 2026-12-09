@@ -1221,6 +1221,7 @@ function renderJob(job) {
   if (newReport) {
     reportEditorSourceId = job.id;
     reportEditorDirty = false;
+    $('report-editor').open = job.template === 'docx-import';
     reportSectionChecklists = Array.isArray(job.section_checklists) ? job.section_checklists : [];
     reportVersionsReportId = null;
     reportVersions = [];
@@ -1248,7 +1249,6 @@ function renderJob(job) {
   $('report-checklists').hidden = !done;
   $('review-comments').hidden = !done;
   $('export-review-comments-wrap').hidden = !done;
-  $('report-editor').open = job.template === 'docx-import';
   $('report-version-compare').hidden = !done;
   renderDocxImportSummary(job);
   $('save-report-template').disabled = !done;
