@@ -6,6 +6,7 @@ from zipfile import ZipFile
 import xml.etree.ElementTree as ET
 
 from fastapi.testclient import TestClient
+from pptx import Presentation
 
 from report_workbench.app import create_app
 from report_workbench_agent.slide_export import export_pptx
@@ -128,3 +129,42 @@ def test_saved_report_export_preserves_escaped_table_pipes_and_duplicate_categor
         ]
         assert categories == ["North", "North"]
         assert values == expected_values
+
+
+def test_saved_report_pptx_uses_team_cover_and_footer_style():
+    brand_kit = {
+        "name": "运营分析团队",
+        "cover_title": "团队经营报告",
+        "cover_subtitle": "月度复盘",
+        "cover_text": "仅供团队内部讨论",
+        "logo_text": "运营部",
+        "footer_text": "运营分析团队 · 内部使用",
+        "primary_color": "#184d45",
+        "accent_color": "#c18b42",
+    }
+    deck_bytes = export_pptx(
+        "# 原报告标题\n\n## 业务概览\n\n原报告正文。",
+        "原报告标题",
+        brand_kit=brand_kit,
+    )
+    deck = Presentation(BytesIO(deck_bytes))
+
+    cover = deck.slides[0]
+    cover_text = "\n".join(
+        shape.text for shape in cover.shapes if shape.has_text_frame
+    )
+    slide_text = "\n".join(
+        shape.text
+        for slide in deck.slides
+        for shape in slide.shapes
+        if shape.has_text_frame
+    )
+
+    assert cover.background.fill.fore_color.rgb == (24, 77, 69)
+    assert "团队经营报告" in cover_text
+    assert "月度复盘" in cover_text
+    assert "仅供团队内部讨论" in cover_text
+    assert "运营部" in cover_text
+    assert "原报告正文" in slide_text
+    assert slide_text.count("运营分析团队 · 内部使用") >= 2
+    assert deck.slides[1].shapes[0].fill.fore_color.rgb == (24, 77, 69)

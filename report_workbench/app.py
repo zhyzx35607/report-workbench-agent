@@ -2037,6 +2037,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 "include_title": body.include_title, "include_findings": body.include_findings,
                 "slide_titles": slide_titles,
             },
+            brand_kit=job.get("brand_kit"),
         )
         return Response(
             content,

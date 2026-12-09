@@ -125,6 +125,39 @@ def test_team_brand_kit_can_be_saved_applied_edited_and_exported(tmp_path):
         assert "销售部" in deck_text
         assert "销售分析团队 · 2026 · 内部使用" in deck_text
 
+        presentation = client.get(
+            f"/api/jobs/{report_id}/presentation", headers=workspace
+        )
+        assert presentation.status_code == 200, presentation.text
+        sections = presentation.json()["sections"]
+        slide_export = client.post(
+            f"/api/jobs/{report_id}/presentation/export",
+            headers=workspace,
+            json={
+                "sections": [
+                    {
+                        "id": section["id"],
+                        "included": True,
+                        "slide_title": section["title"],
+                        "layout": "standard",
+                    }
+                    for section in sections
+                ]
+            },
+        )
+        assert slide_export.status_code == 200, slide_export.text
+        slide_deck = Presentation(BytesIO(slide_export.content))
+        slide_text = "\n".join(
+            shape.text
+            for slide in slide_deck.slides
+            for shape in slide.shapes
+            if shape.has_text_frame
+        )
+        assert "团队经营报告" in slide_text
+        assert "销售部" in slide_text
+        assert "销售分析团队 · 2026 · 内部使用" in slide_text
+        assert "团队补充的报告结论。" in slide_text
+
         reopened = client.get(f"/api/jobs/{report_id}", headers=workspace).json()
         assert reopened["markdown"] == edited_markdown
         assert reopened["brand_kit"]["footer_text"] == report_style["footer_text"]
