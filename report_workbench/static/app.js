@@ -501,11 +501,16 @@ function renderReportChecklists() {
       const checkbox = document.createElement('input');
       checkbox.type = 'checkbox';
       checkbox.checked = item.completed === true;
+      checkbox.dataset.checklistItemId = item.id;
       checkbox.setAttribute('aria-label', `${group.section}：${item.text}，完成状态`);
       checkbox.onchange = () => {
         item.completed = checkbox.checked;
         refreshReportEditorDirty();
         renderReportChecklists();
+        const visibleCheckboxes = [...groupsNode.querySelectorAll('input[type="checkbox"]')];
+        const nextCheckbox = visibleCheckboxes.find(candidate => candidate.dataset.checklistItemId === item.id)
+          || visibleCheckboxes[0];
+        (nextCheckbox || $('report-checklist-filter')).focus();
       };
       const text = document.createElement('input');
       text.type = 'text';
