@@ -12,6 +12,10 @@ const report = (id, title = `Report ${id}`, status = 'completed') => ({
   id, title, status, mode: 'rules', progress: 100, stage: status,
   sources: [], trace: [], created_at: '2026-11-06T00:00:00Z',
 });
+const citationsClear = {
+  ok: true, citation_count: 0,
+  missing_references: [], invalid_citations: [], unused_sources: [],
+};
 
 async function harness() {
   const elements = new Map(), pending = [], requests = [], downloads = [], prints = [], streams = [], timers = [];
@@ -25,6 +29,7 @@ async function harness() {
       append(...values) { this.children.push(...values); },
       setAttribute(name, value) { this[name] = value; },
       getAttribute(name) { return this[name]; }, focus() {},
+      scrollIntoView() {},
       click() { downloads.push({ name: this.download, href: this.href }); },
     };
   }
@@ -167,10 +172,14 @@ test('late A response cannot replace B preview or change B export/print targets'
   assert.equal(h.run('activeId'), 'B');
   assert.match(h.el('result-meta').textContent, /^Report B /);
   assert.match(h.el('preview').src, /^\/api\/jobs\/B\/preview\?/);
-  const download = h.el('export-md').onclick();
+  const checkingExport = h.el('export-md').onclick();
+  h.respond('/api/jobs/B/citation-check', citationsClear); await checkingExport;
+  const download = h.el('citation-check-continue').onclick();
   h.respond('/api/jobs/B/export/md', 'report B'); await download;
   assert.equal(h.downloads[0].name, '报告-B.md');
-  h.el('print').onclick();
+  const checkingPrint = h.el('print').onclick();
+  h.respond('/api/jobs/B/citation-check', citationsClear); await checkingPrint;
+  await h.el('citation-check-continue').onclick();
   assert.match(h.prints[0][0], /^\/api\/jobs\/B\/preview\?/);
 });
 
@@ -286,9 +295,12 @@ test('late cancellation and closed SSE callbacks cannot replace the selected rep
 test('an export keeps its original filename when selection changes during download', async () => {
   const h = await harness();
   const a = h.run("selectJob('A')"); h.respond('/api/jobs/A', report('A')); await a;
-  const downloading = h.el('export-md').onclick();
+  const checking = h.el('export-md').onclick();
+  h.respond('/api/jobs/A/citation-check', citationsClear); await checking;
+  const downloading = h.el('citation-check-continue').onclick();
+  const exportRequest = h.take('/api/jobs/A/export/md');
   const b = h.run("selectJob('B')"); h.respond('/api/jobs/B', report('B')); await b;
-  h.respond('/api/jobs/A/export/md', 'report A'); await downloading;
+  exportRequest.resolve(h.response('report A')); await downloading;
   assert.equal(h.downloads[0].name, '报告-A.md');
   assert.match(h.el('preview').src, /^\/api\/jobs\/B\/preview\?/);
 });

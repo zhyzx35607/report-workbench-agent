@@ -163,6 +163,10 @@ class EditSavedReport(BaseModel):
     section_checklists: list[SectionChecklistGroup] | None = Field(default=None, max_length=80)
 
 
+class CitationCheckRequest(BaseModel):
+    markdown: str | None = Field(default=None, max_length=30000)
+
+
 class NewReviewComment(BaseModel):
     anchor_type: Literal["section", "block"]
     anchor_id: str = Field(min_length=1, max_length=160)
@@ -1811,6 +1815,20 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.get("/api/jobs/{job_id}")
     def get_job(job_id: str, x_workspace_id: str | None = Header(default=None)):
         return owned(job_id, normalize_workspace(x_workspace_id))
+
+    @app.post("/api/jobs/{job_id}/citation-check")
+    def check_report_citations(
+        job_id: str,
+        body: CitationCheckRequest,
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        workspace = normalize_workspace(x_workspace_id)
+        job = owned(job_id, workspace)
+        if job["status"] != "completed":
+            raise HTTPException(409, "只有已完成的报告可以检查引用")
+        from report_workbench_agent.citation_checker import check_citations
+
+        return check_citations(body.markdown if body.markdown is not None else job["markdown"])
 
     @app.post("/api/chart-blocks/preview")
     async def preview_chart_block(

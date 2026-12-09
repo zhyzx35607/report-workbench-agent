@@ -257,6 +257,7 @@
       <summary>编辑报告 Markdown</summary>
       <label for="report-markdown-editor">报告内容</label>
       <textarea id="report-markdown-editor" rows="18" spellcheck="false"></textarea>
+      <div class="citation-check-actions"><button id="citation-check-draft" class="button secondary" type="button">检查当前草稿引用</button><span id="citation-check-status" role="status"></span></div>
       <section class="report-brand-kit-editor" aria-labelledby="report-brand-kit-title">
         <div class="report-brand-kit-heading"><div><h3 id="report-brand-kit-title">报告封面与页脚</h3><p>套用团队样式后，仍可在此单独修改这份报告的文字、标识和颜色。</p></div><label>套用团队样式<select id="report-brand-kit-select"><option value="">选择已保存样式</option></select></label></div>
         <div class="report-brand-kit-fields">
@@ -281,6 +282,11 @@
         <div id="report-chart-block-editor"></div>
       </section>
     </details>
+    <section id="citation-check-results" class="citation-check-results" hidden aria-labelledby="citation-check-title" aria-live="polite">
+      <div class="citation-check-heading"><div><h3 id="citation-check-title">引用检查</h3><p id="citation-check-summary"></p></div><button id="citation-check-close" class="button secondary" type="button">收起结果</button></div>
+      <div id="citation-check-groups" class="citation-check-groups"></div>
+      <div class="citation-check-actions"><span id="citation-check-next-step" role="status"></span><button id="citation-check-continue" class="button primary" type="button" hidden></button></div>
+    </section>
     <section id="report-checklists" class="report-checklists" hidden aria-labelledby="report-checklists-title">
       <div class="report-checklists-heading">
         <div><h3 id="report-checklists-title">章节核对清单</h3><p>按章节添加待办内容，完成后勾选；清单会随报告保存，并出现在 Markdown、HTML、PowerPoint 和打印版中。</p></div>

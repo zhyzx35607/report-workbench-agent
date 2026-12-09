@@ -11,6 +11,7 @@ let selectionVersion = 0, historyVersion = 0;
 let activeBatchId = null, batchVersion = 0, batchHistoryVersion = 0, compareVersion = 0;
 let editionCompareVersion = 0, editionComparisonState = null, editionSectionMatches = {};
 let presentationReport = null, presentationRequestVersion = 0;
+let citationCheckVersion = 0, citationPendingAction = null, citationCheckMarkdown = null;
 let brandKits = [], activeBrandKitId = null, brandKitLogoDataUrl = '', reportBrandLogoDataUrl = '';
 let brandKitPreviewUrl = null, brandKitRequestVersion = 0, reportBrandDirty = false;
 const templateNames = {study:'学习复盘', comparison:'数据对比', overview:'资料综述'};
@@ -19,6 +20,167 @@ const modeNames = {rules:"规则模式", model:"直接模型解读", agent:"报�
 
 function notice(message = "") { $("notice").textContent = message; $("notice").hidden = !message; }
 function textNode(tag, text, className) { const node=document.createElement(tag);node.textContent=text;if(className)node.className=className;return node; }
+function clearCitationCheck() {
+  citationCheckVersion++;
+  citationPendingAction = null;
+  citationCheckMarkdown = null;
+  $('citation-check-results').hidden = true;
+  $('citation-check-groups').replaceChildren();
+  $('citation-check-summary').textContent = '';
+  $('citation-check-next-step').textContent = '';
+  $('citation-check-continue').hidden = true;
+  $('citation-check-status').textContent = '';
+}
+function issueLocation(issue, category = '') {
+  const editor = $('report-markdown-editor'), markdown = editor.value || '';
+  const lines = markdown.split('\n');
+  const checkedMarkdown = citationCheckMarkdown;
+  const stale = checkedMarkdown !== null && checkedMarkdown !== markdown;
+  const title = String(issue?.section_title || '').trim();
+  const sectionBounds = () => {
+    if (!title) return null;
+    const wanted = title.toLocaleLowerCase().replace(/^#+\s*/, '').replace(/\s+/g, ' ');
+    const start = lines.findIndex(line => {
+      const heading = line.match(/^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/)?.[2]?.trim();
+      return heading && (heading.toLocaleLowerCase().replace(/\s+/g, ' ') === wanted || heading.toLocaleLowerCase().includes(wanted));
+    });
+    if (start < 0) return null;
+    const level = lines[start].match(/^\s{0,3}(#{1,6})/)?.[1].length || 6;
+    let end = lines.length;
+    for (let i = start + 1; i < lines.length; i++) {
+      const nextLevel = lines[i].match(/^\s{0,3}(#{1,6})\s+/)?.[1].length;
+      if (nextLevel && nextLevel <= level) { end = i; break; }
+    }
+    return {start, end};
+  };
+  if (stale && issue?.text) {
+    const bounds = sectionBounds();
+    const start = bounds?.start ?? 0, end = bounds?.end ?? lines.length;
+    const exactLine = lines.findIndex((line, index) => index >= start && index < end && line.trim() === String(issue.text).trim());
+    if (exactLine >= 0) return {lineNumber: exactLine + 1, lines};
+  }
+  if (stale && title) {
+    const bounds = sectionBounds();
+    return bounds ? {lineNumber: bounds.start + 1, lines} : null;
+  }
+  if (stale) return null;
+  let lineNumber = Number(issue?.line);
+  if (!Number.isInteger(lineNumber) || lineNumber < 1 || lineNumber > lines.length) lineNumber = 0;
+  if (!lineNumber && title) {
+    const wanted = title.toLocaleLowerCase().replace(/^#+\s*/, '').replace(/\s+/g, ' ');
+    const index = lines.findIndex(line => {
+      const heading = line.match(/^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/)?.[1]?.trim();
+      return heading && (heading.toLocaleLowerCase().replace(/\s+/g, ' ') === wanted || heading.toLocaleLowerCase().includes(wanted));
+    });
+    if (index >= 0) lineNumber = index + 1;
+  }
+  if (!lineNumber && issue?.section_id) {
+    const slug = String(issue.section_id).toLocaleLowerCase();
+    const index = lines.findIndex(line => line.match(/^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/)?.[1]?.trim().toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-') === slug);
+    if (index >= 0) lineNumber = index + 1;
+  }
+  if (!lineNumber && !title && (category === 'unused_sources' || issue?.kind === 'unused_source')) {
+    const index = lines.findIndex(line => /^\s{0,3}#{1,6}\s+(参考来源|参考文献|references|sources)\s*#*\s*$/i.test(line));
+    if (index >= 0) lineNumber = index + 1;
+  }
+  return lineNumber ? {lineNumber, lines} : null;
+}
+function locateCitationIssue(issue, category = '') {
+  const location = issueLocation(issue, category);
+  if (!location) return;
+  $('report-editor').open = true;
+  const editor = $('report-markdown-editor');
+  const start = location.lines.slice(0, location.lineNumber - 1).reduce((total, line) => total + line.length + 1, 0);
+  const end = start + (location.lines[location.lineNumber - 1]?.length || 0);
+  editor.focus();
+  editor.setSelectionRange(start, end);
+  editor.scrollIntoView({behavior: 'smooth', block: 'center'});
+}
+function renderCitationCheck(result, pendingAction = null) {
+  const groups = [
+    ['missing_references', '正文引用缺少来源'],
+    ['invalid_citations', '无效引用标记'],
+    ['unused_sources', '未被正文引用的来源'],
+  ];
+  const list = $('citation-check-groups');
+  list.replaceChildren();
+  let total = 0;
+  for (const [key, label] of groups) {
+    const issues = Array.isArray(result?.[key]) ? result[key] : [];
+    total += issues.length;
+    const group = document.createElement('section');
+    group.className = 'citation-check-group';
+    const heading = document.createElement('h4');
+    heading.append(textNode('span', label), textNode('small', `${issues.length} 项`));
+    group.append(heading);
+    if (!issues.length) group.append(textNode('p', '未发现此类问题。', 'citation-check-empty'));
+    else {
+      const items = document.createElement('ul');
+      for (const issue of issues) {
+        const item = document.createElement('li');
+        const details = document.createElement('div'); details.className = 'citation-check-issue-details';
+        const marker = issue?.marker || issue?.citation || issue?.source || issue?.text || issue?.message || '引用条目';
+        details.append(textNode('strong', String(marker)));
+        const location = issueLocation(issue, key);
+        const locationText = [issue?.section_title, location ? `第 ${location.lineNumber} 行` : ''].filter(Boolean).join(' · ');
+        if (locationText) details.append(textNode('small', locationText));
+        const explanation = issue?.message || issue?.reason;
+        if (explanation && marker !== explanation) details.append(textNode('p', String(explanation)));
+        item.append(details);
+        const jump = textNode('button', location ? '定位章节' : '无章节位置');
+        jump.type = 'button'; jump.className = 'button secondary'; jump.disabled = !location;
+        if (location) jump.onclick = () => locateCitationIssue(issue, key);
+        item.append(jump); items.append(item);
+      }
+      group.append(items);
+    }
+    list.append(group);
+  }
+  $('citation-check-title').textContent = pendingAction ? `操作前引用检查 · ${pendingAction.label}` : '引用检查结果';
+  $('citation-check-summary').textContent = total ? `发现 ${total} 项需要复核；可定位到报告正文对应行。` : '未发现缺失引用、无效标记或未使用来源。';
+  $('citation-check-next-step').textContent = pendingAction ? (total ? '请复核上方结果，确认后可继续导出或打印。' : '检查通过，确认后继续。') : '';
+  $('citation-check-continue').hidden = !pendingAction;
+  $('citation-check-continue').textContent = pendingAction ? (total ? `仍然${pendingAction.label}` : `继续${pendingAction.label}`) : '';
+  citationPendingAction = pendingAction;
+  $('citation-check-results').hidden = false;
+  $('citation-check-results').scrollIntoView({behavior: 'smooth', block: 'nearest'});
+  return total;
+}
+async function runCitationCheck({useDraft = true, pendingAction = null} = {}) {
+  if (activeJob?.id !== activeId || activeJob?.status !== 'completed') return null;
+  const id = activeId, owner = workspace, version = ++citationCheckVersion;
+  const checkedMarkdown = useDraft ? $('report-markdown-editor').value : (activeJob.markdown || '');
+  $('citation-check-status').textContent = '正在检查引用…';
+  try {
+    const response = await api(`/api/jobs/${encodeURIComponent(id)}/citation-check`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(useDraft ? {markdown: checkedMarkdown} : {}),
+    });
+    const result = await response.json();
+    if (owner !== workspace || id !== activeId || version !== citationCheckVersion) return null;
+    citationCheckMarkdown = checkedMarkdown;
+    $('citation-check-status').textContent = '';
+    renderCitationCheck(result, pendingAction);
+    return result;
+  } catch (error) {
+    if (owner === workspace && id === activeId && version === citationCheckVersion) {
+      $('citation-check-status').textContent = error.message;
+      if (pendingAction) {
+        citationPendingAction = null;
+        $('citation-check-title').textContent = '引用检查失败';
+        $('citation-check-summary').textContent = error.message;
+        $('citation-check-groups').replaceChildren();
+        $('citation-check-continue').hidden = true;
+        $('citation-check-results').hidden = false;
+        $('citation-check-results').scrollIntoView({behavior: 'smooth', block: 'nearest'});
+      }
+    }
+    return null;
+  }
+}
+async function checkBeforeAction(label, action) {
+  return runCitationCheck({useDraft: false, pendingAction: {label, action}});
+}
 async function api(path, options = {}) {
   const headers = {"X-Workspace-Id": workspace, ...options.headers};
   const response = await fetch(path, {...options, headers});
@@ -1104,7 +1266,7 @@ async function selectJob(id) {
   if (activeJob?.id === activeId && reportEditorDirty && !window.confirm('报告有未保存的编辑，切换报告将丢弃这些更改。仍要切换吗？')) return;
   const version = ++selectionVersion, requestedWorkspace = workspace;
   const current = () => version === selectionVersion && activeId === id && requestedWorkspace === workspace;
-  activeId=id;notice();if(stream){stream.close();stream=null;}
+  activeId=id;notice();clearCitationCheck();if(stream){stream.close();stream=null;}
   activeJob=null;reportEditorDirty=false;reportSectionChecklists=[];renderReportChecklists();reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;$('report-version-results').replaceChildren();["preview","result-meta","cancel","progress-panel","agent-trace","failure","report-editor","report-checklists","report-version-compare"].forEach(panel=>$(panel).hidden=true);
   reviewCommentRequest++;reviewCommentsReportId=null;reviewComments=[];reviewCommentsProgress={};$('review-comments').hidden=true;$('export-review-comments-wrap').hidden=true;$('review-comment-list').replaceChildren();$('review-comment-status').textContent='';
   ["export-md","export-html","export-pptx","print","compare-active-edition"].forEach(button=>$(button).disabled=true);
@@ -1146,7 +1308,8 @@ async function download(format) {
     const url=URL.createObjectURL(blob), link=document.createElement("a");link.href=url;link.download=`报告-${id.slice(0,8)}.${format}`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }catch(e){if(workspace===requestedWorkspace)notice(e.message);}
 }
-$("export-md").onclick=()=>download("md");$("export-html").onclick=()=>download("html");
+$("export-md").onclick=()=>checkBeforeAction('导出 Markdown', () => download('md'));
+$("export-html").onclick=()=>checkBeforeAction('导出 HTML', () => download('html'));
 function presentationItem(kind, id, title, checked = true) {
   const item = document.createElement('li');
   item.className = 'presentation-item'; item.dataset.kind = kind;
@@ -1266,7 +1429,31 @@ $("presentation-items").onclick = event => {
   } else if (item.nextElementSibling) item.parentElement.insertBefore(item.nextElementSibling, item);
   refreshPresentationPreview();
 };
-$("presentation-download").onclick = async () => {
+async function exportPresentation(id, owner, version, payload) {
+  try {
+    $('presentation-download').disabled = true;
+    $('citation-check-next-step').textContent = '正在生成演示文稿…';
+    const response = await api(`/api/jobs/${id}/presentation/export`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
+    });
+    if (owner !== workspace || version !== presentationRequestVersion || id !== activeId) return;
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob), link = document.createElement('a');
+    link.href = url; link.download = `演示文稿-${id.slice(0, 8)}.pptx`; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    $('citation-check-next-step').textContent = '演示文稿已下载。';
+  } catch (error) {
+    if (owner === workspace && version === presentationRequestVersion && id === activeId) {
+      $('presentation-status').textContent = error.message;
+      if (!$('presentation-dialog').open) $('presentation-dialog').showModal();
+    }
+  } finally {
+    if (owner === workspace && version === presentationRequestVersion && id === activeId && presentationReport?.id === id) {
+      $('presentation-download').disabled = false;
+    }
+  }
+}
+$('presentation-download').onclick = () => {
   const id = activeId, owner = workspace, version = presentationRequestVersion;
   if (!presentationReport || id !== presentationReport.id) return;
   const items = [...$('presentation-items').children];
@@ -1295,26 +1482,16 @@ $("presentation-download").onclick = async () => {
     deck_title: $('presentation-title').value.trim(),
     include_review_comments: reviewCommentsExportEnabled(),
   };
-  try {
-    $('presentation-download').disabled = true;
-    $('presentation-status').textContent = '正在生成演示文稿…';
-    const response = await api(`/api/jobs/${id}/presentation/export`, {
-      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
-    });
-    if (owner !== workspace || version !== presentationRequestVersion || id !== activeId) return;
-    const blob = await response.blob();
-    const url = URL.createObjectURL(blob), link = document.createElement('a');
-    link.href = url; link.download = `演示文稿-${id.slice(0, 8)}.pptx`; link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    $('presentation-status').textContent = '演示文稿已下载。';
-  } catch (error) {
-    if (owner === workspace && version === presentationRequestVersion) $('presentation-status').textContent = error.message;
-  } finally {
-    if (owner === workspace && version === presentationRequestVersion) refreshPresentationPreview();
-  }
+  $('presentation-dialog').close();
+  checkBeforeAction('导出演示文稿', () => exportPresentation(id, owner, version, payload));
 };
-$("print").onclick=()=>{if(activeJob?.id===activeId && activeJob?.status==="completed")window.open(`/api/jobs/${encodeURIComponent(activeId)}/preview?workspace=${encodeURIComponent(workspace)}${reviewCommentsQuery('&')}`,"_blank","noopener,noreferrer");};
+$('print').onclick = () => checkBeforeAction('打印预览', () => {
+  if (activeJob?.id === activeId && activeJob?.status === 'completed') {
+    window.open(`/api/jobs/${encodeURIComponent(activeId)}/preview?workspace=${encodeURIComponent(workspace)}${reviewCommentsQuery('&')}`, '_blank', 'noopener,noreferrer');
+  }
+});
 function resetEditor() {
+  clearCitationCheck();
   selectionVersion++;
   batchVersion++;activeBatchId=null;compareVersion++;$('batch-panel').hidden=true;$('comparison').hidden=true;
   reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;
@@ -3184,6 +3361,24 @@ $('report-markdown-editor').oninput = () => {
   refreshReportChecklistSections();
   refreshReportEditorDirty();
   refreshReviewCommentAnchors();
+};
+$('citation-check-draft').onclick = () => runCitationCheck({useDraft: true});
+$('citation-check-close').onclick = () => clearCitationCheck();
+$('citation-check-continue').onclick = async () => {
+  const pending = citationPendingAction;
+  if (!pending || typeof pending.action !== 'function') return;
+  if (citationCheckMarkdown !== (activeJob?.markdown || '')) {
+    await runCitationCheck({useDraft: false, pendingAction: pending});
+    return;
+  }
+  citationPendingAction = null;
+  $('citation-check-continue').disabled = true;
+  $('citation-check-next-step').textContent = `正在${pending.label}…`;
+  try { await pending.action(); }
+  finally {
+    $('citation-check-continue').disabled = false;
+    $('citation-check-continue').hidden = true;
+  }
 };
 $('report-checklist-add').onclick = addReportChecklistItem;
 $('report-checklist-item').onkeydown = event => {

@@ -262,6 +262,25 @@
 .report-editor summary{cursor:pointer;color:var(--teal);font-size:11px}
 .report-editor>label{margin-top:10px}
 #report-markdown-editor{display:block;margin-top:5px;min-height:240px;font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre}
+.citation-check-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-top:8px}
+#citation-check-status{font-size:10px;color:var(--muted)}
+.citation-check-results{margin:12px 0;padding:14px;border:1px solid var(--line);border-radius:8px;background:#fff}
+.citation-check-heading,.citation-check-actions:last-child{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.citation-check-heading h3{margin:0;font-size:13px}
+.citation-check-heading p{margin:4px 0 0;color:var(--muted);font-size:10px}
+.citation-check-groups{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-top:12px}
+.citation-check-group{min-width:0;padding:10px;border:1px solid #e4ece8;border-radius:7px;background:#fbfdfc}
+.citation-check-group h4{display:flex;justify-content:space-between;gap:8px;margin:0 0 7px;font-size:11px}
+.citation-check-group h4 small,.citation-check-empty{color:var(--muted);font-size:9px}
+.citation-check-group ul{display:grid;gap:7px;margin:0;padding:0;list-style:none}
+.citation-check-group li{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px;border:1px solid #e7eeea;border-radius:6px;background:#fff}
+.citation-check-issue-details{min-width:0;overflow-wrap:anywhere;font-size:10px}
+.citation-check-issue-details small{display:block;color:var(--muted);font-size:9px}
+.citation-check-issue-details p{margin:4px 0 0;color:var(--muted)}
+.citation-check-group li .button{flex:none;padding:5px 8px;font-size:9px}
+.citation-check-empty{margin:0}
+.citation-check-actions:last-child{margin-top:10px;color:var(--muted);font-size:10px}
+@media(max-width:900px){.citation-check-groups{grid-template-columns:1fr}}
 .report-checklists{margin:16px 0;padding:14px;border:1px solid var(--line);border-radius:8px;background:#fff}
 .report-checklists-heading,.report-checklist-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .report-checklists-heading h3{margin:0;font-size:13px}
