@@ -1281,7 +1281,7 @@ function watchJob(id) {
   connection.onerror=()=>{if(!current())return;connection.close();stream=null;notice("进度连接已断开。可以刷新历史查看任务状态。");};
 }
 async function selectJob(id) {
-  if (activeJob?.id === activeId && reportEditorDirty && !window.confirm('报告有未保存的编辑，切换报告将丢弃这些更改。仍要切换吗？')) return;
+  if (activeJob?.id === activeId && (reportEditorDirty || reportBrandDirty) && !window.confirm('报告有未保存的内容或封面页脚编辑，切换报告将丢弃这些更改。仍要切换吗？')) return;
   const version = ++selectionVersion, requestedWorkspace = workspace;
   const current = () => version === selectionVersion && activeId === id && requestedWorkspace === workspace;
   activeId=id;notice();clearCitationCheck();if(stream){stream.close();stream=null;}
@@ -1521,7 +1521,7 @@ function resetEditor() {
   $('report-editor').hidden=true;$('report-checklists').hidden=true;$('report-version-compare').hidden=true;$('report-version-results').replaceChildren();$('save-report-template').disabled=true;
   ["export-md","export-html","export-pptx","print","compare-active-edition"].forEach(id=>$(id).disabled=true);$("title").focus();
 }
-$("new-report").onclick=()=>{resetEditor();refreshHistory().catch(e=>notice(e.message));};
+$("new-report").onclick=()=>{if((reportEditorDirty||reportBrandDirty)&&!window.confirm('报告有未保存的内容或封面页脚编辑，开始新报告将丢弃这些更改。仍要继续吗？'))return;resetEditor();refreshHistory().catch(e=>notice(e.message));};
 $("refresh").onclick=()=>{if(activeId)selectJob(activeId).catch(e=>notice(e.message));else refreshHistory().catch(e=>notice(e.message));};
 $("switch-workspace").onclick=()=>{workspace=crypto.randomUUID();localStorage.setItem("report-workspace",workspace);$("workspace-id").textContent=workspace.slice(0,8);editionCompareVersion++;editionComparisonState=null;editionSectionMatches={};$('edition-compare-result').hidden=true;$('edition-compare-corrections').hidden=true;$('edition-compare-export').disabled=true;$('edition-compare-status').textContent='';resetEditor();$("history").replaceChildren();$('batch-history').replaceChildren();refreshHistory().catch(e=>notice(e.message));refreshBatches().catch(e=>notice(e.message));refreshReportTemplates().catch(e=>setTemplateGalleryStatus(e.message));};
 

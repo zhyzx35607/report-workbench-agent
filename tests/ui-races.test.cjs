@@ -104,6 +104,22 @@ test('report cover and footer edits enable a report-specific save', async () => 
   assert.equal(h.el('report-brand-kit-status').textContent, '报告封面与页脚已保存');
 });
 
+test('switching reports preserves unsaved cover and footer edits when cancelled', async () => {
+  const h = await harness(), selecting = h.run("selectJob('A')");
+  const job = report('A');
+  job.brand_kit = {name: 'Product Team', cover_title: 'Existing cover', footer_text: 'Internal'};
+  h.respond('/api/jobs/A', job); await selecting;
+
+  const cover = h.el('report-brand-cover-title');
+  cover.value = 'Unsaved cover'; cover.dispatchEvent({type: 'input', target: cover});
+  h.setConfirm(false);
+  await h.run("selectJob('B')");
+
+  assert.equal(h.run('activeId'), 'A');
+  assert.equal(h.el('report-brand-cover-title').value, 'Unsaved cover');
+  assert.equal(h.requests.some(item => item.url === '/api/jobs/B'), false);
+});
+
 test('review section anchors stay with their headings and distinguish duplicate titles', async () => {
   const h = await harness();
   const headings = h.el('report-markdown-editor');
@@ -450,6 +466,37 @@ test('creating a new report clears selected report and batch state', async () =>
   h.run("selectBatch('B')");h.el('new-report').onclick();
   assert.equal(h.run('activeBatchId'),null);assert.equal(h.run('activeId'),null);
   assert.equal(h.el('batch-panel').hidden,true);assert.equal(h.el('sources').children.length,0);
+});
+
+test('canceling new report preserves unsaved report content', async () => {
+  const h = await harness(), selecting = h.run("selectJob('A')");
+  const job = report('A'); job.markdown = '# 原始内容';
+  h.respond('/api/jobs/A', job); await selecting;
+  const editor = h.el('report-markdown-editor');
+  editor.value = '# 未保存的内容'; editor.oninput();
+  h.setConfirm(false);
+  const requestCount = h.requests.length;
+  h.el('new-report').onclick();
+
+  assert.equal(h.requests.length, requestCount);
+  assert.equal(h.run('activeId'), 'A');
+  assert.equal(editor.value, '# 未保存的内容');
+});
+
+test('canceling new report preserves unsaved cover and footer edits', async () => {
+  const h = await harness(), selecting = h.run("selectJob('A')");
+  const job = report('A');
+  job.brand_kit = {name: 'Product Team', cover_title: 'Existing cover', footer_text: 'Internal'};
+  h.respond('/api/jobs/A', job); await selecting;
+  const cover = h.el('report-brand-cover-title');
+  cover.value = 'Unsaved cover'; cover.dispatchEvent({type: 'input', target: cover});
+  h.setConfirm(false);
+  const requestCount = h.requests.length;
+  h.el('new-report').onclick();
+
+  assert.equal(h.requests.length, requestCount);
+  assert.equal(h.run('activeId'), 'A');
+  assert.equal(cover.value, 'Unsaved cover');
 });
 
 test('failed job shows retry action and keeps exports disabled', async () => {
