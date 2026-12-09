@@ -289,8 +289,34 @@ function renderReportChecklists() {
     article.className = 'report-checklist-group';
     const heading = document.createElement('div');
     heading.className = 'report-checklist-group-heading';
+    const sectionTitle = textNode('h4', group.section);
+    const sectionSelect = document.createElement('select');
+    sectionSelect.setAttribute('aria-label', `更改“${group.section}”核对清单所属章节`);
+    sectionSelect.title = '更改核对清单所属章节';
+    const sections = reviewCommentAnchors().filter(anchor => anchor.type === 'section').map(anchor => anchor.name);
+    if (!sections.length) sections.push('报告正文');
+    if (group.section && !sections.includes(group.section)) sections.push(group.section);
+    sectionSelect.replaceChildren(...sections.map(section => {
+      const option = textNode('option', section);
+      option.value = section;
+      return option;
+    }));
+    sectionSelect.value = group.section;
+    sectionSelect.onchange = () => {
+      const target = reportSectionChecklists.find(candidate => candidate !== group && candidate.section === sectionSelect.value);
+      if (target) {
+        target.items.push(...group.items);
+        reportSectionChecklists = reportSectionChecklists.filter(candidate => candidate !== group);
+      } else {
+        group.section = sectionSelect.value;
+      }
+      refreshReportChecklistSections();
+      renderReportChecklists();
+      refreshReportEditorDirty();
+    };
     heading.append(
-      textNode('h4', group.section),
+      sectionTitle,
+      sectionSelect,
       textNode('span', `${group.items.filter(item => item.completed === true).length}/${group.items.length}`),
     );
     const list = document.createElement('div');
@@ -1065,6 +1091,7 @@ function watchJob(id) {
   connection.onerror=()=>{if(!current())return;connection.close();stream=null;notice("进度连接已断开。可以刷新历史查看任务状态。");};
 }
 async function selectJob(id) {
+  if (activeJob?.id === activeId && reportEditorDirty && !window.confirm('报告有未保存的编辑，切换报告将丢弃这些更改。仍要切换吗？')) return;
   const version = ++selectionVersion, requestedWorkspace = workspace;
   const current = () => version === selectionVersion && activeId === id && requestedWorkspace === workspace;
   activeId=id;notice();if(stream){stream.close();stream=null;}

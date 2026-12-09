@@ -16,13 +16,14 @@ const report = (id, title = `Report ${id}`, status = 'completed') => ({
 async function harness() {
   const elements = new Map(), pending = [], requests = [], downloads = [], prints = [], streams = [], timers = [];
   const checkedTemplates = ['study', 'comparison', 'overview'];
-  let automaticHistory = true, uuid = 0;
+  let automaticHistory = true, uuid = 0, confirmResult = true;
   function element() {
     return { hidden: false, textContent: '', disabled: false, src: '', value: '', dataset: {}, children: [], listeners: {},
       addEventListener(name, callback) { (this.listeners[name] ||= []).push(callback); },
       dispatchEvent(event) { for (const callback of this.listeners[event.type] || []) callback.call(this, event); },
       replaceChildren(...values) { this.children = values; },
       append(...values) { this.children.push(...values); },
+      setAttribute(name, value) { this[name] = value; },
       getAttribute(name) { return this[name]; }, focus() {},
       click() { downloads.push({ name: this.download, href: this.href }); },
     };
@@ -41,6 +42,7 @@ async function harness() {
       } },
     window: {
       open: (...args) => prints.push(args),
+      confirm: () => confirmResult,
       ReportChartBlocks: { mount: () => ({ reset() {}, setBlocks() {} }) },
     },
     EventSource: class {
@@ -67,6 +69,7 @@ async function harness() {
   return { el, requests, downloads, prints, streams, pending, timers, checkedTemplates,
     run: code => vm.runInContext(code, context),
     historyManual: () => { automaticHistory = false; },
+    setConfirm: value => { confirmResult = value; },
     take,
     respond: (url, body) => take(url).resolve(response(body)),
     reject: (url, error) => take(url).reject(error),
@@ -164,6 +167,44 @@ test('reselecting the same ID keeps the newest request, including while loading'
   await h.run("download('md')");
   assert.equal(h.requests.filter(item => item.url.includes('/export/')).length, 0);
   h.respond('/api/jobs/B', report('B')); await loading;
+});
+
+test('canceling a report switch preserves unsaved report edits', async () => {
+  const h = await harness(), selecting = h.run("selectJob('A')");
+  const job = report('A'); job.markdown = '# 结论';
+  h.respond('/api/jobs/A', job); await selecting;
+  const editor = h.el('report-markdown-editor');
+  editor.value = '# 修改后的结论'; editor.oninput();
+  assert.equal(h.el('report-editor-status').textContent, '有未保存编辑');
+
+  h.setConfirm(false);
+  const requestCount = h.requests.length;
+  await h.run("selectJob('B')");
+  assert.equal(h.requests.length, requestCount);
+  assert.equal(h.run('activeId'), 'A');
+  assert.equal(editor.value, '# 修改后的结论');
+  assert.match(h.el('preview').src, /\/api\/jobs\/A\/preview/);
+});
+
+test('checklist groups can be reassigned to current headings and merge together', async () => {
+  const h = await harness(), selecting = h.run("selectJob('A')");
+  const job = report('A');
+  job.markdown = '# 结论\n# 建议';
+  job.section_checklists = [
+    {section: '结论', items: [{id: 'one', text: '核对结论', completed: false}]},
+    {section: '建议', items: [{id: 'two', text: '核对建议', completed: true}]},
+  ];
+  h.respond('/api/jobs/A', job); await selecting;
+  const groups = h.el('report-checklist-groups').children;
+  assert.equal(groups.length, 2);
+  const sectionSelect = groups[0].children[0].children[1];
+  sectionSelect.value = '建议';
+  sectionSelect.onchange();
+  const savedGroups = JSON.parse(h.run('JSON.stringify(reportSectionChecklists)'));
+  assert.equal(savedGroups.length, 1);
+  assert.equal(savedGroups[0].section, '建议');
+  assert.deepEqual(savedGroups[0].items.map(item => item.id), ['two', 'one']);
+  assert.equal(h.el('report-editor-status').textContent, '有未保存编辑');
 });
 
 test('resetting the editor discards a pending selection and its late error', async () => {

@@ -126,6 +126,17 @@ class SaveReportTemplate(BaseModel):
     fields: list[dict[str, object]] = Field(default_factory=list, max_length=40)
 
 
+class SectionChecklistItem(BaseModel):
+    id: str | None = Field(default=None, max_length=160)
+    text: str = Field(min_length=1, max_length=500)
+    completed: bool = False
+
+
+class SectionChecklistGroup(BaseModel):
+    section: str = Field(min_length=1, max_length=200)
+    items: list[SectionChecklistItem] = Field(min_length=1, max_length=100)
+
+
 class ReportTemplateUpdate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     sections: list[dict[str, object]] = Field(min_length=1, max_length=40)
@@ -149,7 +160,7 @@ class EditSavedReport(BaseModel):
     markdown: str = Field(min_length=1, max_length=30000)
     chart_blocks: list[dict] = Field(default_factory=list, max_length=12)
     version_name: str | None = Field(default=None, max_length=80)
-    section_checklists: list[dict] | None = Field(default=None, max_length=80)
+    section_checklists: list[SectionChecklistGroup] | None = Field(default=None, max_length=80)
 
 
 class NewReviewComment(BaseModel):
@@ -1529,7 +1540,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             raise HTTPException(422, "图表标识不能重复")
         section_checklists = None
         if body.section_checklists is not None:
-            section_checklists = normalize_section_checklists(body.section_checklists)
+            section_checklists = normalize_section_checklists(
+                [group.model_dump() for group in body.section_checklists]
+            )
         if not app.state.store.update_completed_report(job_id, workspace, body.title.strip(), body.markdown,
                                                        chart_blocks, body.version_name, section_checklists):
             raise HTTPException(409, "报告状态已变化，请重新打开后再保存")

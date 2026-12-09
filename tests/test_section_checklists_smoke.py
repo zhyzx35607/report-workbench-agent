@@ -64,6 +64,34 @@ def test_section_checklists_save_reopen_and_export(tmp_path):
         )
         assert saved.status_code == 200, saved.text
 
+        oversized_item = client.patch(
+            f"/api/jobs/{report['id']}",
+            headers=workspace,
+            json={
+                "title": report["title"],
+                "markdown": report["markdown"],
+                "section_checklists": [{
+                    "section": section,
+                    "items": [{"text": "超长" * 251}],
+                }],
+            },
+        )
+        assert oversized_item.status_code == 422
+
+        too_many_items = client.patch(
+            f"/api/jobs/{report['id']}",
+            headers=workspace,
+            json={
+                "title": report["title"],
+                "markdown": report["markdown"],
+                "section_checklists": [{
+                    "section": section,
+                    "items": [{"text": f"核对项 {index}"} for index in range(101)],
+                }],
+            },
+        )
+        assert too_many_items.status_code == 422
+
     # Recreate the app against the same database to verify the checklist survives reopening.
     with TestClient(create_app(tmp_path)) as client:
         report_id = report["id"]
