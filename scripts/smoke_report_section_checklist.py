@@ -29,8 +29,10 @@ def free_port() -> int:
 def start_server(data_dir: Path, port: int) -> subprocess.Popen:
     environment = os.environ.copy()
     environment["REPORT_DATA_DIR"] = str(data_dir)
+    runtime_python = Path(environment.get("TMPDIR", tempfile.gettempdir())) / "venv" / "bin" / "python"
+    python = str(runtime_python) if runtime_python.is_file() else sys.executable
     return subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "report_workbench.app:app", "--host",
+        [python, "-m", "uvicorn", "report_workbench.app:app", "--host",
          "127.0.0.1", "--port", str(port), "--log-level", "error"],
         cwd=ROOT, env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT,
     )

@@ -29,6 +29,16 @@ async function harness() {
       append(...values) { this.children.push(...values); },
       setAttribute(name, value) { this[name] = value; },
       getAttribute(name) { return this[name]; }, focus() {},
+      querySelectorAll(selector) {
+        if (selector !== 'input[type="checkbox"]') return [];
+        const matches = [];
+        const visit = node => {
+          if (node.type === 'checkbox') matches.push(node);
+          node.children.forEach(visit);
+        };
+        this.children.forEach(visit);
+        return matches;
+      },
       scrollIntoView() {},
       click() { downloads.push({ name: this.download, href: this.href }); },
     };
@@ -154,6 +164,37 @@ test('section checklist progress keeps its full denominator when filtering pendi
   assert.equal(summary.children[1].textContent, '已完成 1/2 项');
   assert.equal(group.children[1].children.length, 1);
   assert.equal(group.children[1].children[0].children[1].value, '核对待处理销售来源');
+});
+
+test('a checklist item can be added, checked, and saved with its report', async () => {
+  const h = await harness(), job = report('A');
+  job.markdown = '# 销售趋势';
+  const selecting = h.run("selectJob('A')");
+  h.respond('/api/jobs/A', job); await selecting;
+  h.respond('/api/jobs/A/versions', {versions: []}); await settle();
+
+  h.el('report-checklist-section').value = '销售趋势';
+  h.el('report-checklist-item').value = '核对销售来源';
+  h.el('report-checklist-add').onclick();
+  const checkbox = h.el('report-checklist-groups').children[0].children[1].children[0].children[0];
+  assert.equal(checkbox.checked, false);
+  checkbox.checked = true;
+  checkbox.onchange();
+  assert.equal(h.el('report-checklist-progress').textContent, '已完成 1/1 项 · 0 项未完成');
+  assert.equal(h.el('report-editor-status').textContent, '有未保存编辑');
+
+  const saving = h.el('save-report-edits').onclick();
+  const request = h.take('/api/jobs/A');
+  assert.equal(request.options.method, 'PATCH');
+  const payload = JSON.parse(request.options.body);
+  assert.deepEqual(payload.section_checklists[0].items.map(item => ({
+    text: item.text, completed: item.completed,
+  })), [{text: '核对销售来源', completed: true}]);
+  request.resolve(h.response({...job, ...payload}));
+  await settle();
+  h.respond('/api/jobs/A/versions', {versions: []});
+  await saving;
+  assert.equal(h.el('report-editor-status').textContent, '报告已保存。');
 });
 
 test('legacy section comments follow a unique heading label and ambiguous comments remain reachable', async () => {
