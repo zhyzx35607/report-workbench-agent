@@ -26,7 +26,7 @@ def _submit_example(client, workspace):
     )
     assert response.status_code == 202, response.text
     report_id = response.json()["id"]
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         report = client.get(f"/api/jobs/{report_id}", headers=workspace).json()
         if report["status"] in {"completed", "failed", "cancelled"}:

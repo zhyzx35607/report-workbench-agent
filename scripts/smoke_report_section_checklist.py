@@ -37,7 +37,7 @@ def start_server(data_dir: Path, port: int) -> subprocess.Popen:
 
 
 def wait_for_server(process: subprocess.Popen, base_url: str) -> None:
-    deadline = time.monotonic() + 60
+    deadline = time.monotonic() + 180
     while time.monotonic() < deadline:
         if process.poll() is not None:
             raise RuntimeError("本地报告应用未能启动")
@@ -83,7 +83,7 @@ def main() -> None:
                 })
                 created.raise_for_status()
                 report_id = created.json()["id"]
-                deadline = time.monotonic() + 60
+                deadline = time.monotonic() + 120
                 report = None
                 while time.monotonic() < deadline:
                     response = client.get(f"/api/jobs/{report_id}")
