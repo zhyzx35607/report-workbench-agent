@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 import zlib
 
@@ -34,10 +35,17 @@ def png(color: tuple[int, int, int]) -> bytes:
             + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
 
 
-def markdown(sentence: str, count: int, image: str) -> str:
-    return (f"# 销售复盘\n\n## 结论\n{sentence}\n\n## 明细\n"
-            f"| 项目 | 数量 |\n| --- | ---: |\n| 订单 | {count} |\n\n"
-            f"## 图片\n{image}\n\n## 附录\n保留内容\n")
+def markdown(sentence: str, count: int, image: str, *, legacy_section: bool = False,
+             added_section: bool = False) -> str:
+    content = (f"# 销售复盘\n\n## 结论\n{sentence}\n\n## 明细\n"
+               f"| 项目 | 数量 |\n| --- | ---: |\n| 订单 | {count} |\n\n"
+               f"## 图片\n{image}\n")
+    if legacy_section:
+        content += "\n## 旧版范围\n仅初稿保留的范围说明\n\n| 范围 | 说明 |\n| --- | --- |\n| 销售区域 | 旧版范围 |\n"
+    content += "\n## 附录\n保留内容\n"
+    if added_section:
+        content += f"\n## 新增风险\n新版新增的风险提示\n\n{image}\n"
+    return content
 
 
 def digest(value: dict) -> str:
@@ -61,7 +69,8 @@ def open_editor(page) -> None:
         editor.locator(":scope > summary").click()
 
 
-def save_version(page, report_id: str, name: str, sentence: str, count: int, color: tuple) -> str:
+def save_version(page, report_id: str, name: str, sentence: str, count: int, color: tuple,
+                 *, legacy_section: bool = False, added_section: bool = False) -> str:
     open_editor(page)
     with page.expect_response(lambda response: response.request.method == "POST"
                               and response.url.endswith(f"/api/jobs/{report_id}/resources")) as upload:
@@ -71,7 +80,7 @@ def save_version(page, report_id: str, name: str, sentence: str, count: int, col
     assert upload.value.ok, "图片上传失败"
     image = upload.value.json()["markdown"]
     expect(page.locator("#report-editor-status")).to_have_text("图片已插入，保存报告后生效。")
-    content = markdown(sentence, count, image)
+    content = markdown(sentence, count, image, legacy_section=legacy_section, added_section=added_section)
     page.locator("#report-markdown-editor").fill(content)
     page.locator("#report-version-name").fill(name)
     with page.expect_response(lambda response: response.request.method == "PATCH"
@@ -84,10 +93,11 @@ def save_version(page, report_id: str, name: str, sentence: str, count: int, col
     return content
 
 
-def check_images(page, selector: str) -> None:
+def check_images(page, selector: str, expected_colors: list[list[int]]) -> None:
     images = page.locator(selector)
-    expect(images).to_have_count(2)
-    images.first.scroll_into_view_if_needed()
+    expect(images).to_have_count(len(expected_colors))
+    for index in range(images.count()):
+        images.nth(index).scroll_into_view_if_needed()
     page.wait_for_function("selector => [...document.querySelectorAll(selector)].every("
                            "image => image.complete && image.naturalWidth === 120 && image.naturalHeight === 72)",
                            arg=selector)
@@ -96,7 +106,7 @@ def check_images(page, selector: str) -> None:
         const context = canvas.getContext('2d'); context.drawImage(image, 0, 0);
         return [...context.getImageData(0, 0, 1, 1).data];
     })""")
-    assert colors == [[255, 0, 0, 255], [0, 0, 255, 255]], colors
+    assert colors == expected_colors, colors
 
 
 def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
@@ -117,7 +127,9 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
         page.on("request", lambda request: mutations.append(f"{request.method} {request.url}")
                 if "/api/" in request.url and request.method not in {"GET", "HEAD", "OPTIONS"} else None)
         try:
-            page.goto(base_url, wait_until="networkidle")
+            with page.expect_response(lambda response: response.url.endswith("/api/config") and response.ok):
+                page.goto(base_url, wait_until="domcontentloaded")
+            expect(page.locator("#generate")).to_be_visible()
             page.locator("#title").fill(TITLE)
             page.locator("#mode").select_option("rules")
             page.locator("#template").select_option("overview")
@@ -133,9 +145,11 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
             report_id = created.value.json()["id"]
             expect(page.locator("#report-editor")).to_be_visible()
 
-            save_version(page, report_id, "初稿", "市场有所扩大", 10, (255, 0, 0))
-            save_version(page, report_id, "数据修订", "市场逐步扩大", 11, (0, 160, 0))
-            current_markdown = save_version(page, report_id, "定稿", "市场持续扩大", 12, (0, 0, 255))
+            save_version(page, report_id, "初稿", "市场有所扩大", 10, (255, 0, 0), legacy_section=True)
+            save_version(page, report_id, "数据修订", "市场逐步扩大", 11, (0, 160, 0), legacy_section=True)
+            current_markdown = save_version(
+                page, report_id, "定稿", "市场持续扩大", 12, (0, 0, 255), added_section=True,
+            )
 
             def read(path: str) -> dict:
                 response = context.request.get(base_url + path, headers={"X-Workspace-Id": workspace})
@@ -155,28 +169,68 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
             mutation_count = len(mutations)
 
             results = page.locator("#report-version-results")
-            page.locator("#report-version-changes-only").uncheck()
-            page.locator("#report-version-compare-button").click()
-            expect(page.locator("#report-version-compare-button")).to_be_enabled()
-            expect(results.locator(".report-version-section h4")).to_have_text(["销售复盘", "结论", "明细", "图片", "附录"])
+
+            def compare_response(response, changes_only: bool) -> bool:
+                parsed = urlsplit(response.url)
+                query = parse_qs(parsed.query)
+                return (response.request.method == "GET" and parsed.path == f"/api/jobs/{report_id}/compare"
+                        and query.get("left") == [versions["初稿"]["id"]]
+                        and query.get("right") == [versions["定稿"]["id"]]
+                        and query.get("changes_only") == [str(changes_only)])
+
+            with page.expect_response(lambda response: compare_response(response, True) and response.ok) as compared:
+                page.locator("#report-version-compare-button").click()
+            assert compared.value.ok, "版本比较接口失败"
+            expect(results.locator(".report-version-section h4")).to_have_text(
+                ["结论", "明细", "图片", "旧版范围", "新增风险"]
+            )
             expect(results.locator(".report-version-pair-label")).to_contain_text("初稿")
             expect(results.locator(".report-version-pair-label")).to_contain_text("定稿")
-            expect(results.locator(".is-removed")).to_have_text("有所")
-            expect(results.locator(".is-added")).to_have_text("持续")
+            conclusion = results.locator(".report-version-section").filter(
+                has=results.get_by_role("heading", name="结论", exact=True)
+            )
+            expect(conclusion.locator(".is-before-changed pre")).to_have_text("市场有所扩大")
+            expect(conclusion.locator(".is-after-changed pre")).to_have_text("市场持续扩大")
+            expect(conclusion.locator(".report-version-text-pair .is-removed")).to_have_text("有所")
+            expect(conclusion.locator(".report-version-text-pair .is-added")).to_have_text("持续")
             expect(results.locator(".is-before-changed")).to_have_text("10")
             expect(results.locator(".is-after-changed")).to_have_text("12")
             expect(results.locator(".report-version-section").filter(has=page.get_by_role("heading", name="附录", exact=True))
                    .locator(".report-version-badge")).to_have_text("未变化")
-            check_images(page, ".report-version-image-pair img")
+            removed_section = results.locator(".report-version-section").filter(
+                has=results.get_by_role("heading", name="旧版范围", exact=True)
+            )
+            expect(removed_section.locator(".report-version-badge")).to_have_text("删除")
+            expect(removed_section.locator(".report-version-text-pair pre")).to_have_text(
+                ["仅初稿保留的范围说明", "（空）"]
+            )
+            expect(removed_section.locator(".report-version-table-pair table")).to_have_count(1)
+            expect(removed_section.locator(".report-version-table-pair .report-version-empty-side")).to_have_text("（空）")
+            expect(removed_section.locator(".report-version-table-pair table td")).to_have_text("旧版范围")
+            added_section = results.locator(".report-version-section").filter(
+                has=results.get_by_role("heading", name="新增风险", exact=True)
+            )
+            expect(added_section.locator(".report-version-badge")).to_have_text("新增")
+            expect(added_section.locator(".report-version-text-pair pre")).to_have_text(
+                ["（空）", "新版新增的风险提示"]
+            )
+            expect(added_section.locator(".report-version-image-pair img")).to_have_count(1)
+            expect(added_section.locator(".report-version-image-pair figure p")).to_have_text("（无图片）")
+            image_colors = [[255, 0, 0, 255], [0, 0, 255, 255], [0, 0, 255, 255]]
+            check_images(page, ".report-version-image-pair img", image_colors)
+            with page.expect_response(lambda response: compare_response(response, False) and response.ok):
+                page.locator("#report-version-changes-only").uncheck()
+            expect(results.locator(".report-version-section h4")).to_have_text(
+                ["销售复盘", "结论", "明细", "图片", "旧版范围", "附录", "新增风险"]
+            )
             results.screenshot(path=str(output / "全部章节.png"))
 
-            page.locator("#report-version-changes-only").check()
-            expect(results.locator(".report-version-section h4")).to_have_text(["结论", "明细", "图片"])
-            page.locator("#report-version-changes-only").uncheck()
-            expect(results.locator(".report-version-section h4")).to_have_text(["销售复盘", "结论", "明细", "图片", "附录"])
-            page.locator("#report-version-changes-only").check()
-            expect(results.locator(".report-version-section h4")).to_have_text(["结论", "明细", "图片"])
-            check_images(page, ".report-version-image-pair img")
+            with page.expect_response(lambda response: compare_response(response, True) and response.ok):
+                page.locator("#report-version-changes-only").check()
+            expect(results.locator(".report-version-section h4")).to_have_text(
+                ["结论", "明细", "图片", "旧版范围", "新增风险"]
+            )
+            check_images(page, ".report-version-image-pair img", image_colors)
             results.screenshot(path=str(output / "只看变化.png"))
             with page.expect_download() as downloaded:
                 page.locator("#report-version-export").click()
@@ -211,13 +265,13 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
                         if request.url.startswith(("http:", "https:")) else None)
             exported.goto(export_path.as_uri(), wait_until="load")
             expect(exported.locator("h1")).to_have_text("初稿 与 定稿 的报告改动清单")
-            expect(exported.locator("section h2")).to_have_text(["结论", "明细", "图片"])
+            expect(exported.locator("section h2")).to_have_text(["结论", "明细", "图片", "旧版范围", "新增风险"])
             for name in ("初稿", "定稿"):
                 expect(exported.locator("main")).to_contain_text(versions[name]["saved_at"])
             expect(exported.locator("del")).to_have_text("有所")
             expect(exported.locator("ins")).to_have_text("持续")
             expect(exported.locator(".changed-cell")).to_have_text(["10", "12"])
-            check_images(exported, "img")
+            check_images(exported, "img", image_colors)
             assert exported.locator("img").evaluate_all("images => images.every(image => image.src.startsWith('data:image/png;base64,'))")
             assert not network_requests, network_requests
             exported.locator("main").screenshot(path=str(output / "离线清单.png"))
@@ -228,8 +282,9 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
                 "操作": "页面上传资料、规则生成同一报告、连续编辑并保存初稿、数据修订和定稿三个版本、选择版本、比较、往返切换只看变化、下载 HTML、跳回编辑器、离线浏览、重开当前报告",
                 "版本": [{"名称": name, "保存时间": versions[name]["saved_at"]} for name in ("初稿", "数据修订", "定稿")],
                 "核对": {"文字": "有所 → 持续", "表格": "订单 10 → 12，前后单元格均高亮",
-                         "图片": "120×72 红色 → 蓝色，页面与离线清单像素一致",
-                         "筛选": "全部 5 节；只看变化 3 节，附录未变化且被隐藏",
+                         "图片": "120×72 红色 → 蓝色，新增风险章节含蓝色图片，页面与离线清单像素一致",
+                         "章节": "初稿中的旧版范围及表格已删除；定稿新增风险文字和图片，均显示并排内容",
+                         "筛选": "全部 7 节；只看变化 5 节，附录未变化且被隐藏",
                          "草稿": "比较及下载后仍保留；重开后恢复已保存正文，草稿未落库"},
                 "只读证明": {"比较前完整报告及版本列表摘要": digest(before), "比较后完整报告及版本列表摘要": digest(after),
                              "内容及版本列表完全相等": before == after, "比较筛选下载写请求数": len(mutations) - mutation_count},

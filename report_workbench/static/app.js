@@ -956,12 +956,34 @@ async function loadReportVersions(reportId, force = false) {
 function versionStatusLabel(status) {
   return ({added: '新增', removed: '删除', modified: '修改', unchanged: '未变化'})[status] || '变化';
 }
-function appendTextPair(parent, before, after) {
+function appendVersionText(pre, value, segments, side) {
+  if (!Array.isArray(segments)) {
+    pre.textContent = value || '（空）';
+    return;
+  }
+  const visible = segments.filter(segment => segment.kind === 'same'
+    || (side === 'before' && segment.kind === 'removed')
+    || (side === 'after' && segment.kind === 'added'));
+  if (!visible.length) {
+    pre.textContent = value || '（空）';
+    return;
+  }
+  visible.forEach(segment => {
+    const span = textNode('span', segment.text || '');
+    if (segment.kind === 'removed' || segment.kind === 'added') span.className = `is-${segment.kind}`;
+    pre.append(span);
+  });
+}
+function appendTextPair(parent, before, after, segments = null) {
   const pair = document.createElement('div');
   pair.className = 'report-version-text-pair';
-  for (const [label, value] of [['修改前', before], ['修改后', after]]) {
+  const changed = String(before || '') !== String(after || '');
+  for (const [label, value, sideName] of [['修改前', before, 'before'], ['修改后', after, 'after']]) {
     const side = document.createElement('div');
-    side.append(textNode('strong', label), textNode('pre', value || '（空）'));
+    if (changed) side.classList.add(label === '修改前' ? 'is-before-changed' : 'is-after-changed');
+    const pre = document.createElement('pre');
+    appendVersionText(pre, value, segments, sideName);
+    side.append(textNode('strong', label), pre);
     pair.append(side);
   }
   parent.append(pair);
@@ -1013,7 +1035,8 @@ function renderTableChange(parent, change) {
   ]) {
     const section = document.createElement('div');
     section.append(textNode('strong', label));
-    renderVersionTable(section, rows, changed, side);
+    if (rows.length) renderVersionTable(section, rows, changed, side);
+    else section.append(textNode('p', '（空）', 'report-version-empty-side'));
     pair.append(section);
   }
   parent.append(pair);
@@ -1043,6 +1066,18 @@ function renderImageChange(parent, change) {
   }
   parent.append(pair);
 }
+function renderVersionChange(parent, change) {
+  if (change.title) parent.append(textNode('h5', change.title));
+  if (change.type === 'text') {
+    appendTextPair(parent, change.before, change.after, change.segments);
+  } else if (change.type === 'table') {
+    renderTableChange(parent, change);
+  } else if (change.type === 'image') {
+    renderImageChange(parent, change);
+  } else {
+    appendTextPair(parent, change.before, change.after);
+  }
+}
 function renderVersionComparison(data) {
   const results = $('report-version-results');
   results.replaceChildren();
@@ -1061,29 +1096,12 @@ function renderVersionComparison(data) {
     title.append(textNode('h4', section.title || section.name || '报告内容'));
     title.append(textNode('span', versionStatusLabel(section.status), `report-version-badge is-${section.status || 'modified'}`));
     article.append(title);
-    (section.changes || []).forEach(change => {
-      if (change.title) article.append(textNode('h5', change.title));
-      if (change.type === 'text') {
-        if (Array.isArray(change.segments)) {
-          const diff = document.createElement('div');
-          diff.className = 'report-version-inline-diff';
-          change.segments.forEach(segment => {
-            const span = textNode('span', segment.text || '');
-            if (segment.kind === 'added' || segment.kind === 'removed') span.className = `is-${segment.kind}`;
-            diff.append(span);
-          });
-          article.append(diff);
-        } else {
-          appendTextPair(article, change.before, change.after);
-        }
-      } else if (change.type === 'table') {
-        renderTableChange(article, change);
-      } else if (change.type === 'image') {
-        renderImageChange(article, change);
-      } else {
-        appendTextPair(article, change.before, change.after);
-      }
-    });
+    if (section.status === 'added' || section.status === 'removed') {
+      (section.changes || []).forEach(change => renderVersionChange(article, change));
+      results.append(article);
+      return;
+    }
+    (section.changes || []).forEach(change => renderVersionChange(article, change));
     results.append(article);
   });
 }
