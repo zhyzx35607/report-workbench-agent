@@ -314,10 +314,20 @@ function renderReportChecklists() {
       renderReportChecklists();
       refreshReportEditorDirty();
     };
+    const sectionCompleteCount = group.items.filter(item => item.completed === true).length;
+    const sectionProgress = document.createElement('progress');
+    sectionProgress.className = 'report-checklist-section-progress';
+    sectionProgress.max = group.items.length;
+    sectionProgress.value = sectionCompleteCount;
+    sectionProgress.setAttribute('aria-label', `${group.section}完成进度`);
+    const sectionProgressLabel = textNode('span', `已完成 ${sectionCompleteCount}/${group.items.length} 项`);
+    const sectionProgressSummary = document.createElement('div');
+    sectionProgressSummary.className = 'report-checklist-section-summary';
+    sectionProgressSummary.append(sectionProgress, sectionProgressLabel);
     heading.append(
       sectionTitle,
       sectionSelect,
-      textNode('span', `${group.items.filter(item => item.completed === true).length}/${group.items.length}`),
+      sectionProgressSummary,
     );
     const list = document.createElement('div');
     list.className = 'report-checklist-items';

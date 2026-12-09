@@ -39,6 +39,16 @@ def _submit_example(client, workspace):
 def test_section_checklists_save_reopen_and_export(tmp_path):
     workspace = {"X-Workspace-Id": str(uuid4())}
     with TestClient(create_app(tmp_path)) as client:
+        editor = client.get("/")
+        assert editor.status_code == 200
+        assert 'id="report-checklists"' in editor.text
+        assert 'id="report-checklist-filter"' in editor.text
+        assert "仅未完成" in editor.text
+        app_script = client.get("/static/app.js")
+        assert app_script.status_code == 200
+        assert "function addReportChecklistItem()" in app_script.text
+        assert "function renderReportChecklists()" in app_script.text
+
         report = _submit_example(client, workspace)
         section = next(
             line.removeprefix("## ").strip()

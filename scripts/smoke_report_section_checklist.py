@@ -71,6 +71,15 @@ def main() -> None:
         server = start_server(data_dir, port)
         try:
             wait_for_server(server, base_url)
+            editor = httpx.get(base_url, timeout=10)
+            editor.raise_for_status()
+            assert 'id="report-checklists"' in editor.text
+            assert 'id="report-checklist-filter"' in editor.text
+            assert "仅未完成" in editor.text
+            app_script = httpx.get(f"{base_url}/static/app.js", timeout=10)
+            app_script.raise_for_status()
+            assert "function addReportChecklistItem()" in app_script.text
+
             with httpx.Client(base_url=base_url, headers=headers, timeout=30) as client:
                 created = client.post("/api/jobs", json={
                     "title": "每周销售报告",

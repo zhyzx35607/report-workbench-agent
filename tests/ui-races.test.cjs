@@ -114,6 +114,27 @@ test('review section anchors stay with their headings and distinguish duplicate 
   assert.equal(beforeSales[0].id, 'section:heading:销售趋势');
 });
 
+test('section checklist progress keeps its full denominator when filtering pending items', async () => {
+  const h = await harness(), job = report('A');
+  job.markdown = '# 销售趋势';
+  job.section_checklists = [{section: '销售趋势', items: [
+    {id: 'checked', text: '核对已完成销售汇总', completed: true},
+    {id: 'pending', text: '核对待处理销售来源', completed: false},
+  ]}];
+  const selecting = h.run("selectJob('A')");
+  h.respond('/api/jobs/A', job); await selecting;
+
+  const filter = h.el('report-checklist-filter');
+  filter.value = 'pending'; filter.onchange();
+  const group = h.el('report-checklist-groups').children[0];
+  const summary = group.children[0].children[2];
+  assert.equal(summary.children[0].max, 2);
+  assert.equal(summary.children[0].value, 1);
+  assert.equal(summary.children[1].textContent, '已完成 1/2 项');
+  assert.equal(group.children[1].children.length, 1);
+  assert.equal(group.children[1].children[0].children[1].value, '核对待处理销售来源');
+});
+
 test('legacy section comments follow a unique heading label and ambiguous comments remain reachable', async () => {
   const h = await harness();
   h.el('report-markdown-editor').value = '# 结论\n# 附录';

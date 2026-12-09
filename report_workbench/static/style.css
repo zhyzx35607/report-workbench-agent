@@ -278,7 +278,8 @@
 .report-checklist-group{padding:10px;border:1px solid #e4ece8;border-radius:7px;background:#fbfdfc}
 .report-checklist-group-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:7px}
 .report-checklist-group-heading h4{margin:0;font-size:11px}
-.report-checklist-group-heading span{color:var(--muted);font-size:9px}
+.report-checklist-section-summary{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:9px;white-space:nowrap}
+.report-checklist-section-progress{width:72px;height:5px;margin:0;accent-color:var(--teal)}
 .report-checklist-items{display:grid;gap:5px}
 .report-checklist-item-row{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 8px;border:1px solid #e7eeea;border-radius:6px;background:#fff}
 .report-checklist-item-row input[type=checkbox]{width:auto;margin:0;accent-color:var(--teal)}
