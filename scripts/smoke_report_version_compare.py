@@ -184,6 +184,16 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
             downloaded.value.save_as(export_path)
             assert downloaded.value.failure() is None
             expect(page.locator("#report-markdown-editor")).to_have_value(draft)
+            page.locator("#report-version-editor").click()
+            page.wait_for_function(
+                "selector => { const {top} = document.querySelector(selector).getBoundingClientRect(); "
+                "return top >= 0 && top < window.innerHeight; }",
+                arg="#report-editor",
+            )
+            assert page.locator("#report-editor").evaluate("element => element.open"), "返回编辑器操作未展开编辑区"
+            assert page.locator("#report-markdown-editor").evaluate(
+                "element => element === document.activeElement"), "返回编辑器操作未定位到正文编辑框"
+            expect(page.locator("#report-markdown-editor")).to_have_value(draft)
             after = {"报告": read(report_path), "版本列表": read(report_path + "/versions")}
             assert after == before, "比较、筛选或下载改变了报告或版本列表"
             assert len(mutations) == mutation_count, "比较、筛选或下载触发了写请求"
@@ -215,7 +225,7 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
             assert not bad_responses, bad_responses
             return {
                 "结果": "通过", "浏览器": browser.version,
-                "操作": "页面上传资料、规则生成同一报告、连续编辑并保存初稿、数据修订和定稿三个版本、选择版本、比较、往返切换只看变化、下载 HTML、离线浏览、重开当前报告",
+                "操作": "页面上传资料、规则生成同一报告、连续编辑并保存初稿、数据修订和定稿三个版本、选择版本、比较、往返切换只看变化、下载 HTML、跳回编辑器、离线浏览、重开当前报告",
                 "版本": [{"名称": name, "保存时间": versions[name]["saved_at"]} for name in ("初稿", "数据修订", "定稿")],
                 "核对": {"文字": "有所 → 持续", "表格": "订单 10 → 12，前后单元格均高亮",
                          "图片": "120×72 红色 → 蓝色，页面与离线清单像素一致",

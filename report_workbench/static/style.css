@@ -313,6 +313,7 @@
 .report-version-name input{margin-top:3px;padding:6px 8px;font-size:10px}
 .report-version-compare{margin:14px 0 18px;padding:16px;border:1px solid var(--line);border-radius:9px;background:#fbfdfc}
 .report-version-heading,.report-version-controls{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.report-version-heading-actions{display:flex;align-items:center;gap:8px}
 .report-version-heading h3{margin:0;font-size:14px}
 .report-version-heading p{margin:3px 0 0;color:var(--muted);font-size:10px}
 .report-version-heading .button,.report-version-controls .button{padding:7px 11px;font-size:10px}

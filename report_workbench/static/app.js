@@ -3400,6 +3400,12 @@ $('report-version-changes-only').onchange = () => {
   }
 };
 $('report-version-compare-button').onclick = compareReportVersions;
+$('report-version-editor').onclick = () => {
+  const editor = $('report-editor');
+  editor.open = true;
+  editor.scrollIntoView({behavior: 'smooth', block: 'start'});
+  $('report-markdown-editor').focus({preventScroll: true});
+};
 $('report-version-export').onclick = downloadReportVersionChanges;
 $('report-image-file').onchange = async event => {
   const file = event.target.files?.[0];
