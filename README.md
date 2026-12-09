@@ -21,7 +21,7 @@ v2.0 已实现六种报告模板、多表只读 SQL、确定性统计与 SVG 图
 
 ### 按章节核对报告并打印完成清单
 
-打开已完成的报告并展开“编辑报告 Markdown”，在“章节核对清单”中选择所属章节，填写核对内容，再点击“添加核对项”。重复此步骤即可为各章节建立待办清单。
+打开已完成的报告，在报告编辑区下方的“章节核对清单”中选择所属章节，填写核对内容，再点击“添加核对项”。重复此步骤即可为各章节建立待办清单。
 
 核对时逐项勾选已完成的内容，进度会显示完成数量和未完成数量。点击“保存编辑”保存清单及状态；重新打开报告后可以继续核对。要集中复查待办内容，在“显示”下拉框中选择“仅未完成”；选择“全部”可恢复完整清单。
 
@@ -254,11 +254,13 @@ flowchart TD
 ```bash
 python -m pip install -e '.[test]'
 python -m pytest -q
+python -m pytest -q report_workbench_agent/variance_brief/tests
 node --test tests/ui-races.test.cjs
+# 可选：运行固定离线评测
 python scripts/evaluate_runtime.py
 ```
 
-Python 测试覆盖连接器、SQL 沙盒、统计精度、忠实度、六模板、图表、并发 DAG、取消、重试、持久化、API、周度 CSV 简报与 PowerPoint 导出。模型测试使用 HTTP MockTransport，不访问真实供应商或消耗额度。GitHub Actions 在 Python 3.11 / 3.12 上运行测试。
+Python 测试覆盖连接器、SQL 沙盒、统计精度、忠实度、六模板、图表、并发 DAG、取消、重试、持久化、API、章节核对清单保存/重开/导出、周度 CSV 简报与 PowerPoint 导出。模型测试使用 HTTP MockTransport，不访问真实供应商或消耗额度。GitHub Actions 在 Python 3.11 / 3.12 上运行上述安装、Python 测试和 JavaScript 测试命令。
 
 采用 MIT 许可证。
 

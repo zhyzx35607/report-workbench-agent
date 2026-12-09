@@ -287,13 +287,19 @@ function renderReportChecklists() {
     visibleCount += items.length;
     const article = document.createElement('section');
     article.className = 'report-checklist-group';
-    const heading = textNode('h4', `${group.section} · ${group.items.filter(item => item.completed === true).length}/${group.items.length}`,
-      'report-checklist-group-heading');
+    const heading = document.createElement('div');
+    heading.className = 'report-checklist-group-heading';
+    heading.append(
+      textNode('h4', group.section),
+      textNode('span', `${group.items.filter(item => item.completed === true).length}/${group.items.length}`),
+    );
     const list = document.createElement('div');
     list.className = 'report-checklist-items';
     for (const item of items) {
       const row = document.createElement('div');
-      row.className = 'report-checklist-item-row';
+      row.className = item.completed === true
+        ? 'report-checklist-item-row is-completed'
+        : 'report-checklist-item-row';
       const checkbox = document.createElement('input');
       checkbox.type = 'checkbox';
       checkbox.checked = item.completed === true;
@@ -1018,6 +1024,7 @@ function renderJob(job) {
   $("result-meta").hidden=!done;
   $("result-meta").textContent=`${job.title} · ${modeNames[job.mode]} · ${job.sources.length} 份输入 · ${new Date(job.created_at).toLocaleString("zh-CN")}`;
   $('report-editor').hidden = !done;
+  $('report-checklists').hidden = !done;
   $('review-comments').hidden = !done;
   $('export-review-comments-wrap').hidden = !done;
   $('report-editor').open = job.template === 'docx-import';
@@ -1061,7 +1068,7 @@ async function selectJob(id) {
   const version = ++selectionVersion, requestedWorkspace = workspace;
   const current = () => version === selectionVersion && activeId === id && requestedWorkspace === workspace;
   activeId=id;notice();if(stream){stream.close();stream=null;}
-  activeJob=null;reportEditorDirty=false;reportSectionChecklists=[];renderReportChecklists();reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;$('report-version-results').replaceChildren();["preview","result-meta","cancel","progress-panel","agent-trace","failure","report-editor","report-version-compare"].forEach(panel=>$(panel).hidden=true);
+  activeJob=null;reportEditorDirty=false;reportSectionChecklists=[];renderReportChecklists();reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;$('report-version-results').replaceChildren();["preview","result-meta","cancel","progress-panel","agent-trace","failure","report-editor","report-checklists","report-version-compare"].forEach(panel=>$(panel).hidden=true);
   reviewCommentRequest++;reviewCommentsReportId=null;reviewComments=[];reviewCommentsProgress={};$('review-comments').hidden=true;$('export-review-comments-wrap').hidden=true;$('review-comment-list').replaceChildren();$('review-comment-status').textContent='';
   ["export-md","export-html","export-pptx","print","compare-active-edition"].forEach(button=>$(button).disabled=true);
   try {
@@ -1279,7 +1286,7 @@ function resetEditor() {
   reportChartBlocks = []; reportSectionChecklists = []; reportChartBlockEditor.reset(); reportChartBlockEditor.setBlocks([]);
   renderReportChecklists();
   $("generate").disabled=false;$("progress-panel").hidden=true;$("result-empty").hidden=false;$("preview").hidden=true;$("failure").hidden=true;$("result-meta").hidden=true;$("agent-trace").hidden=true;
-  $('report-editor').hidden=true;$('report-version-compare').hidden=true;$('report-version-results').replaceChildren();$('save-report-template').disabled=true;
+  $('report-editor').hidden=true;$('report-checklists').hidden=true;$('report-version-compare').hidden=true;$('report-version-results').replaceChildren();$('save-report-template').disabled=true;
   ["export-md","export-html","export-pptx","print","compare-active-edition"].forEach(id=>$(id).disabled=true);$("title").focus();
 }
 $("new-report").onclick=()=>{resetEditor();refreshHistory().catch(e=>notice(e.message));};
