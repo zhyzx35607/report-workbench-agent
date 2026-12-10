@@ -13,6 +13,7 @@ let selectionVersion = 0, historyVersion = 0;
 let activeBatchId = null, batchVersion = 0, batchHistoryVersion = 0, compareVersion = 0;
 let editionCompareVersion = 0, editionComparisonState = null, editionSectionMatches = {};
 let presentationReport = null, presentationRequestVersion = 0;
+let printLayoutRequestVersion = 0;
 let citationCheckVersion = 0, citationPendingAction = null, citationCheckMarkdown = null;
 let brandKits = [], activeBrandKitId = null, brandKitLogoDataUrl = '', reportBrandLogoDataUrl = '';
 let brandKitPreviewUrl = null, brandKitRequestVersion = 0, reportBrandDirty = false, reportBrandSelectionDirty = false;
@@ -1691,6 +1692,8 @@ function watchJob(id) {
 }
 async function selectJob(id) {
   if (activeJob?.id === activeId && (reportEditorDirty || reportBrandDirty || reportBrandSelectionDirty) && !window.confirm('报告有未保存的内容或封面页脚编辑，切换报告将丢弃这些更改。仍要切换吗？')) return;
+  printLayoutRequestVersion++;
+  if ($('print-layout-dialog').open) $('print-layout-dialog').close();
   reportEditorDirty = false;
   reportBrandDirty = false;
   reportBrandSelectionDirty = false;
@@ -1934,16 +1937,95 @@ $('presentation-download').onclick = () => {
   $('presentation-dialog').close();
   checkBeforeAction('导出演示文稿', () => exportPresentation(id, owner, version, payload));
 };
-$('print').onclick = () => checkBeforeAction('打印预览', () => {
-  if (activeJob?.id === activeId && activeJob?.status === 'completed') {
-    window.open(`/api/jobs/${encodeURIComponent(activeId)}/preview?workspace=${encodeURIComponent(workspace)}${includeTocQuery('&')}${reviewCommentsQuery('&')}`, '_blank', 'noopener,noreferrer');
+function printLayoutPayload() {
+  return {
+    cover_title: $('print-layout-cover-title').value.trim(),
+    author: $('print-layout-author').value.trim(),
+    header: $('print-layout-header').value.trim(),
+    footer: $('print-layout-footer').value.trim(),
+    page_break_before_h1: $('print-layout-page-break').checked,
+  };
+}
+async function openPrintLayoutDialog() {
+  if (activeJob?.id !== activeId || activeJob?.status !== 'completed') return;
+  const id = activeId, owner = workspace, version = ++printLayoutRequestVersion;
+  const current = () => version === printLayoutRequestVersion && owner === workspace && id === activeId;
+  $('print-layout-status').textContent = '正在读取此报告的排版设置…';
+  $('print-layout-report-title').textContent = activeJob.title || '';
+  $('print-layout-save').disabled = true;
+  $('print-layout-preview').disabled = true;
+  try {
+    const layout = await (await api(`/api/jobs/${encodeURIComponent(id)}/print-layout`)).json();
+    if (!current()) return;
+    $('print-layout-cover-title').value = layout.cover_title || '';
+    $('print-layout-author').value = layout.author || '';
+    $('print-layout-header').value = layout.header || '';
+    $('print-layout-footer').value = layout.footer || '';
+    $('print-layout-page-break').checked = Boolean(layout.page_break_before_h1);
+    $('print-layout-status').textContent = '';
+    $('print-layout-save').disabled = false;
+    $('print-layout-preview').disabled = false;
+    $('print-layout-dialog').showModal();
+  } catch (error) {
+    if (current()) notice(error.message);
   }
-});
+}
+async function savePrintLayout(preview = false) {
+  if (activeJob?.id !== activeId || activeJob?.status !== 'completed') return;
+  const id = activeId, owner = workspace, version = printLayoutRequestVersion;
+  const current = () => version === printLayoutRequestVersion && owner === workspace && id === activeId;
+  const payload = printLayoutPayload();
+  const previewWindow = preview ? window.open('about:blank', '_blank') : null;
+  if (previewWindow) {
+    previewWindow.document.title = '正在准备打印预览';
+    previewWindow.document.body.textContent = '正在保存排版设置…';
+    previewWindow.opener = null;
+  }
+  $('print-layout-save').disabled = true;
+  $('print-layout-preview').disabled = true;
+  $('print-layout-status').textContent = preview ? '正在保存设置并生成预览…' : '正在保存排版设置…';
+  try {
+    await api(`/api/jobs/${encodeURIComponent(id)}/print-layout`, {
+      method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
+    });
+    if (!current()) { previewWindow?.close(); return; }
+    if (preview) {
+      if (!previewWindow) {
+        $('print-layout-status').textContent = '设置已保存，但浏览器阻止了新窗口；请允许弹出窗口后再次预览。';
+      } else {
+        const params = new URLSearchParams({
+          workspace: owner,
+          include_toc: String($('include-toc').checked),
+          revision: String(Date.now()),
+        });
+        if (reviewCommentsExportEnabled()) params.set('include_review_comments', 'true');
+        previewWindow.location.href = `/api/jobs/${encodeURIComponent(id)}/print-preview?${params}`;
+        $('print-layout-dialog').close();
+      }
+    } else {
+      $('print-layout-status').textContent = '排版设置已保存。';
+    }
+  } catch (error) {
+    previewWindow?.close();
+    if (current()) $('print-layout-status').textContent = error.message;
+  } finally {
+    if (current()) {
+      $('print-layout-save').disabled = false;
+      $('print-layout-preview').disabled = false;
+    }
+  }
+}
+$('print').onclick = () => checkBeforeAction('打印预览', openPrintLayoutDialog);
+$('print-layout-cancel').onclick = () => $('print-layout-dialog').close();
+$('print-layout-save').onclick = () => savePrintLayout(false);
+$('print-layout-preview').onclick = () => savePrintLayout(true);
 $('include-toc').onchange = () => {
   if (activeJob?.id !== activeId || activeJob?.status !== 'completed') return;
   $('preview').src = `/api/jobs/${encodeURIComponent(activeId)}/preview?workspace=${encodeURIComponent(workspace)}${includeTocQuery('&')}&revision=${Date.now()}`;
 };
 function resetEditor() {
+  printLayoutRequestVersion++;
+  if ($('print-layout-dialog').open) $('print-layout-dialog').close();
   clearCitationCheck();
   clearReportOutline();
   selectionVersion++;

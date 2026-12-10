@@ -29,6 +29,8 @@ async function harness() {
       append(...values) { this.children.push(...values); },
       setAttribute(name, value) { this[name] = value; },
       getAttribute(name) { return this[name]; }, focus() {},
+      showModal() { this.open = true; },
+      close() { this.open = false; },
       setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
       querySelectorAll(selector) {
         if (selector !== 'input[type="checkbox"]') return [];
@@ -299,8 +301,14 @@ test('late A response cannot replace B preview or change B export/print targets'
   assert.equal(h.downloads[0].name, '报告-B.md');
   const checkingPrint = h.el('print').onclick();
   h.respond('/api/jobs/B/citation-check', citationsClear); await checkingPrint;
-  await h.el('citation-check-continue').onclick();
-  assert.match(h.prints[0][0], /^\/api\/jobs\/B\/preview\?/);
+  const openingPrintLayout = h.el('citation-check-continue').onclick();
+  h.respond('/api/jobs/B/print-layout', {
+    cover_title: '董事会报告', author: '', header: '', footer: '', page_break_before_h1: false,
+  });
+  await openingPrintLayout;
+  assert.equal(h.el('print-layout-dialog').open, true);
+  assert.equal(h.el('print-layout-report-title').textContent, 'Report B');
+  assert.equal(h.el('print-layout-cover-title').value, '董事会报告');
 });
 
 test('reselecting the same ID keeps the newest request, including while loading', async () => {

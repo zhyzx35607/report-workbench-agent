@@ -52,6 +52,9 @@ class Store:
                 filename TEXT NOT NULL, media_type TEXT NOT NULL, content BLOB NOT NULL,
                 PRIMARY KEY (id, report_id, workspace))''')
             conn.execute('CREATE INDEX IF NOT EXISTS report_resources_report ON report_resources(report_id, workspace)')
+            conn.execute('''CREATE TABLE IF NOT EXISTS report_print_layouts (
+                report_id TEXT NOT NULL, workspace TEXT NOT NULL, settings TEXT NOT NULL,
+                updated_at TEXT NOT NULL, PRIMARY KEY (report_id, workspace))''')
             conn.execute('''CREATE TABLE IF NOT EXISTS report_versions (
                 id TEXT PRIMARY KEY, report_id TEXT NOT NULL, workspace TEXT NOT NULL,
                 name TEXT NOT NULL, saved_at TEXT NOT NULL, title TEXT NOT NULL,
@@ -361,6 +364,19 @@ class Store:
             rows = conn.execute('''SELECT id,filename,media_type,content FROM report_resources
                 WHERE report_id=? AND workspace=? ORDER BY rowid''', (report_id, workspace)).fetchall()
         return [dict(row) for row in rows]
+
+    def report_print_layout(self, report_id, workspace):
+        with self.connect() as conn:
+            row = conn.execute('''SELECT settings FROM report_print_layouts
+                WHERE report_id=? AND workspace=?''', (report_id, workspace)).fetchone()
+        return json.loads(row['settings']) if row else None
+
+    def save_report_print_layout(self, report_id, workspace, settings):
+        with self.connect() as conn:
+            conn.execute('''INSERT INTO report_print_layouts(report_id,workspace,settings,updated_at)
+                VALUES(?,?,?,?) ON CONFLICT(report_id,workspace) DO UPDATE SET
+                settings=excluded.settings,updated_at=excluded.updated_at''',
+                (report_id, workspace, json.dumps(settings, ensure_ascii=False), now()))
 
     def report_resource(self, report_id, resource_id, workspace):
         with self.connect() as conn:

@@ -383,6 +383,18 @@
     <p id="presentation-status" class="presentation-status" role="status"></p>
     <div class="presentation-actions"><button id="presentation-cancel" class="button secondary" type="button">取消</button><button id="presentation-download" class="button primary" type="button">下载 .pptx</button></div>
   </dialog>
+  <dialog id="print-layout-dialog" class="print-layout-dialog">
+    <form method="dialog" class="presentation-heading"><div><h2>打印排版设置</h2><p id="print-layout-report-title"></p></div><button class="presentation-close" aria-label="关闭">×</button></form>
+    <div class="print-layout-fields">
+      <label>封面标题<input id="print-layout-cover-title" maxlength="200" placeholder="留空时保留已有封面标题"></label>
+      <label>作者<input id="print-layout-author" maxlength="120" placeholder="作者或提交人"></label>
+      <label>页眉<input id="print-layout-header" maxlength="160" placeholder="可留空"></label>
+      <label>页脚<input id="print-layout-footer" maxlength="160" placeholder="可留空"></label>
+      <label class="print-layout-page-break"><input id="print-layout-page-break" type="checkbox"> 每个一级章节从新页开始</label>
+    </div>
+    <p id="print-layout-status" class="print-layout-status" role="status"></p>
+    <div class="print-layout-actions"><button id="print-layout-cancel" class="button secondary" type="button">取消</button><button id="print-layout-save" class="button secondary" type="button">保存设置</button><button id="print-layout-preview" class="button primary" type="button">保存并预览</button></div>
+  </dialog>
   <section id="edition-compare" class="card edition-compare">
     <div class="section-title"><div><h2>比较报告版本</h2><p class="hint">按章节标题配对，检查两个已保存版本的文字变化</p></div><div class="edition-compare-actions"><button id="edition-compare-export" class="button secondary" disabled>↓ 下载独立 HTML</button><button id="edition-compare-run" class="button primary">比较版本</button></div></div>
     <div class="compare-selects"><label>较早版本<select id="edition-compare-previous"><option value="">选择已完成报告</option></select></label><label>较新版本<select id="edition-compare-current"><option value="">选择已完成报告</option></select></label></div>

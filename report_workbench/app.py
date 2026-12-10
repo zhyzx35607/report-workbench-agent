@@ -65,6 +65,7 @@ from report_workbench_agent.outline_export import (
     render_outline_text,
 )
 from report_workbench_agent.table_of_contents import markdown_with_toc, render_markdown
+from report_workbench_agent.print_layout.core import apply_print_layout, normalize_print_layout
 
 from . import agent, engine
 from .charts import chart_specs, compare_reports, render_charts, render_svg
@@ -175,6 +176,14 @@ class EditSavedReport(BaseModel):
     chart_blocks: list[dict] = Field(default_factory=list, max_length=12)
     version_name: str | None = Field(default=None, max_length=80)
     section_checklists: list[SectionChecklistGroup] | None = Field(default=None, max_length=80)
+
+
+class PrintLayoutUpdate(BaseModel):
+    cover_title: str = Field(default="", max_length=200)
+    author: str = Field(default="", max_length=120)
+    header: str = Field(default="", max_length=160)
+    footer: str = Field(default="", max_length=160)
+    page_break_before_h1: bool = False
 
 
 class CitationCheckRequest(BaseModel):
@@ -2282,6 +2291,23 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
         return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
+    @app.get("/api/jobs/{job_id}/print-layout")
+    def get_print_layout(job_id: str, x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        owned(job_id, workspace)
+        return normalize_print_layout(app.state.store.report_print_layout(job_id, workspace))
+
+    @app.put("/api/jobs/{job_id}/print-layout")
+    def update_print_layout(
+        job_id: str, body: PrintLayoutUpdate,
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        workspace = normalize_workspace(x_workspace_id)
+        owned(job_id, workspace)
+        settings = normalize_print_layout(body.model_dump())
+        app.state.store.save_report_print_layout(job_id, workspace, settings)
+        return settings
+
     @app.get("/api/jobs/{job_id}/export/{format}")
     def export(
         job_id: str, format: str, include_toc: bool = Query(default=False),
@@ -2319,10 +2345,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if include_review_comments:
             appendix_parts.append(app.state.review_comments.appendix(job_id, workspace))
         appendix = "\n\n".join(part for part in appendix_parts if part)
-        return HTMLResponse(export_html(
+        document = export_html(
             markdown_with_images, job['title'], job['evidence'], job.get('chart_blocks', []), appendix,
             job.get('brand_kit'), include_toc,
-        ), headers=headers)
+        )
+        settings = normalize_print_layout(app.state.store.report_print_layout(job_id, workspace))
+        return HTMLResponse(apply_print_layout(document, job['title'], settings), headers=headers)
 
     @app.get("/api/jobs/{job_id}/outline")
     def report_outline(job_id: str, x_workspace_id: str | None = Header(default=None)):
@@ -2369,6 +2397,28 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             markdown, job['title'], job['evidence'], job.get('chart_blocks', []), appendix,
             job.get('brand_kit'), include_toc,
         ))
+
+    @app.get("/api/jobs/{job_id}/print-preview")
+    def print_preview(
+        job_id: str, workspace: str = Query(...), include_toc: bool = Query(default=False),
+        include_review_comments: bool = Query(default=False),
+    ):
+        workspace_id = normalize_workspace(workspace)
+        job = owned(job_id, workspace_id)
+        if job['status'] != 'completed':
+            raise HTTPException(409, "只有完成的报告可以预览打印排版")
+        resources = app.state.store.report_resources(job_id, workspace_id)
+        markdown = inline_report_resources(job['markdown'], job_id, workspace_id, resources)
+        appendix_parts = [section_checklists_markdown(job.get('section_checklists', []))]
+        if include_review_comments:
+            appendix_parts.append(app.state.review_comments.appendix(job_id, workspace_id))
+        appendix = "\n\n".join(part for part in appendix_parts if part)
+        document = export_html(
+            markdown, job['title'], job['evidence'], job.get('chart_blocks', []), appendix,
+            job.get('brand_kit'), include_toc,
+        )
+        settings = normalize_print_layout(app.state.store.report_print_layout(job_id, workspace_id))
+        return HTMLResponse(apply_print_layout(document, job['title'], settings))
 
     @app.get("/")
     def index():
