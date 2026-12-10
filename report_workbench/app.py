@@ -151,6 +151,12 @@ class ReportTemplateUpdate(BaseModel):
     fields: list[dict[str, object]] = Field(default_factory=list, max_length=40)
 
 
+class ReusableBlockPayload(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    category: str = Field(default="通用", max_length=80)
+    body: str = Field(min_length=1, max_length=20000)
+
+
 class TemplateValues(BaseModel):
     values: dict[str, str] = Field(default_factory=dict)
 
@@ -1246,6 +1252,42 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if brand_kit is None:
             raise HTTPException(404, "找不到该工作区的团队样式")
         return brand_kit
+
+    @app.get("/api/reusable-blocks")
+    def list_reusable_blocks(query: str = Query(default="", max_length=200),
+                             x_workspace_id: str | None = Header(default=None)):
+        blocks = app.state.store.list_reusable_blocks(normalize_workspace(x_workspace_id), query)
+        return {"blocks": blocks}
+
+    @app.post("/api/reusable-blocks", status_code=201)
+    def create_reusable_block(body: ReusableBlockPayload,
+                              x_workspace_id: str | None = Header(default=None)):
+        try:
+            return app.state.store.create_reusable_block(
+                normalize_workspace(x_workspace_id), body.name, body.category, body.body,
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.put("/api/reusable-blocks/{block_id}")
+    def edit_reusable_block(block_id: str, body: ReusableBlockPayload,
+                            x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        try:
+            return app.state.store.update_reusable_block(
+                workspace, block_id, body.name, body.category, body.body,
+            )
+        except ValueError as exc:
+            if str(exc) == "找不到该常用片段":
+                raise HTTPException(404, "找不到该工作区的常用片段") from exc
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.delete("/api/reusable-blocks/{block_id}", status_code=204)
+    def remove_reusable_block(block_id: str, x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        if not app.state.store.delete_reusable_block(workspace, block_id):
+            raise HTTPException(404, "找不到该工作区的常用片段")
+        return Response(status_code=204)
 
     @app.get("/api/brand-kits")
     def list_brand_kits(x_workspace_id: str | None = Header(default=None)):

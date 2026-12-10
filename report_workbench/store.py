@@ -8,6 +8,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
+from report_workbench_agent.reusable_blocks import (
+    matches_reusable_block,
+    normalize_reusable_block,
+)
+
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -81,6 +86,11 @@ class Store:
                 id TEXT PRIMARY KEY, workspace TEXT NOT NULL, payload TEXT NOT NULL,
                 created_at TEXT NOT NULL, updated_at TEXT NOT NULL)''')
             conn.execute('CREATE INDEX IF NOT EXISTS brand_kits_workspace ON brand_kits(workspace, updated_at)')
+            conn.execute('''CREATE TABLE IF NOT EXISTS reusable_blocks (
+                id TEXT PRIMARY KEY, workspace TEXT NOT NULL, name TEXT NOT NULL,
+                category TEXT NOT NULL, body TEXT NOT NULL,
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL)''')
+            conn.execute('CREATE INDEX IF NOT EXISTS reusable_blocks_workspace ON reusable_blocks(workspace, updated_at)')
             conn.execute("UPDATE jobs SET status='cancelled', stage='服务重启，任务已中止', updated_at=? WHERE status IN ('queued','running')", (now(),))
             for report in conn.execute("SELECT * FROM jobs WHERE status='completed' AND NOT EXISTS (SELECT 1 FROM report_versions WHERE report_id=jobs.id AND workspace=jobs.workspace)").fetchall():
                 self._snapshot_report(conn, report, '初始版本', report['updated_at'])
@@ -271,6 +281,43 @@ class Store:
         with self.connect() as conn:
             cursor = conn.execute('UPDATE report_templates SET payload=?,updated_at=? WHERE id=? AND workspace=?',
                                   (json.dumps(payload, ensure_ascii=False), now(), template_id, workspace))
+        return cursor.rowcount == 1
+
+    def list_reusable_blocks(self, workspace, query=''):
+        with self.connect() as conn:
+            rows = conn.execute('''SELECT id,name,category,body,created_at,updated_at
+                FROM reusable_blocks WHERE workspace=? ORDER BY updated_at DESC,rowid DESC''',
+                                (workspace,)).fetchall()
+        blocks = [dict(row) for row in rows]
+        return [block for block in blocks if matches_reusable_block(block, query)]
+
+    def create_reusable_block(self, workspace, name, category, body):
+        name, category, body = normalize_reusable_block(name, category, body)
+        block_id = str(uuid4())
+        timestamp = now()
+        with self.connect() as conn:
+            conn.execute('''INSERT INTO reusable_blocks(
+                id,workspace,name,category,body,created_at,updated_at
+            ) VALUES(?,?,?,?,?,?,?)''', (block_id, workspace, name, category, body, timestamp, timestamp))
+        return {'id': block_id, 'name': name, 'category': category, 'body': body,
+                'created_at': timestamp, 'updated_at': timestamp}
+
+    def update_reusable_block(self, workspace, block_id, name, category, body):
+        name, category, body = normalize_reusable_block(name, category, body)
+        timestamp = now()
+        with self.connect() as conn:
+            cursor = conn.execute('''UPDATE reusable_blocks SET name=?,category=?,body=?,updated_at=?
+                WHERE id=? AND workspace=?''', (name, category, body, timestamp, block_id, workspace))
+            if cursor.rowcount != 1:
+                raise ValueError('找不到该常用片段')
+            row = conn.execute('''SELECT id,name,category,body,created_at,updated_at
+                FROM reusable_blocks WHERE id=? AND workspace=?''', (block_id, workspace)).fetchone()
+        return dict(row)
+
+    def delete_reusable_block(self, workspace, block_id):
+        with self.connect() as conn:
+            cursor = conn.execute('DELETE FROM reusable_blocks WHERE id=? AND workspace=?',
+                                  (block_id, workspace))
         return cursor.rowcount == 1
 
     def create_template_report(self, report_id, workspace, title, markdown, template_id):

@@ -263,6 +263,18 @@
       <summary>编辑报告 Markdown</summary>
       <label for="report-markdown-editor">报告内容</label>
       <textarea id="report-markdown-editor" rows="18" spellcheck="false"></textarea>
+      <section id="report-reusable-blocks" class="report-reusable-blocks" aria-labelledby="report-reusable-blocks-title">
+        <div class="report-reusable-blocks-heading"><div><h3 id="report-reusable-blocks-title">常用片段</h3><p>搜索并插入片段；选中正文后可直接将选中文字保存为片段。</p></div><div class="report-reusable-blocks-actions"><button id="reusable-block-save-selection" class="button secondary" type="button">收藏选中文字</button><button id="reusable-block-new" class="button secondary" type="button">新增片段</button></div></div>
+        <label class="report-reusable-block-search">搜索片段<input id="reusable-block-search" type="search" maxlength="200" placeholder="按名称、分类或正文搜索"></label>
+        <p id="reusable-block-status" class="report-reusable-block-status" role="status" aria-live="polite"></p>
+        <form id="reusable-block-form" class="report-reusable-block-form" hidden>
+          <label>片段名称<input id="reusable-block-name" maxlength="120" required></label>
+          <label>分类<input id="reusable-block-category" maxlength="80" value="通用" required></label>
+          <label class="report-reusable-block-body">片段正文<textarea id="reusable-block-body" rows="5" maxlength="20000" required></textarea></label>
+          <div class="report-reusable-block-form-actions"><button id="reusable-block-form-save" class="button primary" type="submit">保存片段</button><button id="reusable-block-form-cancel" class="button secondary" type="button">取消</button></div>
+        </form>
+        <div id="reusable-block-list" class="report-reusable-block-list"></div>
+      </section>
       <div class="citation-check-actions"><button id="citation-check-draft" class="button secondary" type="button">检查当前草稿引用</button><span id="citation-check-status" role="status"></span></div>
       <section class="report-brand-kit-editor" aria-labelledby="report-brand-kit-title">
         <div class="report-brand-kit-heading"><div><h3 id="report-brand-kit-title">报告封面与页脚</h3><p>套用团队样式后，仍可在此单独修改这份报告的文字、标识和颜色。</p></div><label>套用团队样式<select id="report-brand-kit-select"><option value="">选择已保存样式</option></select></label></div>

@@ -16,6 +16,8 @@ let presentationReport = null, presentationRequestVersion = 0;
 let citationCheckVersion = 0, citationPendingAction = null, citationCheckMarkdown = null;
 let brandKits = [], activeBrandKitId = null, brandKitLogoDataUrl = '', reportBrandLogoDataUrl = '';
 let brandKitPreviewUrl = null, brandKitRequestVersion = 0, reportBrandDirty = false, reportBrandSelectionDirty = false;
+let reusableBlocks = [], reusableBlocksWorkspace = null, reusableBlocksRequest = 0, reusableBlocksEditingId = null, reusableBlocksSearchTimer = null, reusableBlocksFormBaseline = null;
+let reportMarkdownSelection = null;
 const templateNames = {study:'学习复盘', comparison:'数据对比', overview:'资料综述'};
 const statusNames = {queued:"等待中", running:"生成中", completed:"已完成", failed:"失败", cancelled:"已取消"};
 const modeNames = {rules:"规则模式", model:"直接模型解读", agent:"报告智能体"};
@@ -415,6 +417,125 @@ function refreshReportEditorDirty() {
     JSON.stringify(reportChartBlocks) !== JSON.stringify(activeJob.chart_blocks || []) ||
     JSON.stringify(reportSectionChecklists) !== JSON.stringify(activeJob.section_checklists || []);
   $('report-editor-status').textContent = reportEditorDirty ? '有未保存编辑' : '';
+}
+function renderReusableBlocks() {
+  const list = $('reusable-block-list');
+  if (!list) return;
+  list.replaceChildren();
+  if (!reusableBlocks.length) {
+    list.append(textNode('p', $('reusable-block-search').value.trim() ? '没有匹配的片段。' : '还没有常用片段，可从选中文字收藏或新增片段。', 'report-reusable-block-empty'));
+    return;
+  }
+  for (const block of reusableBlocks) {
+    const row = document.createElement('article'); row.className = 'report-reusable-block-item';
+    const info = document.createElement('div'); info.className = 'report-reusable-block-info';
+    const heading = document.createElement('h4'); heading.append(document.createTextNode(block.name));
+    heading.append(textNode('small', block.category || '通用'));
+    const body = textNode('p', block.body.length > 240 ? `${block.body.slice(0, 240)}…` : block.body);
+    info.append(heading, body);
+    const actions = document.createElement('div'); actions.className = 'report-reusable-block-item-actions';
+    const insert = textNode('button', '插入', 'button primary'); insert.type = 'button'; insert.onclick = () => insertReusableBlock(block);
+    const edit = textNode('button', '编辑', 'button secondary'); edit.type = 'button'; edit.onclick = () => openReusableBlockForm(block);
+    const remove = textNode('button', '删除', 'button secondary'); remove.type = 'button'; remove.onclick = () => deleteReusableBlock(block);
+    actions.append(insert, edit, remove); row.append(info, actions); list.append(row);
+  }
+}
+async function refreshReusableBlocks(query = $('reusable-block-search').value) {
+  const owner = workspace, request = ++reusableBlocksRequest;
+  $('reusable-block-status').textContent = '正在加载常用片段…';
+  try {
+    const result = await (await api(`/api/reusable-blocks?query=${encodeURIComponent(query.trim())}`)).json();
+    if (owner !== workspace || request !== reusableBlocksRequest) return;
+    reusableBlocksWorkspace = owner;
+    reusableBlocks = Array.isArray(result.blocks) ? result.blocks : [];
+    renderReusableBlocks();
+    $('reusable-block-status').textContent = `${reusableBlocks.length} 个片段`;
+  } catch (error) {
+    if (owner === workspace && request === reusableBlocksRequest) $('reusable-block-status').textContent = error.message;
+  }
+}
+function openReusableBlockForm(block = null, body = '') {
+  reusableBlocksEditingId = block?.id || null;
+  reusableBlocksFormBaseline = block
+    ? {id: block.id, name: block.name, category: block.category || '通用', body: block.body}
+    : {id: null, name: '', category: '通用', body: ''};
+  $('reusable-block-name').value = block?.name || '';
+  $('reusable-block-category').value = block?.category || '通用';
+  $('reusable-block-body').value = block?.body || body;
+  $('reusable-block-form-save').textContent = block ? '保存修改' : '保存片段';
+  $('reusable-block-form').hidden = false;
+  $('reusable-block-status').textContent = block ? '正在编辑片段。' : (body ? '选中文字已填入正文，请填写名称和分类。' : '填写名称、分类和正文后保存。');
+  $('reusable-block-name').focus();
+}
+function reusableBlocksFormIsDirty() {
+  const form = $('reusable-block-form'), baseline = reusableBlocksFormBaseline;
+  return !form.hidden && baseline && (
+    reusableBlocksEditingId !== baseline.id ||
+    $('reusable-block-name').value !== baseline.name ||
+    $('reusable-block-category').value !== baseline.category ||
+    $('reusable-block-body').value !== baseline.body
+  );
+}
+async function saveReusableBlock() {
+  const name = $('reusable-block-name').value.trim();
+  const category = $('reusable-block-category').value.trim();
+  const body = $('reusable-block-body').value;
+  if (!name || !category || !body.trim()) {
+    $('reusable-block-status').textContent = '请填写片段名称、分类和正文。';
+    return;
+  }
+  const owner = workspace, id = reusableBlocksEditingId;
+  $('reusable-block-form-save').disabled = true;
+  $('reusable-block-status').textContent = '正在保存片段…';
+  try {
+    await api(id ? `/api/reusable-blocks/${encodeURIComponent(id)}` : '/api/reusable-blocks', {
+      method: id ? 'PUT' : 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({name, category, body}),
+    });
+    if (owner !== workspace) return;
+    $('reusable-block-form').hidden = true;
+    $('reusable-block-form').reset();
+    $('reusable-block-category').value = '通用';
+    reusableBlocksEditingId = null;
+    reusableBlocksFormBaseline = null;
+    if (!id) $('reusable-block-search').value = '';
+    await refreshReusableBlocks();
+    if (owner === workspace) $('reusable-block-status').textContent = id ? '片段已更新。' : '片段已保存。';
+  } catch (error) {
+    if (owner === workspace) $('reusable-block-status').textContent = error.message;
+  } finally {
+    if (owner === workspace) $('reusable-block-form-save').disabled = false;
+  }
+}
+async function deleteReusableBlock(block) {
+  if (!window.confirm(`删除常用片段“${block.name}”？`)) return;
+  const owner = workspace;
+  $('reusable-block-status').textContent = '正在删除片段…';
+  try {
+    await api(`/api/reusable-blocks/${encodeURIComponent(block.id)}`, {method: 'DELETE'});
+    if (owner !== workspace) return;
+    await refreshReusableBlocks();
+    if (owner === workspace) $('reusable-block-status').textContent = '片段已删除。';
+  } catch (error) {
+    if (owner === workspace) $('reusable-block-status').textContent = error.message;
+  }
+}
+function insertReusableBlock(block) {
+  const editor = $('report-markdown-editor'), value = editor.value;
+  const liveSelection = {start: editor.selectionStart, end: editor.selectionEnd};
+  const selection = liveSelection.start !== liveSelection.end
+    ? liveSelection
+    : (reportMarkdownSelection || {start: value.length, end: value.length});
+  const start = selection.start, end = selection.end;
+  const before = value.slice(0, start), after = value.slice(end);
+  const prefix = !before ? '' : before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
+  const suffix = !after ? '' : after.startsWith('\n\n') ? '' : after.startsWith('\n') ? '\n' : '\n\n';
+  const insertion = `${prefix}${block.body}${suffix}`;
+  editor.setRangeText(insertion, start, end, 'end');
+  reportMarkdownSelection = {start: editor.selectionStart, end: editor.selectionEnd};
+  editor.dispatchEvent(new Event('input', {bubbles: true}));
+  $('reusable-block-status').textContent = '片段已插入草稿，请保存报告后应用到版本与打印预览。';
+  editor.focus();
 }
 function checklistItemId() {
   return crypto.randomUUID ? crypto.randomUUID() : `checklist-${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -1442,11 +1563,13 @@ function renderJob(job) {
     $('report-version-name').value = '';
     reportChartBlockEditor.reset();
     $('report-markdown-editor').value = job.markdown || '';
+    reportMarkdownSelection = null;
     reportBrandDirty = false;
     showReportBrandKit(job.brand_kit || null);
   }
   activeJob=job;
   const running=["queued","running"].includes(job.status), done=job.status==="completed";
+  if (done && reusableBlocksWorkspace !== workspace) refreshReusableBlocks();
   if (!reportBrandDirty && !reportBrandSelectionDirty) showReportBrandKit(job.brand_kit || null);
   $('report-brand-kit-apply').disabled = !done || !$('report-brand-kit-select').value;
   $('report-brand-kit-save').disabled = !done || !reportBrandDirty;
@@ -3705,6 +3828,35 @@ $('report-markdown-editor').oninput = () => {
   refreshReportEditorDirty();
   refreshReviewCommentAnchors();
 };
+for (const eventName of ['click', 'keyup', 'mouseup', 'select', 'blur']) {
+  $('report-markdown-editor').addEventListener(eventName, () => {
+    const editor = $('report-markdown-editor');
+    reportMarkdownSelection = {start: editor.selectionStart, end: editor.selectionEnd};
+  });
+}
+$('reusable-block-new').onclick = () => openReusableBlockForm();
+$('reusable-block-save-selection').onclick = () => {
+  const editor = $('report-markdown-editor');
+  const start = editor.selectionStart, end = editor.selectionEnd;
+  if (start === end) {
+    $('reusable-block-status').textContent = '请先在报告正文中选中要收藏的文字。';
+    return;
+  }
+  openReusableBlockForm(null, editor.value.slice(start, end));
+};
+$('reusable-block-form').onsubmit = event => { event.preventDefault(); saveReusableBlock(); };
+$('reusable-block-form-cancel').onclick = () => {
+  $('reusable-block-form').hidden = true;
+  $('reusable-block-form').reset();
+  $('reusable-block-category').value = '通用';
+  reusableBlocksEditingId = null;
+  reusableBlocksFormBaseline = null;
+  $('reusable-block-status').textContent = '';
+};
+$('reusable-block-search').oninput = () => {
+  clearTimeout(reusableBlocksSearchTimer);
+  reusableBlocksSearchTimer = setTimeout(() => refreshReusableBlocks(), 220);
+};
 $('citation-check-draft').onclick = () => runCitationCheck({useDraft: true});
 $('citation-check-close').onclick = () => clearCitationCheck();
 $('citation-check-continue').onclick = async () => {
@@ -3891,3 +4043,20 @@ $('switch-workspace').onclick = () => {
   refreshBrandKits().catch(error => $('brand-kit-status').textContent = error.message);
 };
 refreshBrandKits();
+const priorReusableBlocksWorkspaceSwitch = $('switch-workspace').onclick;
+$('switch-workspace').onclick = () => {
+  const previousWorkspace = workspace;
+  if (reusableBlocksFormIsDirty() && !window.confirm('常用片段有未保存的修改。切换工作区会放弃这些修改，是否继续？')) return;
+  priorReusableBlocksWorkspaceSwitch();
+  if (workspace === previousWorkspace) return;
+  reusableBlocksRequest++;
+  reusableBlocksWorkspace = null;
+  reusableBlocks = [];
+  reusableBlocksEditingId = null;
+  $('reusable-block-search').value = '';
+  $('reusable-block-form').hidden = true;
+  reusableBlocksFormBaseline = null;
+  $('reusable-block-form-save').disabled = false;
+  $('reusable-block-list').replaceChildren();
+  $('reusable-block-status').textContent = '常用片段按工作区分别保存。';
+};
