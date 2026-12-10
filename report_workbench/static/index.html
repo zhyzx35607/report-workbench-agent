@@ -318,12 +318,14 @@
       <div id="review-comment-list" class="review-comment-list"></div>
     </section>
     <section id="report-version-compare" class="report-version-compare" hidden aria-labelledby="report-version-compare-title">
-      <div class="report-version-heading"><div><h3 id="report-version-compare-title">保存版本对比</h3><p>选择两个保存版本，按章节查看文字、表格和图片变化。</p></div><div class="report-version-heading-actions"><button id="report-version-editor" class="button secondary" type="button">返回报告编辑器</button><button id="report-version-export" class="button secondary" type="button" disabled>下载改动清单</button></div></div>
+      <div class="report-version-heading"><div><h3 id="report-version-compare-title">保存版本对比</h3><p>选择两个保存版本，查看整份报告或单个章节的文字、表格和图片变化。</p></div><div class="report-version-heading-actions"><button id="report-version-edit-newer" class="button secondary" type="button" disabled>编辑较新版本</button><button id="report-version-export" class="button secondary" type="button" disabled>下载整份报告改动清单</button></div></div>
       <div class="report-version-controls">
         <label>较早版本<select id="report-version-left" disabled><option value="">正在读取版本…</option></select></label>
         <label>较新版本<select id="report-version-right" disabled><option value="">正在读取版本…</option></select></label>
+        <label>比较章节<select id="report-version-section" disabled><option value="">比较版本后选择</option></select></label>
         <label class="report-version-changes"><input id="report-version-changes-only" type="checkbox" checked>只看变化</label>
-        <button id="report-version-compare-button" class="button secondary" type="button" disabled>比较版本</button>
+        <button id="report-version-compare-button" class="button secondary" type="button" disabled>比较整份报告</button>
+        <button id="report-version-compare-section-button" class="button secondary" type="button" disabled>比较所选章节</button>
       </div>
       <p id="report-version-status" class="report-version-status" role="status"></p>
       <div id="report-version-results" class="report-version-results"></div>

@@ -48,6 +48,7 @@ from report_workbench_agent.chart_blocks import (
 )
 from report_workbench_agent.docx_import import convert_docx
 from report_workbench_agent.version_compare.core import compare_sections
+from report_workbench_agent.section_version_compare import compare_section_versions
 from report_workbench_agent.review_comments import ReviewCommentNotFound, ReviewComments
 from report_workbench_agent.brand_kit import (
     brand_kit_markup,
@@ -1713,6 +1714,27 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         versions = version_pair(job_id, normalize_workspace(x_workspace_id), left, right)
         return version_comparison(*versions, changes_only)
 
+    @app.get('/api/jobs/{job_id}/versions/compare-section')
+    def compare_saved_report_section_versions(
+        job_id: str, left: str = Query(...), right: str = Query(...),
+        section: str = Query(..., min_length=1, max_length=500),
+        occurrence: int = Query(default=1, ge=1),
+        changes_only: bool = Query(default=False),
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        versions = version_pair(job_id, normalize_workspace(x_workspace_id), left, right)
+        section_result = compare_section_versions(
+            versions[0]['markdown'], versions[1]['markdown'], section.strip(),
+            occurrence=occurrence, changes_only=changes_only,
+        )
+        if section_result is None:
+            raise HTTPException(404, '所选章节在保存版本中没有对应内容')
+        return {
+            'left': {key: versions[0][key] for key in ('id', 'name', 'saved_at')},
+            'right': {key: versions[1][key] for key in ('id', 'name', 'saved_at')},
+            'sections': [section_result],
+        }
+
     @app.get('/api/jobs/{job_id}/versions/export.html')
     def export_saved_report_version_comparison(
         job_id: str, left: str = Query(...), right: str = Query(...),
@@ -1764,6 +1786,32 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         headers = {'Content-Disposition': f'attachment; filename="report-changes-{job_id[:8]}.html"',
                    'X-Content-Type-Options': 'nosniff'}
         return HTMLResponse(document, headers=headers)
+
+    @app.get('/api/jobs/{job_id}/versions/{version_id}')
+    def get_saved_report_version(
+        job_id: str, version_id: str,
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        workspace = normalize_workspace(x_workspace_id)
+        job = owned(job_id, workspace)
+        if job['status'] != 'completed':
+            raise HTTPException(409, '只有已完成的报告可以读取保存版本')
+        version = app.state.store.report_version(job_id, workspace, version_id)
+        if version is None:
+            raise HTTPException(404, '找不到所选保存版本')
+        resources = [
+            {
+                'id': resource['id'],
+                'filename': resource['filename'],
+                'media_type': resource['media_type'],
+                'url': f'/api/jobs/{job_id}/resources/{resource["id"]}?workspace={workspace}',
+            }
+            for resource in version['resources']
+        ]
+        return {
+            key: version[key]
+            for key in ('id', 'name', 'saved_at', 'title', 'markdown', 'chart_blocks', 'section_checklists')
+        } | {'resources': resources}
 
     @app.get("/api/email-digest/reports")
     def email_digest_reports(x_workspace_id: str | None = Header(default=None)):

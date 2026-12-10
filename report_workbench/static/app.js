@@ -6,6 +6,7 @@ let sources = [], activeId = null, stream = null, activeJob = null;
 let reportEditorSourceId = null, reportEditorDirty = false;
 let reportChartBlocks = [], reportChartBlockEditor = null, reportSectionChecklists = [];
 let reportVersionsReportId = null, reportVersions = [], reportVersionsRequest = 0, reportCompareRequest = 0;
+let reportVersionDetails = new Map(), reportVersionSectionsRequest = 0;
 let reviewCommentsReportId = null, reviewComments = [], reviewCommentsProgress = {}, reviewCommentRequest = 0;
 let reportOutlineReportId = null, reportOutlineRequest = 0;
 let selectionVersion = 0, historyVersion = 0;
@@ -935,6 +936,8 @@ function updateReportVersionControls() {
   const left = $('report-version-left').value, right = $('report-version-right').value;
   const ready = reportVersions.length >= 2 && left && right && left !== right;
   $('report-version-compare-button').disabled = !ready;
+  $('report-version-compare-section-button').disabled = !ready || !$('report-version-section').value;
+  $('report-version-edit-newer').disabled = !ready;
   $('report-version-export').disabled = !ready;
 }
 function setReportVersionOptions(versions) {
@@ -969,12 +972,15 @@ function setReportVersionOptions(versions) {
     $('report-version-status').textContent = '';
   }
   updateReportVersionControls();
+  updateReportVersionSections();
 }
 async function loadReportVersions(reportId, force = false) {
   if (!force && reportVersionsReportId === reportId) return;
   reportCompareRequest++;
   const owner = workspace, request = ++reportVersionsRequest;
   reportVersionsReportId = reportId;
+  reportVersionDetails = new Map();
+  reportVersionSectionsRequest++;
   $('report-version-status').textContent = '正在读取保存版本…';
   $('report-version-results').replaceChildren();
   $('report-version-left').disabled = true;
@@ -989,6 +995,115 @@ async function loadReportVersions(reportId, force = false) {
     if (request === reportVersionsRequest && owner === workspace && activeId === reportId) {
       $('report-version-status').textContent = error.message;
     }
+  }
+}
+function reportVersionSectionKeys(markdown) {
+  const sections = [];
+  let current = {title: '正文', markdown: ''};
+  let fence = null, sawHeading = false;
+  String(markdown || '').split(/\r?\n/).forEach(line => {
+    const fenceMatch = line.match(/^\s{0,3}(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      if (fence === null) fence = marker;
+      else if (marker[0] === fence[0] && marker.length >= fence.length) fence = null;
+      current.markdown += `${line}\n`;
+      return;
+    }
+    const heading = fence === null ? line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/) : null;
+    if (heading) {
+      if (current.markdown.trim() || sawHeading) sections.push(current);
+      current = {title: heading[2].trim(), markdown: ''};
+      sawHeading = true;
+    } else {
+      current.markdown += `${line}\n`;
+    }
+  });
+  if (current.markdown.trim() || sawHeading || !sections.length) sections.push(current);
+  const occurrences = new Map();
+  return sections.map(section => {
+    const occurrence = (occurrences.get(section.title) || 0) + 1;
+    occurrences.set(section.title, occurrence);
+    return {title: section.title, occurrence};
+  });
+}
+function normalizeReportVersionPair() {
+  const leftId = $('report-version-left').value, rightId = $('report-version-right').value;
+  if (!leftId || !rightId || leftId === rightId) return null;
+  const order = new Map(reportVersions.map((version, index) => [version.id, index]));
+  const timestamp = id => {
+    const version = reportVersions.find(candidate => candidate.id === id);
+    const value = new Date(version?.saved_at || '').getTime();
+    return Number.isFinite(value) ? value : 0;
+  };
+  if (timestamp(leftId) > timestamp(rightId)
+      || (timestamp(leftId) === timestamp(rightId) && (order.get(leftId) ?? 0) > (order.get(rightId) ?? 0))) {
+    $('report-version-left').value = rightId;
+    $('report-version-right').value = leftId;
+  }
+  return {left: $('report-version-left').value, right: $('report-version-right').value};
+}
+async function loadReportVersionDetails(reportId, versionId) {
+  const key = `${reportId}:${versionId}`;
+  if (!reportVersionDetails.has(key)) {
+    const request = api(`/api/jobs/${encodeURIComponent(reportId)}/versions/${encodeURIComponent(versionId)}`)
+      .then(response => response.json());
+    reportVersionDetails.set(key, request);
+  }
+  try {
+    return await reportVersionDetails.get(key);
+  } catch (error) {
+    reportVersionDetails.delete(key);
+    throw error;
+  }
+}
+async function updateReportVersionSections() {
+  const select = $('report-version-section');
+  const request = ++reportVersionSectionsRequest;
+  const reportId = activeId, owner = workspace;
+  const pair = normalizeReportVersionPair();
+  select.replaceChildren(textNode('option', pair ? '正在读取章节…' : '先选择两个版本'));
+  select.options[0].value = '';
+  select.disabled = true;
+  updateReportVersionControls();
+  if (!pair || !reportId) return;
+  $('report-version-status').textContent = '正在读取所选版本的章节…';
+  try {
+    const [left, right] = await Promise.all([
+      loadReportVersionDetails(reportId, pair.left),
+      loadReportVersionDetails(reportId, pair.right),
+    ]);
+    if (request !== reportVersionSectionsRequest || owner !== workspace || activeId !== reportId
+        || $('report-version-left').value !== pair.left || $('report-version-right').value !== pair.right) return;
+    const sections = [...reportVersionSectionKeys(left.markdown)];
+    const seen = new Set(sections.map(section => JSON.stringify([section.title, section.occurrence])));
+    reportVersionSectionKeys(right.markdown).forEach(section => {
+      const key = JSON.stringify([section.title, section.occurrence]);
+      if (!seen.has(key)) {
+        seen.add(key);
+        sections.push(section);
+      }
+    });
+    const previous = select.value;
+    const options = [textNode('option', '选择要比较的章节')];
+    options[0].value = '';
+    sections.forEach(section => {
+      const option = textNode('option', section.occurrence > 1
+        ? `${section.title} · 第 ${section.occurrence} 处` : section.title);
+      option.value = JSON.stringify([section.title, section.occurrence]);
+      options.push(option);
+    });
+    select.replaceChildren(...options);
+    select.value = sections.some(section => JSON.stringify([section.title, section.occurrence]) === previous)
+      ? previous : '';
+    select.disabled = sections.length === 0;
+    $('report-version-status').textContent = sections.length ? '' : '所选版本中没有可比较的章节。';
+  } catch (error) {
+    if (request === reportVersionSectionsRequest && owner === workspace && activeId === reportId) {
+      $('report-version-status').textContent = error.message;
+    }
+  } finally {
+    if (request === reportVersionSectionsRequest && owner === workspace && activeId === reportId) updateReportVersionControls();
   }
 }
 function versionStatusLabel(status) {
@@ -1146,11 +1261,11 @@ function renderVersionComparison(data) {
 async function compareReportVersions() {
   if (!activeJob || activeJob.id !== activeId || activeJob.status !== 'completed') return;
   const reportId = activeId, owner = workspace, request = ++reportCompareRequest;
-  const left = $('report-version-left').value, right = $('report-version-right').value;
-  if (!left || !right || left === right) return;
+  const pair = normalizeReportVersionPair();
+  if (!pair) return;
   $('report-version-compare-button').disabled = true;
   $('report-version-status').textContent = '正在比较保存版本…';
-  const query = new URLSearchParams({left, right, changes_only: String($('report-version-changes-only').checked)});
+  const query = new URLSearchParams({left: pair.left, right: pair.right, changes_only: String($('report-version-changes-only').checked)});
   try {
     const data = await (await api(`/api/jobs/${encodeURIComponent(reportId)}/compare?${query}`)).json();
     if (request !== reportCompareRequest || owner !== workspace || activeId !== reportId) return;
@@ -1167,9 +1282,9 @@ async function compareReportVersions() {
 async function downloadReportVersionChanges() {
   if (!activeJob || activeJob.id !== activeId || activeJob.status !== 'completed') return;
   const reportId = activeId, owner = workspace;
-  const left = $('report-version-left').value, right = $('report-version-right').value;
-  if (!left || !right || left === right) return;
-  const query = new URLSearchParams({left, right, changes_only: String($('report-version-changes-only').checked)});
+  const pair = normalizeReportVersionPair();
+  if (!pair) return;
+  const query = new URLSearchParams({left: pair.left, right: pair.right, changes_only: String($('report-version-changes-only').checked)});
   try {
     const blob = await (await api(`/api/jobs/${encodeURIComponent(reportId)}/versions/export.html?${query}`)).blob();
     if (owner !== workspace || activeId !== reportId) return;
@@ -1180,6 +1295,67 @@ async function downloadReportVersionChanges() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch (error) {
     if (owner === workspace && activeId === reportId) $('report-version-status').textContent = error.message;
+  }
+}
+async function compareSelectedReportSection() {
+  if (!activeJob || activeJob.id !== activeId || activeJob.status !== 'completed') return;
+  const pair = normalizeReportVersionPair();
+  const sectionValue = $('report-version-section').value;
+  if (!pair || !sectionValue) return;
+  const [section, occurrence] = JSON.parse(sectionValue);
+  const reportId = activeId, owner = workspace, request = ++reportCompareRequest;
+  $('report-version-compare-section-button').disabled = true;
+  $('report-version-status').textContent = '正在比较所选章节…';
+  const query = new URLSearchParams({
+    left: pair.left,
+    right: pair.right,
+    section,
+    occurrence: String(occurrence),
+    changes_only: String($('report-version-changes-only').checked),
+  });
+  try {
+    const data = await (await api(`/api/jobs/${encodeURIComponent(reportId)}/versions/compare-section?${query}`)).json();
+    if (request !== reportCompareRequest || owner !== workspace || activeId !== reportId) return;
+    renderVersionComparison(data);
+    $('report-version-status').textContent = '';
+  } catch (error) {
+    if (request === reportCompareRequest && owner === workspace && activeId === reportId) {
+      $('report-version-status').textContent = error.message;
+    }
+  } finally {
+    if (request === reportCompareRequest && owner === workspace && activeId === reportId) updateReportVersionControls();
+  }
+}
+async function editNewerReportVersion() {
+  if (!activeJob || activeJob.id !== activeId || activeJob.status !== 'completed') return;
+  if (reportEditorDirty && !window.confirm('加载保存版本会替换当前未保存的报告内容。是否继续？')) return;
+  const pair = normalizeReportVersionPair();
+  if (!pair) return;
+  const reportId = activeId, owner = workspace, versionId = pair.right;
+  $('report-version-edit-newer').disabled = true;
+  $('report-version-status').textContent = '正在载入较新版本…';
+  try {
+    const version = await loadReportVersionDetails(reportId, versionId);
+    if (owner !== workspace || activeId !== reportId || activeJob?.id !== reportId) return;
+    clearCitationCheck();
+    $('report-markdown-editor').value = version.markdown || '';
+    reportChartBlocks = Array.isArray(version.chart_blocks) ? version.chart_blocks : [];
+    reportSectionChecklists = Array.isArray(version.section_checklists) ? version.section_checklists : [];
+    reportChartBlockEditor.setBlocks(reportChartBlocks);
+    refreshReportChecklistSections();
+    renderReportChecklists();
+    refreshReviewCommentAnchors();
+    refreshReportEditorDirty();
+    $('report-version-name').value = '';
+    $('report-editor').open = true;
+    $('report-editor').scrollIntoView({behavior: 'smooth', block: 'start'});
+    $('report-markdown-editor').focus({preventScroll: true});
+    $('report-editor-status').textContent = `已载入“${version.name}”（${reportVersionDate(version.saved_at)}），可继续编辑并保存。`;
+    $('report-version-status').textContent = `已将“${version.name}”（${reportVersionDate(version.saved_at)}）载入编辑器。`;
+  } catch (error) {
+    if (owner === workspace && activeId === reportId) $('report-version-status').textContent = error.message;
+  } finally {
+    if (owner === workspace && activeId === reportId) updateReportVersionControls();
   }
 }
 function addSource(source) {
@@ -3557,9 +3733,17 @@ $('report-checklist-item').onkeydown = event => {
 $('report-checklist-filter').onchange = renderReportChecklists;
 $('report-version-left').onchange = $('report-version-right').onchange = () => {
   reportCompareRequest++;
+  normalizeReportVersionPair();
   updateReportVersionControls();
   $('report-version-results').replaceChildren();
   if (reportVersions.length >= 2) $('report-version-status').textContent = '已更改所选版本，请重新比较。';
+  updateReportVersionSections();
+};
+$('report-version-section').onchange = () => {
+  reportCompareRequest++;
+  updateReportVersionControls();
+  $('report-version-results').replaceChildren();
+  if ($('report-version-section').value) $('report-version-status').textContent = '已更改所选章节，请重新比较。';
 };
 $('report-version-changes-only').onchange = () => {
   if (reportVersions.length >= 2 && $('report-version-left').value && $('report-version-right').value && $('report-version-left').value !== $('report-version-right').value) {
@@ -3567,12 +3751,8 @@ $('report-version-changes-only').onchange = () => {
   }
 };
 $('report-version-compare-button').onclick = compareReportVersions;
-$('report-version-editor').onclick = () => {
-  const editor = $('report-editor');
-  editor.open = true;
-  editor.scrollIntoView({behavior: 'smooth', block: 'start'});
-  $('report-markdown-editor').focus({preventScroll: true});
-};
+$('report-version-compare-section-button').onclick = compareSelectedReportSection;
+$('report-version-edit-newer').onclick = editNewerReportVersion;
 $('report-version-export').onclick = downloadReportVersionChanges;
 $('report-image-file').onchange = async event => {
   const file = event.target.files?.[0];
