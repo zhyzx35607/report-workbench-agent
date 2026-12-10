@@ -54,7 +54,10 @@ async function harness() {
   const response = body => ({ ok: true, json: async () => body, blob: async () => body });
   const context = {
     TextEncoder, URLSearchParams, Date, setTimeout: (callback, delay) => delay === 700 ? timers.push(callback) : callback(),
-    URL: { createObjectURL: () => 'blob:test-report', revokeObjectURL() {} },
+    URL: class extends URL {
+      static createObjectURL() { return 'blob:test-report'; }
+      static revokeObjectURL() {}
+    },
     crypto: { randomUUID: () => `workspace-${++uuid}` },
     localStorage: { getItem: () => null, setItem() {} },
     document: { getElementById: el, createElement: element,
@@ -63,6 +66,7 @@ async function harness() {
         return checkedTemplates.map(value => ({ value }));
       } },
     window: {
+      location: { href: 'http://localhost/' },
       open: (...args) => prints.push(args),
       confirm: () => confirmResult,
       ReportChartBlocks: { mount: () => ({ reset() {}, setBlocks() {} }) },
@@ -151,6 +155,26 @@ test('review section anchors stay with their headings and distinguish duplicate 
   assert.equal(beforeSales[0].id, afterSales[0].id);
   assert.notEqual(beforeSales[0].id, beforeSales[1].id);
   assert.equal(beforeSales[0].id, 'section:heading:销售趋势');
+});
+
+test('report outline links preserve percent-encoded heading IDs in the preview', async () => {
+  const h = await harness(), selecting = h.run("selectJob('A')");
+  const job = report('A');
+  job.markdown = '# 报告标题\n\n## @';
+  h.respond('/api/jobs/A', job);
+  await selecting;
+  h.respond('/api/jobs/A/outline', { title: '报告标题', sections: [
+    { title: '@', level: 2, anchor: '%40' },
+  ] });
+  await settle();
+
+  const link = h.el('report-outline-list').children[0].children[0];
+  assert.equal(link.href, '#%2540');
+  let prevented = false;
+  link.onclick({ preventDefault() { prevented = true; } });
+
+  assert.equal(prevented, true);
+  assert.equal(new URL(h.el('preview').src).hash, '#%2540');
 });
 
 test('section checklist progress keeps its full denominator when filtering pending items', async () => {

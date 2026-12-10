@@ -1323,7 +1323,7 @@ function renderReportOutline(sections) {
         const frame = $('preview');
         if (!frame.hidden && activeJob?.id === activeId) {
           const target = new URL(frame.src, window.location.href);
-          target.hash = anchor;
+          target.hash = encodeURIComponent(anchor);
           frame.src = target.href;
           frame.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }

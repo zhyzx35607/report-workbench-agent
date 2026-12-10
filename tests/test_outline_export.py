@@ -43,3 +43,9 @@ def test_empty_and_heading_free_documents_still_export_a_header():
 
 def test_markdown_encodes_punctuation_in_anchor_destinations():
     assert "- [)](#%29)" in render_outline_markdown("### )")
+
+
+def test_markdown_escapes_raw_html_in_heading_titles():
+    assert r"- [\<b\>HTML\</b\> Heading](#b-html-b-heading)" in render_outline_markdown(
+        "## <b>HTML</b> Heading"
+    )

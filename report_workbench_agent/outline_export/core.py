@@ -35,7 +35,13 @@ def render_outline_markdown(markdown: str) -> str:
     """Render a linked, nested Markdown outline without report body text."""
     lines = ["# 章节大纲", ""]
     for depth, title, anchor in _outline_lines(markdown):
-        safe_title = title.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
+        safe_title = (
+            title.replace("\\", "\\\\")
+            .replace("[", "\\[")
+            .replace("]", "\\]")
+            .replace("<", "\\<")
+            .replace(">", "\\>")
+        )
         safe_anchor = anchor.replace("%", "%25").replace("(", "%28").replace(")", "%29")
         lines.append(f'{"  " * depth}- [{safe_title}](#{safe_anchor})')
     return "\n".join(lines).rstrip() + "\n"
