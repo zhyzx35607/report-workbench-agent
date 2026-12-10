@@ -29,6 +29,7 @@ async function harness() {
       append(...values) { this.children.push(...values); },
       setAttribute(name, value) { this[name] = value; },
       getAttribute(name) { return this[name]; }, focus() {},
+      setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
       querySelectorAll(selector) {
         if (selector !== 'input[type="checkbox"]') return [];
         const matches = [];
@@ -238,7 +239,11 @@ test('legacy section comments follow a unique heading label and ambiguous commen
   ]; renderReviewAnchors()`);
   const rows = h.el('review-anchor-list').children;
   const appendix = rows.find(row => row.children[0].children[0].textContent === '章节 · 附录');
-  assert.equal(appendix.children[0].children[1].textContent, '1 条当前筛选意见');
+  assert.equal(appendix.children[0].children[1].textContent, '1 条未处理');
+  appendix.children.find(child => child.textContent === '定位章节').onclick();
+  assert.equal(h.el('report-editor').open, true);
+  assert.equal(h.el('report-markdown-editor').selectionStart, 5);
+  assert.equal(h.el('report-markdown-editor').selectionEnd, 9);
   assert.equal(appendix.children.some(child => child.textContent === '查看讨论'), true);
   const missing = rows.find(row => row.children[0].children[0].textContent === '历史位置 · 已删除章节');
   assert.ok(missing);
@@ -250,6 +255,31 @@ test('legacy section comments follow a unique heading label and ambiguous commen
   const ambiguous = h.el('review-anchor-list').children.find(row => row.children[0].children[0].textContent === '历史位置 · 附录');
   assert.ok(ambiguous);
   assert.equal(ambiguous.children.some(child => child.textContent === '查看讨论'), true);
+});
+
+test('legacy title anchors follow only a unique current heading', async () => {
+  const h = await harness();
+  h.el('report-markdown-editor').value = '# 结论\n# 附录';
+  h.run(`reviewComments = [
+    {id:'legacy-title', anchor_type:'section', anchor_id:'附录', anchor_label:'附录', status:'open'},
+  ]; renderReviewAnchors()`);
+  let rows = h.el('review-anchor-list').children;
+  let appendix = rows.find(row => row.children[0].children[0].textContent === '章节 · 附录');
+  assert.equal(appendix.children[0].children[1].textContent, '1 条未处理');
+  appendix.children.find(child => child.textContent === '定位章节').onclick();
+  assert.equal(h.el('report-markdown-editor').selectionStart, 5);
+  assert.equal(h.el('report-markdown-editor').selectionEnd, 9);
+
+  h.el('report-markdown-editor').value = '# 附录\n# 附录';
+  h.run('renderReviewAnchors()');
+  rows = h.el('review-anchor-list').children;
+  const duplicateHeadings = rows.filter(row => row.children[0].children[0].textContent.startsWith('章节 · 附录'));
+  assert.equal(duplicateHeadings.length, 2);
+  assert.equal(duplicateHeadings.every(row => row.children[0].children[1].textContent === '暂无未处理意见'), true);
+  const historical = rows.find(row => row.children[0].children[0].textContent === '历史位置 · 附录');
+  assert.ok(historical);
+  assert.equal(historical.children.some(child => child.textContent === '定位章节'), false);
+  assert.equal(historical.children.some(child => child.textContent === '查看讨论'), true);
 });
 
 test('late A response cannot replace B preview or change B export/print targets', async () => {

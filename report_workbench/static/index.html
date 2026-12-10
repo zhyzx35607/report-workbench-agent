@@ -279,15 +279,15 @@
         </div>
         <div class="report-brand-kit-actions"><button id="report-brand-kit-apply" class="button secondary" type="button">套用所选样式</button><button id="report-brand-kit-save" class="button secondary" type="button">保存样式到报告</button><span id="report-brand-kit-status" role="status"></span></div>
       </section>
-      <section class="review-anchor-navigator" aria-labelledby="review-anchor-navigator-title">
-        <div class="review-anchor-navigator-heading"><h3 id="review-anchor-navigator-title">章节审阅入口</h3><p>在对应章节旁添加意见，已保存的意见会保留在下方讨论列表。</p></div>
-        <div id="review-anchor-list" class="review-anchor-list"></div>
-      </section>
       <section class="report-chart-editor">
         <div><h3>数据图表</h3><p>上传 CSV，选择分类和数值字段，插入图表后再保存报告。</p></div>
         <div id="report-chart-block-editor"></div>
       </section>
     </details>
+    <section id="review-anchor-navigator" class="review-anchor-navigator" hidden aria-labelledby="review-anchor-navigator-title">
+      <div class="review-anchor-navigator-heading"><h3 id="review-anchor-navigator-title">按章节查看意见</h3><p>查看各章节的意见数量，定位到正文并添加意见。</p></div>
+      <div id="review-anchor-list" class="review-anchor-list"></div>
+    </section>
     <section id="citation-check-results" class="citation-check-results" hidden aria-labelledby="citation-check-title" aria-live="polite">
       <div class="citation-check-heading"><div><h3 id="citation-check-title">引用检查</h3><p id="citation-check-summary"></p></div><button id="citation-check-close" class="button secondary" type="button">收起结果</button></div>
       <div id="citation-check-groups" class="citation-check-groups"></div>

@@ -646,7 +646,7 @@ function reviewSectionSlug(label) {
 function reviewCommentAnchors() {
   const markdown = $('report-markdown-editor').value || '';
   const headings = [...markdown.matchAll(/^#{1,6}\s+(.+?)\s*#*\s*$/gm)];
-  const anchors = [{type: 'section', id: 'section:0', label: '报告正文', name: '报告正文'}];
+  const anchors = [{type: 'section', id: 'section:0', label: '报告正文', name: '报告正文', start: 0, end: 0}];
   const occurrences = new Map();
   headings.forEach(match => {
     const label = match[1].trim();
@@ -654,7 +654,10 @@ function reviewCommentAnchors() {
     const occurrence = (occurrences.get(slug) || 0) + 1;
     occurrences.set(slug, occurrence);
     const suffix = occurrence > 1 ? `-${occurrence}` : '';
-    anchors.push({type: 'section', id: `section:heading:${slug}${suffix}`, label: `章节 · ${label}`, name: label});
+    anchors.push({
+      type: 'section', id: `section:heading:${slug}${suffix}`, label: `章节 · ${label}`, name: label,
+      start: match.index, end: match.index + match[0].length,
+    });
   });
   (reportChartBlocks || []).forEach((block, index) => {
     if (block.id) {
@@ -667,7 +670,11 @@ function reviewCommentAnchors() {
 function reviewCommentAnchorMatches(comment, anchor, anchors = reviewCommentAnchors()) {
   if (comment.anchor_type !== anchor.type) return false;
   if (comment.anchor_id === anchor.id) return true;
-  if (anchor.type !== 'section' || !/^section:\d+$/.test(comment.anchor_id || '')) return false;
+  if (anchor.type !== 'section') return false;
+  const legacyTitle = (comment.anchor_id || '').trim();
+  const titleMatches = anchors.filter(item => item.type === 'section' && item.name === legacyTitle);
+  if (legacyTitle && titleMatches.length === 1 && titleMatches[0].id === anchor.id) return true;
+  if (!/^section:\d+$/.test(comment.anchor_id || '')) return false;
   const label = (comment.anchor_label || '').trim();
   if (!label || label === '报告正文') return false;
   const matches = anchors.filter(item => item.type === 'section' && item.name === label);
@@ -705,6 +712,14 @@ function openReviewCommentForm(anchor) {
   body.scrollIntoView?.({behavior: 'smooth', block: 'center'});
   body.focus();
 }
+function locateReviewSection(anchor) {
+  if (anchor.type !== 'section') return;
+  $('report-editor').open = true;
+  const editor = $('report-markdown-editor');
+  editor.focus();
+  editor.setSelectionRange(anchor.start || 0, anchor.end || 0);
+  editor.scrollIntoView({behavior: 'smooth', block: 'center'});
+}
 function renderReviewAnchors() {
   const list = $('review-anchor-list');
   if (!list) return;
@@ -717,9 +732,19 @@ function renderReviewAnchors() {
     details.className = 'review-anchor-item-details';
     details.append(textNode('strong', anchor.label));
     const count = matching.length;
-    details.append(textNode('small', count ? `${count} 条当前筛选意见` : '暂无当前筛选意见'));
+    const openCount = matching.filter(comment => comment.status !== 'resolved').length;
+    const resolvedCount = matching.length - openCount;
+    const countLabel = $('review-comments-filter').value === 'all'
+      ? `${openCount} 条未处理 · ${resolvedCount} 条已处理`
+      : `${count} 条未处理`;
+    const emptyLabel = $('review-comments-filter').value === 'all' ? '暂无审阅意见' : '暂无未处理意见';
+    details.append(textNode('small', count ? countLabel : emptyLabel));
     row.append(details);
     if (!historical) {
+      const locate = textNode('button', '定位章节', 'button secondary');
+      locate.type = 'button';
+      locate.onclick = () => locateReviewSection(anchor);
+      row.append(locate);
       const add = textNode('button', '添加意见', 'button secondary');
       add.type = 'button';
       add.onclick = () => openReviewCommentForm(anchor);
@@ -729,6 +754,7 @@ function renderReviewAnchors() {
       const view = textNode('button', '查看讨论', 'review-anchor-view');
       view.type = 'button';
       view.onclick = () => {
+        locateReviewSection(anchor);
         const card = document.getElementById(`review-comment-${encodeURIComponent(matching[0].id)}`);
         card?.scrollIntoView?.({behavior: 'smooth', block: 'center'});
         card?.focus?.();
@@ -743,7 +769,7 @@ function renderReviewAnchors() {
   });
   const historical = new Map();
   reviewComments.forEach(comment => {
-    if (comment.anchor_type !== 'section' || !/^section:\d+$/.test(comment.anchor_id || '')) return;
+    if (comment.anchor_type !== 'section') return;
     if (anchors.some(anchor => reviewCommentAnchorMatches(comment, anchor, anchors))) return;
     const key = `${comment.anchor_id}\u0000${comment.anchor_label || ''}`;
     if (!historical.has(key)) historical.set(key, []);
@@ -1255,6 +1281,7 @@ function renderJob(job) {
   $('report-editor').hidden = !done;
   $('report-checklists').hidden = !done;
   $('review-comments').hidden = !done;
+  $('review-anchor-navigator').hidden = !done;
   $('export-review-comments-wrap').hidden = !done;
   $('export-toc-wrap').hidden = !done;
   $('report-version-compare').hidden = !done;
@@ -1384,7 +1411,7 @@ async function selectJob(id) {
   activeId=id;notice();clearCitationCheck();if(stream){stream.close();stream=null;}
   clearReportOutline();
   activeJob=null;reportEditorDirty=false;reportSectionChecklists=[];renderReportChecklists();reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;$('report-version-results').replaceChildren();["preview","result-meta","cancel","progress-panel","agent-trace","failure","report-editor","report-checklists","report-version-compare"].forEach(panel=>$(panel).hidden=true);
-  reviewCommentRequest++;reviewCommentsReportId=null;reviewComments=[];reviewCommentsProgress={};$('review-comments').hidden=true;$('export-review-comments-wrap').hidden=true;$('review-comment-list').replaceChildren();$('review-comment-status').textContent='';
+  reviewCommentRequest++;reviewCommentsReportId=null;reviewComments=[];reviewCommentsProgress={};$('review-comments').hidden=true;$('review-anchor-navigator').hidden=true;$('export-review-comments-wrap').hidden=true;$('review-comment-list').replaceChildren();$('review-comment-status').textContent='';
   $('export-toc-wrap').hidden = true;
   ["export-md","export-html","export-pptx","print","compare-active-edition"].forEach(button=>$(button).disabled=true);
   try {
@@ -1634,7 +1661,7 @@ function resetEditor() {
   selectionVersion++;
   batchVersion++;activeBatchId=null;compareVersion++;$('batch-panel').hidden=true;$('comparison').hidden=true;
   reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;
-  reviewCommentRequest++;reviewCommentsReportId=null;reviewComments=[];reviewCommentsProgress={};$('review-comments').hidden=true;$('export-review-comments-wrap').hidden=true;$('review-comment-list').replaceChildren();$('review-comment-status').textContent='';
+  reviewCommentRequest++;reviewCommentsReportId=null;reviewComments=[];reviewCommentsProgress={};$('review-comments').hidden=true;$('review-anchor-navigator').hidden=true;$('export-review-comments-wrap').hidden=true;$('review-comment-list').replaceChildren();$('review-comment-status').textContent='';
   $('export-toc-wrap').hidden = true;
   if(stream){stream.close();stream=null;}activeId=null;activeJob=null;reportEditorSourceId=null;reportEditorDirty=false;reportBrandDirty=false;reportBrandSelectionDirty=false;showReportBrandKit(null);sources=[];renderSources();notice();
   reportChartBlocks = []; reportSectionChecklists = []; reportChartBlockEditor.reset(); reportChartBlockEditor.setBlocks([]);

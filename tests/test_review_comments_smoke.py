@@ -1,6 +1,9 @@
 import time
+import re
+import unicodedata
 from io import BytesIO
 from pathlib import Path
+from urllib.parse import quote
 from uuid import uuid4
 from zipfile import ZipFile
 
@@ -11,6 +14,30 @@ from report_workbench_agent.chart_blocks import aggregate_csv
 
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "weekly-sales.csv"
+
+
+def _section_anchor_id(markdown, target):
+    occurrences = {}
+    for match in re.finditer(r"^#{1,6}\s+(.+?)\s*#*\s*$", markdown, re.MULTILINE):
+        label = match.group(1).strip()
+        normalized = unicodedata.normalize("NFKC", label).lower()
+        slug_parts = []
+        separated = False
+        for character in normalized:
+            if unicodedata.category(character)[0] in {"L", "N"}:
+                if separated and slug_parts:
+                    slug_parts.append("-")
+                slug_parts.append(character)
+                separated = False
+            else:
+                separated = True
+        slug = "".join(slug_parts) or quote(normalized, safe="-_.!~*'()")
+        occurrence = occurrences.get(slug, 0) + 1
+        occurrences[slug] = occurrence
+        if label == target:
+            suffix = f"-{occurrence}" if occurrence > 1 else ""
+            return f"section:heading:{slug}{suffix}"
+    raise AssertionError(f"报告中找不到章节：{target}")
 
 
 def _submit_example(client, workspace):
@@ -75,7 +102,7 @@ def test_review_comments_persist_resolve_and_export_appendix(tmp_path):
             headers=workspace,
             json={
                 "anchor_type": "section",
-                "anchor_id": section,
+                "anchor_id": _section_anchor_id(report["markdown"], section),
                 "anchor_label": section,
                 "body": "请复核该章节中的收入汇总。",
                 "author": "审阅人",
