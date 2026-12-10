@@ -435,9 +435,9 @@ function renderReusableBlocks() {
     const body = textNode('p', block.body.length > 240 ? `${block.body.slice(0, 240)}…` : block.body);
     info.append(heading, body);
     const actions = document.createElement('div'); actions.className = 'report-reusable-block-item-actions';
-    const insert = textNode('button', '插入', 'button primary'); insert.type = 'button'; insert.onclick = () => insertReusableBlock(block);
-    const edit = textNode('button', '编辑', 'button secondary'); edit.type = 'button'; edit.onclick = () => openReusableBlockForm(block);
-    const remove = textNode('button', '删除', 'button secondary'); remove.type = 'button'; remove.onclick = () => deleteReusableBlock(block);
+    const insert = textNode('button', '插入', 'button primary'); insert.type = 'button'; insert.setAttribute('aria-label', `插入片段“${block.name}”`); insert.onclick = () => insertReusableBlock(block);
+    const edit = textNode('button', '编辑', 'button secondary'); edit.type = 'button'; edit.setAttribute('aria-label', `编辑片段“${block.name}”`); edit.onclick = () => openReusableBlockForm(block);
+    const remove = textNode('button', '删除', 'button secondary'); remove.type = 'button'; remove.setAttribute('aria-label', `删除片段“${block.name}”`); remove.onclick = () => deleteReusableBlock(block);
     actions.append(insert, edit, remove); row.append(info, actions); list.append(row);
   }
 }
@@ -456,6 +456,7 @@ async function refreshReusableBlocks(query = $('reusable-block-search').value) {
   }
 }
 function openReusableBlockForm(block = null, body = '') {
+  if (reusableBlocksFormIsDirty() && !window.confirm('常用片段有未保存的修改。切换编辑项会放弃这些修改，是否继续？')) return;
   reusableBlocksEditingId = block?.id || null;
   reusableBlocksFormBaseline = block
     ? {id: block.id, name: block.name, category: block.category || '通用', body: block.body}

@@ -45,6 +45,9 @@ def create_report(page, title: str, source: str) -> str:
     page.locator("#title").fill(title)
     page.locator("#mode").select_option("rules")
     page.locator("#template").select_option("overview")
+    source_chips = page.locator("#sources .source-chip")
+    while source_chips.count():
+        source_chips.first.locator("button").click()
     page.locator("#files").set_input_files({
         "name": f"{title}合成资料.md",
         "mimeType": "text/markdown",
@@ -123,6 +126,33 @@ def run_browser(base_url: str, browser_path: str | None) -> dict:
             assert block["name"] == BLOCK_NAME and block["category"] == BLOCK_CATEGORY
             assert block["body"] == BLOCK_BODY
 
+            block_card = page.locator("#reusable-block-list .report-reusable-block-item").filter(
+                has_text=BLOCK_NAME,
+            )
+            expect(block_card).to_have_count(1)
+            block_card.get_by_role("button", name=f"编辑片段“{BLOCK_NAME}”").click()
+            expect(form).to_be_visible()
+            expect(page.locator("#reusable-block-name")).to_have_value(BLOCK_NAME)
+            dirty_body = BLOCK_BODY + " 临时未保存的修改。"
+            page.locator("#reusable-block-body").fill(dirty_body)
+            dialog_messages: list[str] = []
+
+            def dismiss_unsaved_changes(dialog) -> None:
+                dialog_messages.append(dialog.message)
+                dialog.dismiss()
+
+            page.once("dialog", dismiss_unsaved_changes)
+            page.locator("#reusable-block-new").click()
+            assert len(dialog_messages) == 1 and "未保存" in dialog_messages[0], dialog_messages
+            expect(form).to_be_visible()
+            expect(page.locator("#reusable-block-name")).to_have_value(BLOCK_NAME)
+            expect(page.locator("#reusable-block-category")).to_have_value(BLOCK_CATEGORY)
+            expect(page.locator("#reusable-block-body")).to_have_value(dirty_body)
+            page.locator("#reusable-block-form-cancel").click()
+            expect(form).to_be_hidden()
+            expect(block_card).to_contain_text(BLOCK_BODY)
+            assert dirty_body not in block_card.inner_text()
+
             second_id = create_report(
                 page, "片段插入目标报告", "本资料用于验证片段可以进入另一份报告的章节。",
             )
@@ -144,8 +174,8 @@ def run_browser(base_url: str, browser_path: str | None) -> dict:
             position = second_markdown.index(target)
             textarea.evaluate("(el, range) => el.setSelectionRange(range.start, range.end)",
                               {"start": position, "end": position + len(target)})
-            card.get_by_role("button", name="插入").click()
-            inserted = second_markdown.replace(target, BLOCK_BODY)
+            card.get_by_role("button", name=f"插入片段“{BLOCK_NAME}”").click()
+            inserted = second_markdown.replace(target, f"\n{BLOCK_BODY}", 1)
             expect(textarea).to_have_value(inserted)
             save_markdown(page, second_id, "插入公司介绍", inserted)
 
@@ -163,11 +193,19 @@ def run_browser(base_url: str, browser_path: str | None) -> dict:
             snapshot = read(f"/api/jobs/{second_id}/versions/{saved_version['id']}")
             assert snapshot["markdown"] == inserted
 
-            with page.expect_page() as preview_tab:
+            page.locator("#print").click()
+            expect(page.locator("#citation-check-results")).to_be_visible()
+            expect(page.locator("#citation-check-continue")).to_have_text("继续打印预览")
+            with page.expect_response(lambda response: response.request.method == "GET"
+                                      and response.url.endswith(f"/api/jobs/{second_id}/print-layout")
+                                      and response.ok):
+                page.locator("#citation-check-continue").click()
+            expect(page.locator("#print-layout-dialog")).to_be_visible()
+            with page.expect_popup() as preview_tab:
                 with page.expect_response(lambda response: response.request.method == "GET"
-                                          and f"/api/jobs/{second_id}/preview" in response.url
+                                          and f"/api/jobs/{second_id}/print-preview" in response.url
                                           and response.ok) as preview_response:
-                    page.locator("#print").click()
+                    page.locator("#print-layout-preview").click()
             preview = preview_tab.value
             expect(preview.locator("body")).to_contain_text(BLOCK_BODY)
             assert BLOCK_BODY in preview_response.value.text()
