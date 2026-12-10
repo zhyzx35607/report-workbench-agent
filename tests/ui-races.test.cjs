@@ -43,7 +43,14 @@ async function harness() {
       click() { downloads.push({ name: this.download, href: this.href }); },
     };
   }
-  function el(id) { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); }
+  function el(id) {
+    if (!elements.has(id)) {
+      const node = element();
+      if (id === 'include-toc') node.checked = true;
+      elements.set(id, node);
+    }
+    return elements.get(id);
+  }
   const response = body => ({ ok: true, json: async () => body, blob: async () => body });
   const context = {
     TextEncoder, URLSearchParams, Date, setTimeout: (callback, delay) => delay === 700 ? timers.push(callback) : callback(),
@@ -77,7 +84,8 @@ async function harness() {
   vm.runInContext(source, context);
   await settle(); // Complete the page's initial config/history load.
   function take(url) {
-    const index = pending.findIndex(item => item.url === url);
+    const index = pending.findIndex(item => item.url === url
+      || (!url.includes('?') && item.url.split('?')[0] === url));
     assert.notEqual(index, -1, `Expected an outstanding request for ${url}`);
     return pending.splice(index, 1)[0];
   }
@@ -232,6 +240,7 @@ test('late A response cannot replace B preview or change B export/print targets'
   const checkingExport = h.el('export-md').onclick();
   h.respond('/api/jobs/B/citation-check', citationsClear); await checkingExport;
   const download = h.el('citation-check-continue').onclick();
+  assert.match(h.requests.at(-1).url, /include_toc=true/);
   h.respond('/api/jobs/B/export/md', 'report B'); await download;
   assert.equal(h.downloads[0].name, '报告-B.md');
   const checkingPrint = h.el('print').onclick();
@@ -355,6 +364,7 @@ test('an export keeps its original filename when selection changes during downlo
   const checking = h.el('export-md').onclick();
   h.respond('/api/jobs/A/citation-check', citationsClear); await checking;
   const downloading = h.el('citation-check-continue').onclick();
+  assert.match(h.requests.at(-1).url, /include_toc=true/);
   const exportRequest = h.take('/api/jobs/A/export/md');
   const b = h.run("selectJob('B')"); h.respond('/api/jobs/B', report('B')); await b;
   exportRequest.resolve(h.response('report A')); await downloading;

@@ -381,7 +381,7 @@ async function applyBrandKitToReport() {
     if (owner !== workspace || activeId !== id) return;
     reportBrandDirty = false;
     renderJob(updated);
-    $('preview').src = `/api/jobs/${encodeURIComponent(id)}/preview?workspace=${encodeURIComponent(workspace)}&revision=${Date.now()}`;
+    $('preview').src = `/api/jobs/${encodeURIComponent(id)}/preview?workspace=${encodeURIComponent(workspace)}${includeTocQuery('&')}&revision=${Date.now()}`;
     $('report-brand-kit-status').textContent = '团队样式已套用，可逐项修改后保存';
   } catch (error) {
     if (owner === workspace && activeId === id) $('report-brand-kit-status').textContent = error.message;
@@ -398,7 +398,7 @@ async function saveReportBrandKit() {
     if (owner !== workspace || activeId !== id) return;
     reportBrandDirty = false;
     renderJob(updated);
-    $('preview').src = `/api/jobs/${encodeURIComponent(id)}/preview?workspace=${encodeURIComponent(workspace)}&revision=${Date.now()}`;
+    $('preview').src = `/api/jobs/${encodeURIComponent(id)}/preview?workspace=${encodeURIComponent(workspace)}${includeTocQuery('&')}&revision=${Date.now()}`;
     $('report-brand-kit-status').textContent = '报告封面与页脚已保存';
   } catch (error) {
     if (owner === workspace && activeId === id) $('report-brand-kit-status').textContent = error.message;
@@ -755,6 +755,9 @@ function reviewCommentsExportEnabled() {
 }
 function reviewCommentsQuery(separator) {
   return reviewCommentsExportEnabled() ? `${separator}include_review_comments=true` : '';
+}
+function includeTocQuery(separator) {
+  return `${separator}include_toc=${$('include-toc').checked}`;
 }
 function renderReviewComments() {
   const list = $('review-comment-list');
@@ -1249,6 +1252,7 @@ function renderJob(job) {
   $('report-checklists').hidden = !done;
   $('review-comments').hidden = !done;
   $('export-review-comments-wrap').hidden = !done;
+  $('export-toc-wrap').hidden = !done;
   $('report-version-compare').hidden = !done;
   renderDocxImportSummary(job);
   $('save-report-template').disabled = !done;
@@ -1269,7 +1273,7 @@ function renderJob(job) {
   $("failure").hidden=done||running;$("failure").textContent=job.status==="cancelled"?"任务已取消，没有保存不完整报告。":job.error||"";
   ["export-md","export-html","export-pptx","print","compare-active-edition"].forEach(id=>$(id).disabled=!done);
   $("preview").hidden=!done;
-  if(done) { const url=`/api/jobs/${job.id}/preview?workspace=${encodeURIComponent(workspace)}`;if($("preview").getAttribute("src")!==url) $("preview").src=url; }
+  if(done) { const url=`/api/jobs/${job.id}/preview?workspace=${encodeURIComponent(workspace)}${includeTocQuery('&')}`;if($("preview").getAttribute("src")!==url) $("preview").src=url; }
   if (done && reportVersionsReportId !== job.id) loadReportVersions(job.id);
 }
 function watchJob(id) {
@@ -1292,6 +1296,7 @@ async function selectJob(id) {
   activeId=id;notice();clearCitationCheck();if(stream){stream.close();stream=null;}
   activeJob=null;reportEditorDirty=false;reportSectionChecklists=[];renderReportChecklists();reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;$('report-version-results').replaceChildren();["preview","result-meta","cancel","progress-panel","agent-trace","failure","report-editor","report-checklists","report-version-compare"].forEach(panel=>$(panel).hidden=true);
   reviewCommentRequest++;reviewCommentsReportId=null;reviewComments=[];reviewCommentsProgress={};$('review-comments').hidden=true;$('export-review-comments-wrap').hidden=true;$('review-comment-list').replaceChildren();$('review-comment-status').textContent='';
+  $('export-toc-wrap').hidden = true;
   ["export-md","export-html","export-pptx","print","compare-active-edition"].forEach(button=>$(button).disabled=true);
   try {
     const job=await(await api(`/api/jobs/${id}`)).json();
@@ -1326,7 +1331,7 @@ async function download(format) {
   if(activeJob?.id!==activeId || activeJob?.status!=="completed")return;
   const id=activeId, requestedWorkspace=workspace;
   try {
-    const response=await api(`/api/jobs/${id}/export/${format}${reviewCommentsQuery('?')}`), blob=await response.blob();
+    const response=await api(`/api/jobs/${id}/export/${format}${includeTocQuery('?')}${reviewCommentsQuery('&')}`), blob=await response.blob();
     if(workspace!==requestedWorkspace)return;
     const url=URL.createObjectURL(blob), link=document.createElement("a");link.href=url;link.download=`报告-${id.slice(0,8)}.${format}`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }catch(e){if(workspace===requestedWorkspace)notice(e.message);}
@@ -1504,21 +1509,27 @@ $('presentation-download').onclick = () => {
     filters: $('presentation-filters').value,
     deck_title: $('presentation-title').value.trim(),
     include_review_comments: reviewCommentsExportEnabled(),
+    include_toc: $('include-toc').checked,
   };
   $('presentation-dialog').close();
   checkBeforeAction('导出演示文稿', () => exportPresentation(id, owner, version, payload));
 };
 $('print').onclick = () => checkBeforeAction('打印预览', () => {
   if (activeJob?.id === activeId && activeJob?.status === 'completed') {
-    window.open(`/api/jobs/${encodeURIComponent(activeId)}/preview?workspace=${encodeURIComponent(workspace)}${reviewCommentsQuery('&')}`, '_blank', 'noopener,noreferrer');
+    window.open(`/api/jobs/${encodeURIComponent(activeId)}/preview?workspace=${encodeURIComponent(workspace)}${includeTocQuery('&')}${reviewCommentsQuery('&')}`, '_blank', 'noopener,noreferrer');
   }
 });
+$('include-toc').onchange = () => {
+  if (activeJob?.id !== activeId || activeJob?.status !== 'completed') return;
+  $('preview').src = `/api/jobs/${encodeURIComponent(activeId)}/preview?workspace=${encodeURIComponent(workspace)}${includeTocQuery('&')}&revision=${Date.now()}`;
+};
 function resetEditor() {
   clearCitationCheck();
   selectionVersion++;
   batchVersion++;activeBatchId=null;compareVersion++;$('batch-panel').hidden=true;$('comparison').hidden=true;
   reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;
   reviewCommentRequest++;reviewCommentsReportId=null;reviewComments=[];reviewCommentsProgress={};$('review-comments').hidden=true;$('export-review-comments-wrap').hidden=true;$('review-comment-list').replaceChildren();$('review-comment-status').textContent='';
+  $('export-toc-wrap').hidden = true;
   if(stream){stream.close();stream=null;}activeId=null;activeJob=null;reportEditorSourceId=null;reportEditorDirty=false;reportBrandDirty=false;showReportBrandKit(null);sources=[];renderSources();notice();
   reportChartBlocks = []; reportSectionChecklists = []; reportChartBlockEditor.reset(); reportChartBlockEditor.setBlocks([]);
   renderReportChecklists();
@@ -3470,7 +3481,7 @@ $('save-report-edits').onclick = async () => {
     renderJob(updated);
     refreshReviewCommentAnchors();
     $('report-editor-status').textContent = '报告已保存。';
-    $('preview').src = `/api/jobs/${encodeURIComponent(id)}/preview?workspace=${encodeURIComponent(workspace)}&revision=${Date.now()}`;
+    $('preview').src = `/api/jobs/${encodeURIComponent(id)}/preview?workspace=${encodeURIComponent(workspace)}${includeTocQuery('&')}&revision=${Date.now()}`;
     $('report-version-name').value = '';
     $('report-version-left').value = '';
     $('report-version-right').value = '';

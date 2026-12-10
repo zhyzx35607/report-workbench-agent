@@ -58,6 +58,7 @@ from report_workbench_agent.section_checklists.core import (
     normalize_section_checklists,
     section_checklists_markdown,
 )
+from report_workbench_agent.table_of_contents import markdown_with_toc, render_markdown
 
 from . import agent, engine
 from .charts import chart_specs, compare_reports, render_charts, render_svg
@@ -104,6 +105,7 @@ class PresentationExport(BaseModel):
     slide_order: list[str] = Field(default_factory=list, max_length=164)
     include_title: bool = True
     include_findings: bool = True
+    include_toc: bool = False
     include_review_comments: bool = False
     filters: str = Field(default="", max_length=2000)
     deck_title: str | None = Field(default=None, max_length=200)
@@ -436,9 +438,9 @@ def normalize_workspace(value: str | None) -> str:
 def export_html(
     markdown: str, title: str, evidence: list[dict] | None = None,
     chart_blocks: list[dict] | None = None, appendix_markdown: str = "",
-    brand_kit: dict | None = None,
+    brand_kit: dict | None = None, include_toc: bool = False,
 ) -> str:
-    rendered = MarkdownIt("commonmark", {"html": False, "linkify": False}).enable("table").render(markdown)
+    rendered = render_markdown(markdown, include_toc=include_toc)
     rendered_appendix = MarkdownIt("commonmark", {"html": False, "linkify": False}).enable("table").render(appendix_markdown) if appendix_markdown else ""
     branding = brand_kit_markup(brand_kit, title) if brand_kit else None
     brand_css = f"{branding['css']}" if branding else ""
@@ -446,7 +448,7 @@ def export_html(
     footer = branding["footer_html"] if branding else ""
     return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:">
-<title>{html.escape(title)}</title><style>body{{font-family:system-ui,sans-serif;max-width:960px;margin:48px auto;padding:0 24px;color:#172a35;line-height:1.75}}table{{border-collapse:collapse;width:100%;font-size:.88rem;display:block;overflow:auto}}td,th{{padding:8px 12px;border:1px solid #ccd8dc;text-align:left}}th{{background:#eef5f5}}pre{{white-space:pre-wrap}}code{{overflow-wrap:anywhere}}blockquote{{border-left:3px solid #2e8b85;padding-left:18px;color:#475d67}}.data-chart,.report-chart-block{{margin:20px 0;border:1px solid #dce6e1;padding:16px;border-radius:10px;break-inside:avoid}}.data-chart svg,.report-chart-block svg{{width:100%;height:auto}}figcaption{{font-size:12px;color:#61756c}}@media print{{body{{margin:0;max-width:none}}table{{font-size:9pt}}}}{brand_css}</style><body>{cover}<article>{render_charts(evidence or [])}{rendered}{chart_blocks_html(chart_blocks)}{rendered_appendix}</article>{footer}</body></html>"""
+<title>{html.escape(title)}</title><style>body{{font-family:system-ui,sans-serif;max-width:960px;margin:48px auto;padding:0 24px;color:#172a35;line-height:1.75}}table{{border-collapse:collapse;width:100%;font-size:.88rem;display:block;overflow:auto}}td,th{{padding:8px 12px;border:1px solid #ccd8dc;text-align:left}}th{{background:#eef5f5}}pre{{white-space:pre-wrap}}code{{overflow-wrap:anywhere}}blockquote{{border-left:3px solid #2e8b85;padding-left:18px;color:#475d67}}.report-toc{{margin:0 0 2rem;padding:16px 20px;border:1px solid #dce6e1;border-radius:10px;background:#f6faf8}}.report-toc::before{{content:'目录';display:block;font-weight:700}}.report-toc ol{{margin:.55rem 0 0;padding-left:1.3rem}}.report-toc li{{margin:.2rem 0}}.report-toc-level-2{{margin-left:1.2rem}}.report-toc-level-3{{margin-left:2.4rem}}.report-toc a{{color:#176a61;text-decoration:underline;text-underline-offset:2px}}.data-chart,.report-chart-block{{margin:20px 0;border:1px solid #dce6e1;padding:16px;border-radius:10px;break-inside:avoid}}.data-chart svg,.report-chart-block svg{{width:100%;height:auto}}figcaption{{font-size:12px;color:#61756c}}@media print{{body{{margin:0;max-width:none}}table{{font-size:9pt}}}}{brand_css}</style><body>{cover}<article>{render_charts(evidence or [])}{rendered}{chart_blocks_html(chart_blocks)}{rendered_appendix}</article>{footer}</body></html>"""
 
 
 def inline_report_resources(markdown: str, report_id: str, workspace: str, resources: list[dict]) -> str:
@@ -2062,6 +2064,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             markdown,
             deck_title, job["evidence"],
             sections=ordered_sections, charts=ordered_charts,
+            include_toc=body.include_toc,
             notes={
                 "report_dates": {"created": report_date}, "filters": body.filters,
                 "sources": sources, "slide_order": order,
@@ -2160,7 +2163,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.get("/api/jobs/{job_id}/export/{format}")
     def export(
-        job_id: str, format: str, include_review_comments: bool = Query(default=False),
+        job_id: str, format: str, include_toc: bool = Query(default=False),
+        include_review_comments: bool = Query(default=False),
         x_workspace_id: str | None = Header(default=None),
     ):
         workspace = normalize_workspace(x_workspace_id)
@@ -2179,11 +2183,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             if appendix:
                 markdown = "\n\n".join(part for part in (markdown, appendix) if part)
         if format == "md":
+            markdown = markdown_with_toc(markdown, include_toc=include_toc)
             return Response(markdown, media_type="text/markdown; charset=utf-8", headers=headers)
         if format == "pptx":
             content = export_pptx(markdown, job['title'], job['evidence'],
                                   charts=chart_blocks_for_presentation(job.get('chart_blocks', [])),
-                                  brand_kit=job.get('brand_kit'))
+                                  brand_kit=job.get('brand_kit'), include_toc=include_toc)
             return Response(content, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation", headers=headers)
         resources = app.state.store.report_resources(job_id, workspace)
         markdown_with_images = inline_report_resources(job['markdown'], job_id, workspace, resources)
@@ -2193,12 +2198,13 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         appendix = "\n\n".join(part for part in appendix_parts if part)
         return HTMLResponse(export_html(
             markdown_with_images, job['title'], job['evidence'], job.get('chart_blocks', []), appendix,
-            job.get('brand_kit'),
+            job.get('brand_kit'), include_toc,
         ), headers=headers)
 
     @app.get("/api/jobs/{job_id}/preview")
     def preview(
-        job_id: str, workspace: str = Query(...), include_review_comments: bool = Query(default=False),
+        job_id: str, workspace: str = Query(...), include_toc: bool = Query(default=False),
+        include_review_comments: bool = Query(default=False),
     ):
         workspace_id = normalize_workspace(workspace)
         job = owned(job_id, workspace_id)
@@ -2212,7 +2218,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         appendix = "\n\n".join(part for part in appendix_parts if part)
         return HTMLResponse(export_html(
             markdown, job['title'], job['evidence'], job.get('chart_blocks', []), appendix,
-            job.get('brand_kit'),
+            job.get('brand_kit'), include_toc,
         ))
 
     @app.get("/")

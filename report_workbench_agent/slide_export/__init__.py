@@ -624,6 +624,24 @@ def _add_findings_slide(
     return slide
 
 
+def _add_table_of_contents_slide(
+    prs: Presentation,
+    entries: list[tuple[str, str]],
+    sources: list[str],
+    page: int,
+    brand_kit: dict | None = None,
+):
+    slide = _new_slide(prs, "章节目录", sources, page, brand_kit)
+    links = []
+    for index, (title, _) in enumerate(entries):
+        link = _add_text(
+            slide, f"›  {title}", 1.0, 1.77 + index * 0.3, 11.1, 0.27,
+            size=14, color=_brand_color(brand_kit, "primary_color", TEAL),
+        )
+        links.append(link)
+    return slide, links
+
+
 def _logo_bytes(brand_kit: dict) -> bytes:
     data_url = brand_kit["logo_data_url"]
     media_type, encoded = data_url.split(";base64,", 1)
@@ -772,6 +790,7 @@ def export_pptx(
     notes: dict | None = None,
     layout: str = "standard",
     brand_kit: dict | None = None,
+    include_toc: bool = False,
 ) -> bytes:
     """Build an editable deck from report sections and selected evidence charts."""
     if layout not in {"standard", "compact", "table"}:
@@ -822,6 +841,9 @@ def export_pptx(
     for key in (*section_by_order, *chart_by_order):
         if key not in order:
             order.append(key)
+    if include_toc and section_by_order:
+        toc_position = 1 if "title" in order else 0
+        order.insert(toc_position, "toc")
     prs = Presentation()
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
@@ -829,11 +851,26 @@ def export_pptx(
     prs.core_properties.subject = "Editable report presentation"
 
     page = 2
+    section_targets = {}
+    toc_links = []
     for item in order:
         if item == "title":
             _add_title_slide(
                 prs, sources, speaker_notes, title_slide_title, brand_kit
             )
+        elif item == "toc":
+            section_items = [
+                (section_by_order[key][1], key)
+                for key in order
+                if key in section_by_order
+            ]
+            for start in range(0, len(section_items), 16):
+                entries = section_items[start:start + 16]
+                toc_slide, links = _add_table_of_contents_slide(
+                    prs, entries, sources, page, brand_kit
+                )
+                toc_links.extend(zip(links, (key for _, key in entries)))
+                page += 1
         elif item == "findings":
             _add_findings_slide(
                 prs,
@@ -847,6 +884,7 @@ def export_pptx(
             page += 1
         elif item in section_by_order:
             section, slide_title, section_layout = section_by_order[item]
+            section_targets[item] = len(prs.slides)
             page = _render_section(
                 prs,
                 section,
@@ -862,6 +900,9 @@ def export_pptx(
                 prs, chart_by_order[item], page, sources, speaker_notes, brand_kit
             )
             page += 1
+
+    for link, section_key in toc_links:
+        link.click_action.target_slide = prs.slides[section_targets[section_key]]
 
     output = io.BytesIO()
     prs.save(output)
