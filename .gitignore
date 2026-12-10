@@ -12,5 +12,6 @@ artifacts/
 node_modules/
 .env.*
 .http-smoke-data/
+.smoke-data-outline/
 .smoke-report-checklist-data/
 .tmp/
