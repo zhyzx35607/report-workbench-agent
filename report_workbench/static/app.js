@@ -1151,17 +1151,6 @@ function reportVersionSectionKeys(markdown) {
 function normalizeReportVersionPair() {
   const leftId = $('report-version-left').value, rightId = $('report-version-right').value;
   if (!leftId || !rightId || leftId === rightId) return null;
-  const order = new Map(reportVersions.map((version, index) => [version.id, index]));
-  const timestamp = id => {
-    const version = reportVersions.find(candidate => candidate.id === id);
-    const value = new Date(version?.saved_at || '').getTime();
-    return Number.isFinite(value) ? value : 0;
-  };
-  if (timestamp(leftId) > timestamp(rightId)
-      || (timestamp(leftId) === timestamp(rightId) && (order.get(leftId) ?? 0) > (order.get(rightId) ?? 0))) {
-    $('report-version-left').value = rightId;
-    $('report-version-right').value = leftId;
-  }
   return {left: $('report-version-left').value, right: $('report-version-right').value};
 }
 async function loadReportVersionDetails(reportId, versionId) {
@@ -1183,12 +1172,12 @@ async function updateReportVersionSections() {
   const request = ++reportVersionSectionsRequest;
   const reportId = activeId, owner = workspace;
   const pair = normalizeReportVersionPair();
-  select.replaceChildren(textNode('option', pair ? '正在读取章节…' : '先选择两个版本'));
-  select.options[0].value = '';
+  const placeholder = textNode('option', pair ? '正在读取章节…' : '先选择两个版本');
+  placeholder.value = '';
+  select.replaceChildren(placeholder);
   select.disabled = true;
   updateReportVersionControls();
   if (!pair || !reportId) return;
-  $('report-version-status').textContent = '正在读取所选版本的章节…';
   try {
     const [left, right] = await Promise.all([
       loadReportVersionDetails(reportId, pair.left),

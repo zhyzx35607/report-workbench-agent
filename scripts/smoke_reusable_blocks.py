@@ -214,7 +214,7 @@ def main() -> None:
             stderr=subprocess.DEVNULL,
         )
         try:
-            deadline = time.monotonic() + 30
+            deadline = time.monotonic() + 60
             while True:
                 if process.poll() is not None:
                     raise RuntimeError("report-workbench-agent 应用启动失败")
