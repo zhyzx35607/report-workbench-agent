@@ -253,6 +253,11 @@
     <details id="agent-trace" hidden open><summary>智能体执行步骤 <small>仅动作与结果摘要，不保存隐藏思维</small></summary><button id="export-trace" class="button secondary">导出公开轨迹 JSON</button><ol id="trace-list"></ol></details>
     <div id="result-empty"><span>▧</span><h3>你的第一份报告，从一份资料开始</h3><p>完成后，你会看到输入来源、统计证据、生成方式与完整报告。</p></div>
     <div id="result-meta" hidden></div>
+    <section id="report-outline" class="report-outline" hidden aria-labelledby="report-outline-title">
+      <div class="report-outline-heading"><div><h3 id="report-outline-title">章节大纲</h3><p>点击章节标题可跳转到报告正文。</p></div><div class="report-outline-exports"><button id="outline-export-md" class="button secondary" type="button" disabled>↓ Markdown 大纲</button><button id="outline-export-txt" class="button secondary" type="button" disabled>↓ 纯文本大纲</button></div></div>
+      <p id="report-outline-status" class="report-outline-status" role="status" aria-live="polite"></p>
+      <ol id="report-outline-list" class="report-outline-list"></ol>
+    </section>
     <section id="docx-import-summary" class="docx-import-summary" hidden aria-live="polite"></section>
     <details id="report-editor" class="report-editor" hidden>
       <summary>编辑报告 Markdown</summary>

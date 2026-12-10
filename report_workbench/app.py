@@ -58,6 +58,11 @@ from report_workbench_agent.section_checklists.core import (
     normalize_section_checklists,
     section_checklists_markdown,
 )
+from report_workbench_agent.outline_export import (
+    extract_outline,
+    render_outline_markdown,
+    render_outline_text,
+)
 from report_workbench_agent.table_of_contents import markdown_with_toc, render_markdown
 
 from . import agent, engine
@@ -2228,6 +2233,32 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             markdown_with_images, job['title'], job['evidence'], job.get('chart_blocks', []), appendix,
             job.get('brand_kit'), include_toc,
         ), headers=headers)
+
+    @app.get("/api/jobs/{job_id}/outline")
+    def report_outline(job_id: str, x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        job = owned(job_id, workspace)
+        if job["status"] != "completed":
+            raise HTTPException(409, "只有完成的报告可以预览章节大纲")
+        return {"title": job["title"], "sections": extract_outline(job["markdown"])}
+
+    @app.get("/api/jobs/{job_id}/outline/export/{format}")
+    def export_report_outline(
+        job_id: str, format: Literal["md", "txt"],
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        workspace = normalize_workspace(x_workspace_id)
+        job = owned(job_id, workspace)
+        if job["status"] != "completed":
+            raise HTTPException(409, "只有完成的报告可以导出章节大纲")
+        renderers = {"md": render_outline_markdown, "txt": render_outline_text}
+        content = renderers[format](job["markdown"])
+        headers = {
+            "Content-Disposition": f'attachment; filename="report-outline-{job_id[:8]}.{format}"',
+            "X-Content-Type-Options": "nosniff",
+        }
+        media_type = "text/markdown; charset=utf-8" if format == "md" else "text/plain; charset=utf-8"
+        return Response(content, media_type=media_type, headers=headers)
 
     @app.get("/api/jobs/{job_id}/preview")
     def preview(

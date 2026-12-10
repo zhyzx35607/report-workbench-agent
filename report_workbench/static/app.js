@@ -7,6 +7,7 @@ let reportEditorSourceId = null, reportEditorDirty = false;
 let reportChartBlocks = [], reportChartBlockEditor = null, reportSectionChecklists = [];
 let reportVersionsReportId = null, reportVersions = [], reportVersionsRequest = 0, reportCompareRequest = 0;
 let reviewCommentsReportId = null, reviewComments = [], reviewCommentsProgress = {}, reviewCommentRequest = 0;
+let reportOutlineReportId = null, reportOutlineRequest = 0;
 let selectionVersion = 0, historyVersion = 0;
 let activeBatchId = null, batchVersion = 0, batchHistoryVersion = 0, compareVersion = 0;
 let editionCompareVersion = 0, editionComparisonState = null, editionSectionMatches = {};
@@ -1268,6 +1269,7 @@ function renderJob(job) {
   refreshReportChecklistSections();
   renderReportChecklists();
   if (done) {
+    if (reportOutlineReportId !== job.id) loadReportOutline(job.id);
     refreshReviewCommentAnchors();
     if (reviewCommentsReportId !== job.id) loadReviewComments(job.id);
   }
@@ -1278,6 +1280,86 @@ function renderJob(job) {
   $("preview").hidden=!done;
   if(done) { const url=`/api/jobs/${job.id}/preview?workspace=${encodeURIComponent(workspace)}${includeTocQuery('&')}`;if($("preview").getAttribute("src")!==url) $("preview").src=url; }
   if (done && reportVersionsReportId !== job.id) loadReportVersions(job.id);
+}
+function clearReportOutline() {
+  reportOutlineRequest++;
+  reportOutlineReportId = null;
+  $('report-outline').hidden = true;
+  $('report-outline-status').textContent = '';
+  $('report-outline-list').replaceChildren();
+  $('outline-export-md').disabled = true;
+  $('outline-export-txt').disabled = true;
+}
+function renderReportOutline(sections) {
+  const list = $('report-outline-list');
+  list.replaceChildren();
+  const validSections = Array.isArray(sections) ? sections.filter(section => String(section?.title || '').trim()) : [];
+  if (!validSections.length) return false;
+
+  const baseLevel = Math.min(...validSections.map(section => Math.max(1, Number(section.level) || 1)));
+  const lists = [list];
+  const lastItems = [];
+  let previousLevel = 1;
+  for (const section of validSections) {
+    const rawLevel = Math.max(1, Number(section.level) || baseLevel);
+    const level = Math.min(Math.max(1, rawLevel - baseLevel + 1), previousLevel + 1);
+    while (lists.length > level) lists.pop();
+    while (lists.length < level) {
+      const parent = lastItems[lists.length - 1];
+      if (!parent) break;
+      const nested = document.createElement('ol');
+      parent.append(nested);
+      lists.push(nested);
+    }
+    const item = document.createElement('li');
+    item.className = `report-outline-level-${Math.min(6, rawLevel)}`;
+    const title = String(section.title).trim();
+    const anchor = String(section.anchor || '').trim();
+    if (anchor) {
+      const link = textNode('a', title, 'report-outline-link');
+      link.href = `#${encodeURIComponent(anchor)}`;
+      link.onclick = event => {
+        event.preventDefault();
+        const frame = $('preview');
+        if (!frame.hidden && activeJob?.id === activeId) {
+          const target = new URL(frame.src, window.location.href);
+          target.hash = anchor;
+          frame.src = target.href;
+          frame.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      };
+      item.append(link);
+    } else {
+      item.append(textNode('span', title));
+    }
+    lists[Math.min(level - 1, lists.length - 1)].append(item);
+    lastItems[level - 1] = item;
+    lastItems.length = level;
+    previousLevel = level;
+  }
+  return true;
+}
+async function loadReportOutline(id, force = false) {
+  if (!force && reportOutlineReportId === id) return;
+  const request = ++reportOutlineRequest, owner = workspace;
+  reportOutlineReportId = id;
+  $('report-outline').hidden = false;
+  $('report-outline-status').textContent = '正在读取章节大纲…';
+  $('report-outline-list').replaceChildren();
+  $('outline-export-md').disabled = true;
+  $('outline-export-txt').disabled = true;
+  const current = () => request === reportOutlineRequest && reportOutlineReportId === id && activeId === id && owner === workspace;
+  try {
+    const data = await (await api(`/api/jobs/${encodeURIComponent(id)}/outline`)).json();
+    if (!current()) return;
+    const hasSections = renderReportOutline(data.sections);
+    $('report-outline-status').textContent = hasSections ? `${data.sections.length} 个章节` : '报告暂无可导出的章节大纲。';
+    $('outline-export-md').disabled = !hasSections;
+    $('outline-export-txt').disabled = !hasSections;
+  } catch (error) {
+    if (!current()) return;
+    $('report-outline-status').textContent = `大纲读取失败：${error.message}`;
+  }
 }
 function watchJob(id) {
   if(stream) stream.close();
@@ -1300,6 +1382,7 @@ async function selectJob(id) {
   const version = ++selectionVersion, requestedWorkspace = workspace;
   const current = () => version === selectionVersion && activeId === id && requestedWorkspace === workspace;
   activeId=id;notice();clearCitationCheck();if(stream){stream.close();stream=null;}
+  clearReportOutline();
   activeJob=null;reportEditorDirty=false;reportSectionChecklists=[];renderReportChecklists();reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;$('report-version-results').replaceChildren();["preview","result-meta","cancel","progress-panel","agent-trace","failure","report-editor","report-checklists","report-version-compare"].forEach(panel=>$(panel).hidden=true);
   reviewCommentRequest++;reviewCommentsReportId=null;reviewComments=[];reviewCommentsProgress={};$('review-comments').hidden=true;$('export-review-comments-wrap').hidden=true;$('review-comment-list').replaceChildren();$('review-comment-status').textContent='';
   $('export-toc-wrap').hidden = true;
@@ -1344,6 +1427,22 @@ async function download(format) {
 }
 $("export-md").onclick=()=>checkBeforeAction('导出 Markdown', () => download('md'));
 $("export-html").onclick=()=>checkBeforeAction('导出 HTML', () => download('html'));
+async function downloadOutline(format) {
+  if (activeJob?.id !== activeId || activeJob?.status !== 'completed') return;
+  const id = activeId, owner = workspace;
+  try {
+    const response = await api(`/api/jobs/${encodeURIComponent(id)}/outline/export/${format}`);
+    const blob = await response.blob();
+    if (owner !== workspace || activeId !== id) return;
+    const url = URL.createObjectURL(blob), link = document.createElement('a');
+    link.href = url; link.download = `大纲-${id.slice(0, 8)}.${format}`; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) {
+    if (owner === workspace && activeId === id) notice(error.message);
+  }
+}
+$('outline-export-md').onclick = () => downloadOutline('md');
+$('outline-export-txt').onclick = () => downloadOutline('txt');
 function presentationItem(kind, id, title, checked = true) {
   const item = document.createElement('li');
   item.className = 'presentation-item'; item.dataset.kind = kind;
@@ -1531,6 +1630,7 @@ $('include-toc').onchange = () => {
 };
 function resetEditor() {
   clearCitationCheck();
+  clearReportOutline();
   selectionVersion++;
   batchVersion++;activeBatchId=null;compareVersion++;$('batch-panel').hidden=true;$('comparison').hidden=true;
   reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;
@@ -3485,6 +3585,7 @@ $('save-report-edits').onclick = async () => {
     if (owner !== workspace || activeId !== id) return;
     reportEditorDirty = false;
     renderJob(updated);
+    loadReportOutline(id, true);
     refreshReviewCommentAnchors();
     $('report-editor-status').textContent = '报告已保存。';
     $('preview').src = `/api/jobs/${encodeURIComponent(id)}/preview?workspace=${encodeURIComponent(workspace)}${includeTocQuery('&')}&revision=${Date.now()}`;
