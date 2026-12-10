@@ -158,7 +158,7 @@ def test_multisection_report_toc_can_be_toggled_and_links_to_headings(tmp_path):
         extracted_ids = [str(heading["anchor"]) for heading in extracted]
         assert not without_toc.toc_targets
         assert without_toc.heading_ids == ["季度运营报告", *extracted_ids]
-        assert extracted_ids[-3:] == ["a", "a-2", "a-2-2"]
+        assert extracted_ids[-4:] == ["a", "a-2", "a-2-2", "目录"]
         assert len(extracted_ids) == len(set(extracted_ids))
 
         preview_with_toc = client.get(

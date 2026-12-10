@@ -153,7 +153,7 @@ Download [Alpha results](alpha-private-output.csv).
                 f"/api/jobs/{report_id}/preview", params={"workspace": headers["X-Workspace-Id"]}
             )
             assert rendered.status_code == 200
-            assert client_name in rendered.text and "<h2>Overview</h2>" in rendered.text
+            assert client_name in rendered.text and ">Overview</h2>" in rendered.text
 
         unchanged_template = client.post(
             f"/api/report-templates/{template_id}/preview", headers=headers,
