@@ -13,7 +13,7 @@ let editionCompareVersion = 0, editionComparisonState = null, editionSectionMatc
 let presentationReport = null, presentationRequestVersion = 0;
 let citationCheckVersion = 0, citationPendingAction = null, citationCheckMarkdown = null;
 let brandKits = [], activeBrandKitId = null, brandKitLogoDataUrl = '', reportBrandLogoDataUrl = '';
-let brandKitPreviewUrl = null, brandKitRequestVersion = 0, reportBrandDirty = false;
+let brandKitPreviewUrl = null, brandKitRequestVersion = 0, reportBrandDirty = false, reportBrandSelectionDirty = false;
 const templateNames = {study:'学习复盘', comparison:'数据对比', overview:'资料综述'};
 const statusNames = {queued:"等待中", running:"生成中", completed:"已完成", failed:"失败", cancelled:"已取消"};
 const modeNames = {rules:"规则模式", model:"直接模型解读", agent:"报告智能体"};
@@ -279,6 +279,7 @@ function showReportBrandKit(kit) {
   $('report-brand-logo-name').textContent = reportBrandLogoDataUrl ? '已保存标识图片' : '未选择图片';
   $('report-brand-kit-select').value = kit?.id && brandKits.some(value => value.id === kit.id) ? kit.id : '';
   reportBrandDirty = false;
+  reportBrandSelectionDirty = false;
   $('report-brand-kit-status').textContent = '';
 }
 function markReportBrandDirty() {
@@ -373,6 +374,7 @@ async function applyBrandKitToReport() {
     $('report-brand-kit-status').textContent = '请先选择已保存的团队样式';
     return;
   }
+  if (reportBrandDirty && !window.confirm('这份报告的封面或页脚有未保存修改。套用团队样式会覆盖这些内容，仍要继续吗？')) return;
   $('report-brand-kit-status').textContent = '正在套用…';
   try {
     const updated = await (await api(`/api/jobs/${encodeURIComponent(id)}/brand-kit`, {
@@ -380,6 +382,7 @@ async function applyBrandKitToReport() {
     })).json();
     if (owner !== workspace || activeId !== id) return;
     reportBrandDirty = false;
+    reportBrandSelectionDirty = false;
     renderJob(updated);
     $('preview').src = `/api/jobs/${encodeURIComponent(id)}/preview?workspace=${encodeURIComponent(workspace)}${includeTocQuery('&')}&revision=${Date.now()}`;
     $('report-brand-kit-status').textContent = '团队样式已套用，可逐项修改后保存';
@@ -1241,7 +1244,7 @@ function renderJob(job) {
   }
   activeJob=job;
   const running=["queued","running"].includes(job.status), done=job.status==="completed";
-  if (!reportBrandDirty) showReportBrandKit(job.brand_kit || null);
+  if (!reportBrandDirty && !reportBrandSelectionDirty) showReportBrandKit(job.brand_kit || null);
   $('report-brand-kit-apply').disabled = !done || !$('report-brand-kit-select').value;
   $('report-brand-kit-save').disabled = !done || !reportBrandDirty;
   $("progress-panel").hidden=false;$("progress").value=job.progress;$("stage").textContent=job.stage;$("cancel").hidden=!running;
@@ -1290,7 +1293,10 @@ function watchJob(id) {
   connection.onerror=()=>{if(!current())return;connection.close();stream=null;notice("进度连接已断开。可以刷新历史查看任务状态。");};
 }
 async function selectJob(id) {
-  if (activeJob?.id === activeId && (reportEditorDirty || reportBrandDirty) && !window.confirm('报告有未保存的内容或封面页脚编辑，切换报告将丢弃这些更改。仍要切换吗？')) return;
+  if (activeJob?.id === activeId && (reportEditorDirty || reportBrandDirty || reportBrandSelectionDirty) && !window.confirm('报告有未保存的内容或封面页脚编辑，切换报告将丢弃这些更改。仍要切换吗？')) return;
+  reportEditorDirty = false;
+  reportBrandDirty = false;
+  reportBrandSelectionDirty = false;
   const version = ++selectionVersion, requestedWorkspace = workspace;
   const current = () => version === selectionVersion && activeId === id && requestedWorkspace === workspace;
   activeId=id;notice();clearCitationCheck();if(stream){stream.close();stream=null;}
@@ -1530,14 +1536,14 @@ function resetEditor() {
   reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;
   reviewCommentRequest++;reviewCommentsReportId=null;reviewComments=[];reviewCommentsProgress={};$('review-comments').hidden=true;$('export-review-comments-wrap').hidden=true;$('review-comment-list').replaceChildren();$('review-comment-status').textContent='';
   $('export-toc-wrap').hidden = true;
-  if(stream){stream.close();stream=null;}activeId=null;activeJob=null;reportEditorSourceId=null;reportEditorDirty=false;reportBrandDirty=false;showReportBrandKit(null);sources=[];renderSources();notice();
+  if(stream){stream.close();stream=null;}activeId=null;activeJob=null;reportEditorSourceId=null;reportEditorDirty=false;reportBrandDirty=false;reportBrandSelectionDirty=false;showReportBrandKit(null);sources=[];renderSources();notice();
   reportChartBlocks = []; reportSectionChecklists = []; reportChartBlockEditor.reset(); reportChartBlockEditor.setBlocks([]);
   renderReportChecklists();
   $("generate").disabled=false;$("progress-panel").hidden=true;$("result-empty").hidden=false;$("preview").hidden=true;$("failure").hidden=true;$("result-meta").hidden=true;$("agent-trace").hidden=true;
   $('report-editor').hidden=true;$('report-checklists').hidden=true;$('report-version-compare').hidden=true;$('report-version-results').replaceChildren();$('save-report-template').disabled=true;
   ["export-md","export-html","export-pptx","print","compare-active-edition"].forEach(id=>$(id).disabled=true);$("title").focus();
 }
-$("new-report").onclick=()=>{if((reportEditorDirty||reportBrandDirty)&&!window.confirm('报告有未保存的内容或封面页脚编辑，开始新报告将丢弃这些更改。仍要继续吗？'))return;resetEditor();refreshHistory().catch(e=>notice(e.message));};
+$("new-report").onclick=()=>{if((reportEditorDirty||reportBrandDirty||reportBrandSelectionDirty)&&!window.confirm('报告有未保存的内容或封面页脚编辑，开始新报告将丢弃这些更改。仍要继续吗？'))return;resetEditor();refreshHistory().catch(e=>notice(e.message));};
 $("refresh").onclick=()=>{if(activeId)selectJob(activeId).catch(e=>notice(e.message));else refreshHistory().catch(e=>notice(e.message));};
 $("switch-workspace").onclick=()=>{workspace=crypto.randomUUID();localStorage.setItem("report-workspace",workspace);$("workspace-id").textContent=workspace.slice(0,8);editionCompareVersion++;editionComparisonState=null;editionSectionMatches={};$('edition-compare-result').hidden=true;$('edition-compare-corrections').hidden=true;$('edition-compare-export').disabled=true;$('edition-compare-status').textContent='';resetEditor();$("history").replaceChildren();$('batch-history').replaceChildren();refreshHistory().catch(e=>notice(e.message));refreshBatches().catch(e=>notice(e.message));refreshReportTemplates().catch(e=>setTemplateGalleryStatus(e.message));};
 
@@ -3535,7 +3541,11 @@ $('brand-kit-logo-clear').onclick = () => {
 $('brand-kit-name').oninput = () => {
   $('brand-kit-save-new').disabled = !$('brand-kit-name').value.trim();
 };
-$('report-brand-kit-select').onchange = updateReportBrandKitActions;
+$('report-brand-kit-select').onchange = () => {
+  reportBrandSelectionDirty = ($('report-brand-kit-select').value || '') !== (activeJob?.brand_kit?.id || '');
+  $('report-brand-kit-status').textContent = reportBrandSelectionDirty ? '已选择团队样式，请套用后保存' : '';
+  updateReportBrandKitActions();
+};
 for (const id of [
   'report-brand-cover-title', 'report-brand-cover-subtitle', 'report-brand-cover-text',
   'report-brand-logo-text', 'report-brand-footer-text', 'report-brand-primary-color', 'report-brand-accent-color',

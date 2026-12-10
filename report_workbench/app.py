@@ -435,6 +435,30 @@ def normalize_workspace(value: str | None) -> str:
         raise HTTPException(400, "需要有效的工作区标识") from exc
 
 
+def brand_kit_markdown(brand_kit: dict | None, report_title: str) -> tuple[str, str]:
+    """Return readable Markdown cover and footer text for a saved team style."""
+    if not brand_kit:
+        return "", ""
+    kit = normalize_brand_kit(brand_kit)
+
+    def plain_text(value: str) -> str:
+        value = " ".join(value.split())
+        return re.sub(r"([\\`*_{}\[\]()#+.!|>~-])", r"\\\1", value)
+
+    cover = [f"# {plain_text(kit['cover_title'] or report_title)}", "",
+             f"**团队：** {plain_text(kit['name'])}"]
+    if kit["logo_text"]:
+        cover.append(f"**标识文字：** {plain_text(kit['logo_text'])}")
+    elif kit["logo_data_url"]:
+        cover.append("**标识图片：** 已配置（Markdown 不嵌入图片）")
+    if kit["cover_subtitle"]:
+        cover.append(f"**副标题：** {plain_text(kit['cover_subtitle'])}")
+    if kit["cover_text"]:
+        cover.append(f"**封面说明：** {plain_text(kit['cover_text'])}")
+    footer = f"**页脚信息：** {plain_text(kit['footer_text'])}" if kit["footer_text"] else ""
+    return "\n".join(cover), footer
+
+
 def export_html(
     markdown: str, title: str, evidence: list[dict] | None = None,
     chart_blocks: list[dict] | None = None, appendix_markdown: str = "",
@@ -1354,6 +1378,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                         job['markdown'], chart_blocks_markdown(job.get('chart_blocks', [])),
                         checklist_markdown,
                     ) if part)
+                    cover, footer = brand_kit_markdown(job.get('brand_kit'), job['title'])
+                    markdown = "\n\n".join(part for part in (cover, markdown, footer) if part)
                     for suffix, content in [('md', markdown), ('html', export_html(
                         job['markdown'], job['title'], job['evidence'],
                         job.get('chart_blocks', []), checklist_markdown,
@@ -2184,6 +2210,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 markdown = "\n\n".join(part for part in (markdown, appendix) if part)
         if format == "md":
             markdown = markdown_with_toc(markdown, include_toc=include_toc)
+            cover, footer = brand_kit_markdown(job.get('brand_kit'), job['title'])
+            markdown = "\n\n".join(part for part in (cover, markdown, footer) if part)
             return Response(markdown, media_type="text/markdown; charset=utf-8", headers=headers)
         if format == "pptx":
             content = export_pptx(markdown, job['title'], job['evidence'],

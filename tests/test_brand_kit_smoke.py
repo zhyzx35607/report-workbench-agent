@@ -3,6 +3,7 @@ from io import BytesIO
 import time
 from pathlib import Path
 from uuid import uuid4
+from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
 from pptx import Presentation
@@ -111,6 +112,20 @@ def test_team_brand_kit_can_be_saved_applied_edited_and_exported(tmp_path):
             assert "销售分析团队 · 2026 · 内部使用" in response.text
             assert "团队补充的报告结论。" in response.text
             assert "report-brand-cover" in response.text
+        assert "@media print" in preview.text
+        assert "break-inside:avoid;page-break-inside:avoid" in preview.text
+
+        markdown_export = client.get(
+            f"/api/jobs/{report_id}/export/md", headers=workspace
+        )
+        assert markdown_export.status_code == 200, markdown_export.text
+        for branded_text in (
+            "团队经营报告", "销售与经营分析团队", "每周销售复盘",
+            "内部资料 · 供团队讨论", "销售分析团队 · 2026 · 内部使用",
+            "团队补充的报告结论。",
+        ):
+            assert branded_text in markdown_export.text
+        assert original_markdown in markdown_export.text
 
         pptx = client.get(f"/api/jobs/{report_id}/export/pptx", headers=workspace)
         assert pptx.status_code == 200, pptx.text
@@ -161,6 +176,41 @@ def test_team_brand_kit_can_be_saved_applied_edited_and_exported(tmp_path):
         reopened = client.get(f"/api/jobs/{report_id}", headers=workspace).json()
         assert reopened["markdown"] == edited_markdown
         assert reopened["brand_kit"]["footer_text"] == report_style["footer_text"]
+
+        batch_response = client.post("/api/batches", headers=workspace, json={
+            "title": "团队样式批次示例",
+            "mode": "rules",
+            "templates": ["overview"],
+            "brand_kit_id": brand_kit_id,
+            "sources": [{
+                "name": EXAMPLE.name,
+                "kind": "csv",
+                "content": EXAMPLE.read_text(encoding="utf-8"),
+            }],
+        })
+        assert batch_response.status_code == 202, batch_response.text
+        batch = batch_response.json()
+        batch_deadline = time.monotonic() + 5
+        while time.monotonic() < batch_deadline:
+            batch_job = client.get(
+                f"/api/jobs/{batch['job_ids'][0]}", headers=workspace
+            ).json()
+            if batch_job["status"] in {"completed", "failed", "cancelled"}:
+                break
+            time.sleep(0.01)
+        assert batch_job["status"] == "completed", batch_job
+        batch_zip = client.get(
+            f"/api/batches/{batch['id']}/export/zip", headers=workspace
+        )
+        assert batch_zip.status_code == 200, batch_zip.text
+        with ZipFile(BytesIO(batch_zip.content)) as archive:
+            batch_markdown = archive.read(f"{batch_job['id']}.md").decode("utf-8")
+        for branded_text in (
+            "团队经营报告", "销售与经营分析团队", "每周销售复盘",
+            "内部资料 · 供团队讨论", "销售分析团队 · 内部使用",
+        ):
+            assert branded_text in batch_markdown
+        assert batch_job["markdown"] in batch_markdown
 
         pixel_png_bytes = bytes.fromhex(
             "89504e470d0a1a0a0000000d4948445200000001000000010804000000b51c0c02"

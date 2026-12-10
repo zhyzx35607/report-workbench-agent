@@ -135,7 +135,8 @@ def brand_kit_markup(brand_kit: Any, report_title: str) -> dict[str, str]:
 .report-brand-subtitle{{max-width:680px;margin:0;color:#50616a;font-size:1.2rem;line-height:1.6}}
 .report-brand-cover-text{{max-width:650px;margin:30px 0 0;padding-left:16px;border-left:3px solid var(--report-brand-accent);color:#53636a;line-height:1.75;white-space:normal}}
 .report-brand-footer{{margin:48px 0 0;padding:12px 0;border-top:1px solid #dce5df;color:#66756e;font-size:.82rem;line-height:1.5;text-align:center}}
-@media print{{.report-brand-cover{{min-height:92vh;margin:0;padding:10vh 8%;break-after:page;page-break-after:always}}.report-brand-footer{{break-inside:avoid;page-break-inside:avoid}}}}
+@page{{margin:12mm 18mm 22mm}}
+@media print{{.report-brand-cover{{min-height:calc(100vh - 34mm);margin:0;padding:10vh 8%;break-after:page;page-break-after:always}}.report-brand-footer{{position:fixed;left:18mm;right:18mm;bottom:5mm;margin:0;padding:3mm 0 0;box-sizing:border-box;background:#fff;break-inside:avoid;page-break-inside:avoid}}}}
 """.strip()
     return {"css": css, "cover_html": cover, "footer_html": footer}
 
