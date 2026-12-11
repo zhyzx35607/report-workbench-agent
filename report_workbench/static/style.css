@@ -622,6 +622,40 @@
 .report-table-workbook-footer>span{color:var(--muted);font-size:10px}
 @media(max-width:560px){.report-table-workbook{padding:12px}.report-table-workbook-heading{align-items:flex-start}.report-table-workbook-controls{width:100%}.report-table-workbook-controls .button{flex:1}.report-table-item-heading{align-items:flex-start}.report-table-select{align-items:flex-start}.report-table-select input{margin-top:3px}.report-table-section,.report-table-preview{margin-left:0}.report-table-workbook-footer{align-items:stretch;flex-direction:column}.report-table-workbook-footer .button{width:100%}}
 
+.executive-summary-panel{margin:18px 0;padding:18px;border:1px solid var(--line);border-radius:9px;background:#f8fbf9}
+.executive-summary-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:16px}
+.executive-summary-heading h2{margin:0;font-size:16px;font-weight:600}
+.executive-summary-heading p{margin:4px 0 0;font-size:11px;color:var(--muted)}
+.executive-summary-heading .button{padding:9px 13px;font-size:11px;min-width:120px}
+.executive-summary-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:20px;align-items:start}
+.executive-summary-controls,.executive-summary-preview-column{min-width:0}
+.executive-summary-section-picker{margin:0 0 14px;padding:10px 12px;border:1px solid var(--line);border-radius:7px;min-width:0;background:#fff}
+.executive-summary-section-picker legend{padding:0 5px;color:var(--teal);font-size:11px}
+#executive-summary-sections{display:grid;gap:7px;max-height:160px;overflow:auto}
+#executive-summary-sections label{display:flex;align-items:flex-start;gap:7px;font-size:11px;overflow-wrap:anywhere;cursor:pointer}
+#executive-summary-sections input{width:auto;margin:3px 0 0;accent-color:var(--teal);flex-shrink:0}
+.executive-summary-version-controls{display:flex;gap:8px;align-items:end;margin-bottom:14px}
+.executive-summary-version-controls label{flex:1;min-width:0;font-size:11px}
+.executive-summary-version-controls select{display:block;width:100%;margin-top:5px;padding:8px;font-size:11px}
+.executive-summary-version-controls .button{padding:8px 10px;font-size:11px}
+.executive-summary-editor-label{display:block;margin-bottom:6px;font-size:11px}
+#executive-summary-editor{display:block;width:100%;min-height:360px;resize:vertical;font-size:12px;line-height:1.75;background:#fff}
+#executive-summary-editor:disabled{background:#f2f5f3;color:var(--muted)}
+.executive-summary-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}
+.executive-summary-actions .button{padding:8px 10px;font-size:10px}
+.executive-summary-preview-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0 0 8px;font-size:11px}
+.executive-summary-preview-heading span{font-size:10px;color:var(--muted);text-align:right;overflow-wrap:anywhere}
+#executive-summary-preview{min-height:520px;padding:25px 28px;border:1px solid var(--line);border-radius:5px;background:#fff;box-shadow:0 3px 12px #203b4108;font-size:12px;line-height:1.75;overflow-wrap:anywhere}
+#executive-summary-preview h1{margin:0 0 16px;font-size:19px;line-height:1.5;color:var(--teal)}
+#executive-summary-preview h2{margin:17px 0 6px;font-size:13px;font-weight:600;border-bottom:1px solid #e8eeeb;padding-bottom:4px}
+#executive-summary-preview h3,#executive-summary-preview h4,#executive-summary-preview h5,#executive-summary-preview h6{margin:12px 0 4px;font-size:12px}
+#executive-summary-preview p{margin:6px 0;white-space:pre-wrap}
+#executive-summary-preview ul{margin:5px 0;padding-left:18px}
+#executive-summary-preview li{margin:4px 0}
+.executive-summary-status{margin:12px 0 0;min-height:18px;font-size:11px;color:var(--muted)}
+@media(max-width:1080px){.executive-summary-layout{grid-template-columns:1fr}.executive-summary-preview-column{margin-top:3px}#executive-summary-preview{min-height:0}#executive-summary-editor{min-height:280px}}
+@media(max-width:560px){.executive-summary-panel{padding:12px}.executive-summary-heading{align-items:flex-start;flex-direction:column;gap:10px}.executive-summary-heading>.button{width:100%}.executive-summary-version-controls{align-items:stretch;flex-direction:column}.executive-summary-actions .button{flex:1 1 calc(50% - 7px);min-width:0;white-space:normal;line-height:1.35}.executive-summary-preview-heading{align-items:flex-start;flex-direction:column;gap:2px}.executive-summary-preview-heading span{text-align:left}#executive-summary-preview{padding:18px 16px}}
+
 .shared-review-page{min-height:100vh;background:#f4f7f5}
 .shared-review-main{width:min(1120px,calc(100% - 40px));margin:0 auto;padding:30px 0 56px}
 .shared-review-header{display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px 20px;margin:0 0 20px}

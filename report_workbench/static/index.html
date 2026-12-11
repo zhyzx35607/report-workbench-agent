@@ -264,6 +264,37 @@
       <div id="report-tables-list" class="report-tables-list"></div>
       <div class="report-table-workbook-footer"><span id="report-tables-selection-status" role="status" aria-live="polite">已选择 0 张表</span><button id="report-tables-download" class="button primary" type="button" disabled>下载 Excel 工作簿</button></div>
     </section>
+    <section id="executive-summary-panel" class="executive-summary-panel" hidden aria-labelledby="executive-summary-title">
+      <div class="executive-summary-heading">
+        <div><h2 id="executive-summary-title">一页式执行摘要</h2><p>从报告章节中提炼结论、关键数据、风险、建议和下一步行动，可编辑并保存多个版本。</p></div>
+        <button id="executive-summary-generate" class="button primary" type="button" disabled>生成摘要</button>
+      </div>
+      <div class="executive-summary-layout">
+        <div class="executive-summary-controls">
+          <fieldset class="executive-summary-section-picker">
+            <legend>选择纳入摘要的报告章节</legend>
+            <div id="executive-summary-sections"><p class="hint">正在读取报告章节…</p></div>
+          </fieldset>
+          <div class="executive-summary-version-controls">
+            <label>已保存版本<select id="executive-summary-version" disabled><option value="">暂无保存版本</option></select></label>
+            <button id="executive-summary-load-version" class="button secondary" type="button" disabled>载入版本</button>
+          </div>
+          <label class="executive-summary-editor-label" for="executive-summary-editor">摘要正文（Markdown）</label>
+          <textarea id="executive-summary-editor" rows="19" placeholder="生成摘要后，可直接修改结论、数据、风险和行动项。" disabled></textarea>
+          <div class="executive-summary-actions">
+            <button id="executive-summary-save" class="button secondary" type="button" disabled>保存为新版本</button>
+            <button id="executive-summary-export-md" class="button secondary" type="button" disabled>下载 Markdown</button>
+            <button id="executive-summary-export-html" class="button secondary" type="button" disabled>下载 HTML</button>
+            <button id="executive-summary-print" class="button secondary" type="button" disabled>打印预览</button>
+          </div>
+        </div>
+        <div class="executive-summary-preview-column">
+          <div class="executive-summary-preview-heading"><strong>摘要预览</strong><span id="executive-summary-title-preview"></span></div>
+          <article id="executive-summary-preview"><p>生成摘要后在这里查看。</p></article>
+        </div>
+      </div>
+      <p id="executive-summary-status" class="executive-summary-status" role="status" aria-live="polite"></p>
+    </section>
     <section id="docx-import-summary" class="docx-import-summary" hidden aria-live="polite"></section>
     <section id="reusable-blocks" class="report-reusable-blocks reusable-blocks-page" aria-labelledby="report-reusable-blocks-title">
       <div class="report-reusable-blocks-heading"><div><h2 id="report-reusable-blocks-title">常用片段</h2><p>管理可复用的公司介绍、方法说明和免责声明。打开报告后可从这里搜索并插入片段。</p></div><div class="report-reusable-blocks-actions"><button id="reusable-block-save-selection" class="button secondary" type="button">收藏选中文字</button><button id="reusable-block-new" class="button secondary" type="button">新增片段</button></div></div>

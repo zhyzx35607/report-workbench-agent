@@ -68,6 +68,12 @@ class Store:
             if 'section_checklists' not in version_columns:
                 conn.execute("ALTER TABLE report_versions ADD COLUMN section_checklists TEXT NOT NULL DEFAULT '[]'")
             conn.execute('CREATE INDEX IF NOT EXISTS report_versions_report ON report_versions(report_id, workspace, saved_at)')
+            conn.execute('''CREATE TABLE IF NOT EXISTS executive_summary_versions (
+                id TEXT PRIMARY KEY, report_id TEXT NOT NULL, workspace TEXT NOT NULL,
+                title TEXT NOT NULL, markdown TEXT NOT NULL, selected_sections TEXT NOT NULL,
+                saved_at TEXT NOT NULL)''')
+            conn.execute('''CREATE INDEX IF NOT EXISTS executive_summary_versions_report
+                ON executive_summary_versions(report_id, workspace, saved_at)''')
             conn.execute('''CREATE TABLE IF NOT EXISTS report_version_resources (
                 version_id TEXT NOT NULL, id TEXT NOT NULL, filename TEXT NOT NULL,
                 media_type TEXT NOT NULL, content BLOB NOT NULL,
@@ -265,6 +271,50 @@ class Store:
         version['chart_blocks'] = json.loads(version['chart_blocks'])
         version['section_checklists'] = json.loads(version['section_checklists'])
         version['resources'] = resources
+        return version
+
+    def save_executive_summary(self, version_id, report_id, workspace, title, markdown, selected_sections):
+        saved_at = now()
+        with self.connect() as conn:
+            conn.execute('''INSERT INTO executive_summary_versions(
+                id,report_id,workspace,title,markdown,selected_sections,saved_at
+            ) VALUES(?,?,?,?,?,?,?)''', (
+                version_id, report_id, workspace, title, markdown,
+                json.dumps(selected_sections, ensure_ascii=False), saved_at,
+            ))
+        return self.executive_summary_version(report_id, workspace, version_id)
+
+    def executive_summary_versions(self, report_id, workspace):
+        with self.connect() as conn:
+            rows = conn.execute('''SELECT id,title,selected_sections,saved_at
+                FROM executive_summary_versions WHERE report_id=? AND workspace=?
+                ORDER BY saved_at DESC,rowid DESC''', (report_id, workspace)).fetchall()
+        versions = [dict(row) for row in rows]
+        for version in versions:
+            version['selected_sections'] = json.loads(version['selected_sections'])
+        return versions
+
+    def executive_summary_version(self, report_id, workspace, version_id):
+        with self.connect() as conn:
+            row = conn.execute('''SELECT id,title,markdown,selected_sections,saved_at
+                FROM executive_summary_versions
+                WHERE id=? AND report_id=? AND workspace=?''',
+                (version_id, report_id, workspace)).fetchone()
+        if row is None:
+            return None
+        version = dict(row)
+        version['selected_sections'] = json.loads(version['selected_sections'])
+        return version
+
+    def latest_executive_summary(self, report_id, workspace):
+        with self.connect() as conn:
+            row = conn.execute('''SELECT id,title,markdown,selected_sections,saved_at
+                FROM executive_summary_versions WHERE report_id=? AND workspace=?
+                ORDER BY saved_at DESC,rowid DESC LIMIT 1''', (report_id, workspace)).fetchone()
+        if row is None:
+            return None
+        version = dict(row)
+        version['selected_sections'] = json.loads(version['selected_sections'])
         return version
 
     def save_report_template(self, template_id, workspace, payload):

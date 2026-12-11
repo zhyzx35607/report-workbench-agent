@@ -222,6 +222,16 @@ class TableWorkbookExport(BaseModel):
     table_ids: list[str] = Field(min_length=1, max_length=80)
 
 
+class ExecutiveSummaryGenerate(BaseModel):
+    selected_sections: list[str] = Field(default_factory=list)
+
+
+class ExecutiveSummarySave(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    markdown: str = Field(min_length=1, max_length=30000)
+    selected_sections: list[str] = Field(default_factory=list)
+
+
 class NewReviewComment(BaseModel):
     anchor_type: Literal["section", "block"]
     anchor_id: str = Field(min_length=1, max_length=160)
@@ -2076,6 +2086,112 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.get("/api/jobs/{job_id}")
     def get_job(job_id: str, x_workspace_id: str | None = Header(default=None)):
         return owned(job_id, normalize_workspace(x_workspace_id))
+
+    @app.get("/api/jobs/{job_id}/executive-summary")
+    def executive_summary_context(job_id: str, x_workspace_id: str | None = Header(default=None)):
+        from report_workbench_agent.executive_summary import extract_sections
+
+        workspace = normalize_workspace(x_workspace_id)
+        job = owned(job_id, workspace)
+        if job["status"] != "completed":
+            raise HTTPException(409, "只有已完成的报告可以生成执行摘要")
+        return {
+            "report_id": job_id,
+            "title": job["title"],
+            "sections": extract_sections(job["markdown"]),
+            "latest": app.state.store.latest_executive_summary(job_id, workspace),
+        }
+
+    @app.post("/api/jobs/{job_id}/executive-summary/generate")
+    def generate_executive_summary(
+        job_id: str, body: ExecutiveSummaryGenerate,
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        from report_workbench_agent.executive_summary import extract_sections, generate_summary
+
+        workspace = normalize_workspace(x_workspace_id)
+        job = owned(job_id, workspace)
+        if job["status"] != "completed":
+            raise HTTPException(409, "只有已完成的报告可以生成执行摘要")
+        sections = extract_sections(job["markdown"])
+        available = {section["id"] for section in sections}
+        if any(section not in available for section in body.selected_sections):
+            raise HTTPException(422, "所选章节不属于该报告")
+        return generate_summary(
+            job["markdown"], title=job["title"],
+            selected_sections=body.selected_sections or None,
+        )
+
+    @app.get("/api/jobs/{job_id}/executive-summary/versions")
+    def executive_summary_versions(job_id: str, x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        owned(job_id, workspace)
+        return {"versions": app.state.store.executive_summary_versions(job_id, workspace)}
+
+    @app.post("/api/jobs/{job_id}/executive-summary/versions", status_code=201)
+    def save_executive_summary(
+        job_id: str, body: ExecutiveSummarySave,
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        from report_workbench_agent.executive_summary import extract_sections
+
+        workspace = normalize_workspace(x_workspace_id)
+        job = owned(job_id, workspace)
+        if job["status"] != "completed":
+            raise HTTPException(409, "只有已完成的报告可以保存执行摘要")
+        available = {
+            section["id"]
+            for section in extract_sections(job["markdown"])
+        }
+        if any(section not in available for section in body.selected_sections):
+            raise HTTPException(422, "所选章节不属于该报告")
+        return app.state.store.save_executive_summary(
+            str(uuid4()), job_id, workspace, body.title.strip(), body.markdown,
+            body.selected_sections,
+        )
+
+    @app.get("/api/jobs/{job_id}/executive-summary/versions/{version_id}")
+    def get_executive_summary_version(
+        job_id: str, version_id: str,
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        workspace = normalize_workspace(x_workspace_id)
+        owned(job_id, workspace)
+        version = app.state.store.executive_summary_version(job_id, workspace, version_id)
+        if version is None:
+            raise HTTPException(404, "找不到该执行摘要版本")
+        return version
+
+    @app.get("/api/jobs/{job_id}/executive-summary/export/{format}")
+    def export_executive_summary(
+        job_id: str, format: Literal["md", "html", "print"],
+        version_id: str | None = Query(default=None),
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        from report_workbench_agent.executive_summary import summary_html
+
+        workspace = normalize_workspace(x_workspace_id)
+        owned(job_id, workspace)
+        summary = (
+            app.state.store.executive_summary_version(job_id, workspace, version_id)
+            if version_id else app.state.store.latest_executive_summary(job_id, workspace)
+        )
+        if summary is None:
+            raise HTTPException(404, "找不到该执行摘要版本" if version_id else "请先保存执行摘要，再导出")
+        headers = {
+            "Content-Disposition": f'attachment; filename="executive-summary-{job_id[:8]}.{"md" if format == "md" else "html"}"',
+            "X-Content-Type-Options": "nosniff",
+        }
+        if format == "md":
+            return Response(
+                summary["markdown"], media_type="text/markdown; charset=utf-8", headers=headers,
+            )
+        if format == "print":
+            document = summary_html(summary)
+            return HTMLResponse(document, headers={"X-Content-Type-Options": "nosniff"})
+        return Response(
+            summary_html(summary), media_type="text/html; charset=utf-8", headers=headers,
+        )
 
     @app.get("/api/jobs/{job_id}/tables")
     def report_tables(job_id: str, x_workspace_id: str | None = Header(default=None)):
