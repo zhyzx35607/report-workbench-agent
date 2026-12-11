@@ -28,3 +28,11 @@ GitHub Actions 配置在 Python 3.11/3.12 上执行 Python 与 JavaScript 测试
 ## 报告审阅分享实际验证（2026-12-11）
 
 本轮通过真实 Uvicorn 服务和 Chromium 浏览器验证邀请同事审阅并集中处理意见的完整流程。脚本以临时数据目录启动服务，作者和审阅者使用独立浏览器上下文；命令与最终验证结果将在本轮执行后补录。
+
+## 常用报告段落真实浏览器冒烟（2026-12-11）
+
+执行 `/tmp/report-reusable-blocks-venv/bin/python scripts/smoke_reusable_blocks.py --browser /root/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome`。脚本启动真实 Uvicorn 应用和 Chromium 159.0.8154.6，以随机工作区及临时数据库创建两份合成报告；启动子进程前会移除所有 `REPORT_MODEL_*` 环境变量。无真实报告或模型凭据参与验证。
+
+冒烟实际选中来源报告中的文字并保存为常用片段，在另一份报告中搜索、插入、修改正文并保存；随后从历史记录重开两份报告，确认已保存正文及版本快照一致，并在打印预览页确认片段正文存在。最后编辑并保存片段名称、分类与正文，再删除片段。完整流程通过，页面异常和 API 错误均为 0。未新增 Mock 测试。
+
+`/tmp/report-reusable-blocks-venv/bin/python -m pytest -q tests/test_reusable_blocks_api.py`、`/tmp/report-reusable-blocks-venv/bin/python -m py_compile scripts/smoke_reusable_blocks.py` 和 `git diff --check` 均通过。`gitleaks detect --no-git --source . --redact --no-banner` 扫描整个工作区，结果为 `no leaks found`。

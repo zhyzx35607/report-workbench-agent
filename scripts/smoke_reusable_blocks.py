@@ -179,6 +179,25 @@ def run_browser(base_url: str, browser_path: str | None) -> dict:
             expect(textarea).to_have_value(inserted)
             save_markdown(page, second_id, "插入公司介绍", inserted)
 
+            # Leave the edited report, then reopen it through the visible history.
+            # This verifies the saved body survives the same navigation a user makes.
+            source_history_item = page.locator("#history .history-item").filter(
+                has_text="常用片段来源报告",
+            )
+            with page.expect_response(lambda response: response.request.method == "GET"
+                                      and response.url.endswith(f"/api/jobs/{first_id}")
+                                      and response.ok):
+                source_history_item.click()
+            expect(page.locator("#report-markdown-editor")).to_have_value(first_markdown)
+            target_history_item = page.locator("#history .history-item").filter(
+                has_text="片段插入目标报告",
+            )
+            with page.expect_response(lambda response: response.request.method == "GET"
+                                      and response.url.endswith(f"/api/jobs/{second_id}")
+                                      and response.ok):
+                target_history_item.click()
+            expect(page.locator("#report-markdown-editor")).to_have_value(inserted)
+
             def read(path: str) -> dict:
                 response = context.request.get(
                     base_url + path, headers={"X-Workspace-Id": workspace},
@@ -201,14 +220,44 @@ def run_browser(base_url: str, browser_path: str | None) -> dict:
                                       and response.ok):
                 page.locator("#citation-check-continue").click()
             expect(page.locator("#print-layout-dialog")).to_be_visible()
-            with page.expect_popup() as preview_tab:
-                with page.expect_response(lambda response: response.request.method == "GET"
-                                          and f"/api/jobs/{second_id}/print-preview" in response.url
-                                          and response.ok) as preview_response:
+            with context.expect_event("response", predicate=lambda response:
+                                      response.request.method == "GET"
+                                      and f"/api/jobs/{second_id}/print-preview" in response.url
+                                      and response.ok) as preview_response:
+                with page.expect_popup() as preview_tab:
                     page.locator("#print-layout-preview").click()
             preview = preview_tab.value
+            preview.wait_for_load_state("domcontentloaded")
             expect(preview.locator("body")).to_contain_text(BLOCK_BODY)
             assert BLOCK_BODY in preview_response.value.text()
+
+            # Verify persisted UI editing and deletion after the report preview flow.
+            edited_name = "已维护公司介绍段落"
+            edited_category = "公司介绍维护"
+            edited_body = BLOCK_BODY + "（已更新）"
+            block_card.get_by_role("button", name=f"编辑片段“{BLOCK_NAME}”").click()
+            expect(form).to_be_visible()
+            page.locator("#reusable-block-name").fill(edited_name)
+            page.locator("#reusable-block-category").fill(edited_category)
+            page.locator("#reusable-block-body").fill(edited_body)
+            with page.expect_response(lambda response: response.request.method == "PUT"
+                                      and response.url.endswith(f"/api/reusable-blocks/{block['id']}")) as updated_block:
+                page.locator("#reusable-block-form-save").click()
+            assert updated_block.value.status == 200, updated_block.value.text()
+            edited_card = page.locator("#reusable-block-list .report-reusable-block-item").filter(
+                has_text=edited_name,
+            )
+            expect(edited_card).to_have_count(1)
+            expect(edited_card).to_contain_text(edited_category)
+            expect(edited_card).to_contain_text(edited_body)
+
+            page.once("dialog", lambda dialog: dialog.accept())
+            with page.expect_response(lambda response: response.request.method == "DELETE"
+                                      and response.url.endswith(f"/api/reusable-blocks/{block['id']}")) as deleted_block:
+                edited_card.get_by_role("button", name=f"删除片段“{edited_name}”").click()
+            assert deleted_block.value.status == 204, deleted_block.value.text()
+            expect(page.locator("#reusable-block-list .report-reusable-block-item")).to_have_count(0)
+            expect(page.locator("#reusable-block-list")).to_contain_text("没有匹配的片段。")
             assert not errors, errors
             assert not bad_responses, bad_responses
             return {
@@ -217,7 +266,9 @@ def run_browser(base_url: str, browser_path: str | None) -> dict:
                 "片段": {"名称": block["name"], "分类": block["category"], "正文": block["body"]},
                 "报告": report["title"],
                 "已保存版本": saved_version["name"],
+                "历史记录重新打开": "正文与已保存内容一致",
                 "打印预览": "已打开，包含插入后的片段正文",
+                "片段编辑与删除": "编辑已保存，随后已删除",
                 "页面异常数": len(errors),
                 "接口错误数": len(bad_responses),
             }
