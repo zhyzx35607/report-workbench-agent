@@ -6,7 +6,7 @@ let sources = [], activeId = null, stream = null, activeJob = null;
 let reportEditorSourceId = null, reportEditorDirty = false;
 let chapterReorderReportId = null, chapterReorderSections = [], chapterReorderUndo = [];
 let chapterReorderRequest = 0, chapterReorderTimer = null, chapterReorderLoadedMarkdown = null;
-let chapterReorderPendingSave = null;
+let chapterReorderPendingSave = null, chapterReorderStructure = null, chapterReorderBusy = false;
 let reportChartBlocks = [], reportChartBlockEditor = null, reportSectionChecklists = [];
 let reportVersionsReportId = null, reportVersions = [], reportVersionsRequest = 0, reportCompareRequest = 0;
 let reportVersionDetails = new Map(), reportVersionSectionsRequest = 0;
@@ -425,6 +425,226 @@ function refreshReportEditorDirty() {
     JSON.stringify(reportChartBlocks) !== JSON.stringify(activeJob.chart_blocks || []) ||
     JSON.stringify(reportSectionChecklists) !== JSON.stringify(activeJob.section_checklists || []);
   $('report-editor-status').textContent = reportEditorDirty ? '有未保存编辑' : '';
+}
+function clearChapterReorderState() {
+  chapterReorderRequest++;
+  clearTimeout(chapterReorderTimer);
+  chapterReorderTimer = null;
+  chapterReorderReportId = null;
+  chapterReorderSections = [];
+  chapterReorderUndo = [];
+  chapterReorderLoadedMarkdown = null;
+  chapterReorderPendingSave = null;
+  chapterReorderStructure = null;
+  chapterReorderBusy = false;
+  $('chapter-reorder-tree').replaceChildren();
+  $('chapter-reorder-status').textContent = '';
+  $('undo-chapter-reorder').disabled = true;
+  $('chapter-reorder-preview').hidden = true;
+}
+function renderChapterReorderTree() {
+  const tree = $('chapter-reorder-tree');
+  const items = new Map(chapterReorderSections.map(section => [section.anchor, {...section, children: []}]));
+  const roots = [];
+  for (const section of chapterReorderSections) {
+    const item = items.get(section.anchor);
+    const parent = items.get(section.parent_anchor);
+    (parent ? parent.children : roots).push(item);
+  }
+  const renderItems = (sections, parentList) => {
+    sections.forEach((section, index) => {
+      const item = document.createElement('li');
+      item.setAttribute('role', 'treeitem');
+      item.dataset.anchor = section.anchor;
+      item.draggable = true;
+      const row = document.createElement('div');
+      row.className = 'chapter-reorder-item-row';
+      const label = textNode('span', `${section.number}. ${section.display_title}`, 'chapter-reorder-item-label');
+      row.append(label);
+      const actions = document.createElement('div');
+      actions.className = 'chapter-reorder-item-actions';
+      const siblings = section.parent_anchor
+        ? items.get(section.parent_anchor)?.children || []
+        : roots;
+      const actionButtons = [
+        ['上移', 'move_up', index === 0],
+        ['下移', 'move_down', index === siblings.length - 1],
+        ['缩进', 'indent', index === 0 && !section.parent_anchor],
+        ['取消缩进', 'outdent', !section.parent_anchor],
+      ];
+      for (const [labelText, type, disabled] of actionButtons) {
+        const button = textNode('button', labelText, 'button secondary');
+        button.type = 'button';
+        button.disabled = Boolean(disabled) || chapterReorderBusy;
+        button.setAttribute('aria-label', `${labelText}“${section.display_title}”`);
+        button.onclick = event => {
+          event.stopPropagation();
+          applyChapterReorder({type, anchor: section.anchor}).catch(error => setChapterReorderStatus(error.message));
+        };
+        actions.append(button);
+      }
+      row.append(actions);
+      item.append(row);
+      item.addEventListener('dragstart', event => {
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', section.anchor);
+        event.dataTransfer.setData('application/x-report-chapter', section.anchor);
+      });
+      item.addEventListener('dragend', clearChapterDropStyles);
+      item.addEventListener('dragover', event => {
+        if (chapterReorderBusy) return;
+        event.preventDefault();
+        const placement = chapterDropPlacement(event, item);
+        clearChapterDropStyles();
+        item.classList.add(`is-drop-${placement}`);
+        event.dataTransfer.dropEffect = 'move';
+      });
+      item.addEventListener('dragleave', event => {
+        if (!item.contains(event.relatedTarget)) item.classList.remove('is-drop-before', 'is-drop-after', 'is-drop-inside');
+      });
+      item.addEventListener('drop', event => {
+        event.preventDefault();
+        const sourceAnchor = event.dataTransfer.getData('application/x-report-chapter') || event.dataTransfer.getData('text/plain');
+        const placement = chapterDropPlacement(event, item);
+        clearChapterDropStyles();
+        if (!sourceAnchor || sourceAnchor === section.anchor) return;
+        applyChapterReorder({type: 'move', anchor: sourceAnchor, target_anchor: section.anchor, placement})
+          .catch(error => setChapterReorderStatus(error.message));
+      });
+      parentList.append(item);
+      if (section.children.length) {
+        const children = document.createElement('ul');
+        children.setAttribute('role', 'group');
+        renderItems(section.children, children);
+        item.append(children);
+      }
+    });
+  };
+  tree.replaceChildren();
+  if (!roots.length) {
+    tree.append(textNode('li', '当前内容没有可调整的章节。'));
+  } else renderItems(roots, tree);
+  $('undo-chapter-reorder').disabled = chapterReorderUndo.length === 0 || chapterReorderBusy;
+}
+function clearChapterDropStyles() {
+  $('chapter-reorder-tree').querySelectorAll('.is-drop-before,.is-drop-after,.is-drop-inside')
+    .forEach(item => item.classList.remove('is-drop-before', 'is-drop-after', 'is-drop-inside'));
+}
+function chapterDropPlacement(event, item) {
+  const bounds = item.getBoundingClientRect();
+  const verticalPosition = bounds.height ? (event.clientY - bounds.top) / bounds.height : 0.5;
+  if (event.clientX > bounds.left + bounds.width * 0.78) return 'inside';
+  return verticalPosition < 0.25 ? 'before' : 'after';
+}
+function setChapterReorderStatus(message) {
+  $('chapter-reorder-status').textContent = message;
+}
+function renderChapterReorderPreview(structure) {
+  const renderRows = (id, rows) => {
+    const list = $(id);
+    list.replaceChildren();
+    for (const section of rows || []) {
+      const item = textNode('li', `${section.number}. ${section.display_title}`);
+      item.style.marginLeft = `${Math.max(0, Number(section.level || 1) - 1) * 12}px`;
+      list.append(item);
+    }
+  };
+  const movedCount = structure?.moved?.length || 0;
+  const renumberedCount = structure?.renumbered?.length || 0;
+  renderRows('chapter-reorder-before-list', structure?.before);
+  renderRows('chapter-reorder-after-list', structure?.after);
+  $('chapter-reorder-preview-status').textContent = `位置或层级变化 ${movedCount} 项，编号变化 ${renumberedCount} 项。`;
+  $('chapter-reorder-preview').hidden = false;
+}
+async function requestChapterReorder(markdown, operations = [], options = {}) {
+  const reportId = activeId, owner = workspace;
+  if (!reportId || activeJob?.id !== reportId || activeJob.status !== 'completed') return null;
+  const requestId = ++chapterReorderRequest;
+  chapterReorderReportId = reportId;
+  if (options.busy) {
+    chapterReorderBusy = true;
+    renderChapterReorderTree();
+  }
+  try {
+    const response = await api(`/api/jobs/${encodeURIComponent(reportId)}/chapter-reorder`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({markdown, operations}),
+    });
+    const result = await response.json();
+    if (requestId !== chapterReorderRequest || owner !== workspace || activeId !== reportId ||
+        $('report-markdown-editor').value !== markdown) return null;
+    chapterReorderSections = Array.isArray(result.sections) ? result.sections : [];
+    chapterReorderLoadedMarkdown = markdown;
+    chapterReorderStructure = result.structure || null;
+    renderChapterReorderTree();
+    if (result.markdown !== markdown && options.normalize !== false) {
+      $('report-markdown-editor').value = result.markdown;
+      chapterReorderLoadedMarkdown = result.markdown;
+      refreshReportEditorDirty();
+      refreshReportChecklistSections();
+      refreshReviewCommentAnchors();
+    }
+    setChapterReorderStatus(chapterReorderSections.length
+      ? `已载入 ${chapterReorderSections.length} 个章节。`
+      : '当前内容没有可调整的章节。');
+    return result;
+  } finally {
+    if (requestId === chapterReorderRequest) {
+      chapterReorderBusy = false;
+      renderChapterReorderTree();
+    }
+  }
+}
+async function applyChapterReorder(operation, undo = false) {
+  if (chapterReorderBusy) return;
+  const editor = $('report-markdown-editor');
+  const previousMarkdown = editor.value;
+  if (!undo) chapterReorderUndo.push(previousMarkdown);
+  setChapterReorderStatus('正在调整章节…');
+  try {
+    const result = await requestChapterReorder(previousMarkdown, [operation], {busy: true});
+    if (!result) {
+      if (!undo) chapterReorderUndo.pop();
+      return;
+    }
+    if (result.markdown !== previousMarkdown) {
+      editor.value = result.markdown;
+      refreshReportEditorDirty();
+      refreshReportChecklistSections();
+      refreshReviewCommentAnchors();
+    }
+    if (undo) chapterReorderUndo.pop();
+    $('undo-chapter-reorder').disabled = chapterReorderUndo.length === 0;
+  } catch (error) {
+    if (!undo) chapterReorderUndo.pop();
+    throw error;
+  }
+}
+async function syncChapterReorder(markdown = $('report-markdown-editor').value) {
+  clearTimeout(chapterReorderTimer);
+  chapterReorderTimer = null;
+  return requestChapterReorder(markdown, [], {normalize: false});
+}
+function scheduleChapterReorderRefresh() {
+  chapterReorderRequest++;
+  clearTimeout(chapterReorderTimer);
+  chapterReorderTimer = setTimeout(() => {
+    chapterReorderTimer = null;
+    syncChapterReorder().catch(error => setChapterReorderStatus(error.message));
+  }, 250);
+  setChapterReorderStatus('章节内容已修改，正在更新结构…');
+}
+function updateChapterReorderOnJob(job) {
+  if (job.status !== 'completed') {
+    clearChapterReorderState();
+    return;
+  }
+  const markdown = $('report-markdown-editor').value;
+  if (chapterReorderReportId !== job.id || chapterReorderLoadedMarkdown !== markdown) {
+    clearTimeout(chapterReorderTimer);
+    chapterReorderTimer = null;
+    syncChapterReorder(markdown).catch(error => setChapterReorderStatus(error.message));
+  }
 }
 function renderReusableBlocks() {
   const list = $('reusable-block-list');
