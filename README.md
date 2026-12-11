@@ -51,9 +51,19 @@ v2.0 已实现六种报告模板、多表只读 SQL、确定性统计与 SVG 图
 
 ### 勾选报告表格并导出 Excel 工作簿
 
-打开一份已完成报告，在“表格工作簿”区域按来源章节查看正文中的 Markdown 表格。勾选要交给同事处理的表格并查看表头和内容预览，然后点击“下载 Excel 工作簿”；每张表格会写入单独的工作表，并注明报告标题和来源章节。导出读取已保存的报告正文，不会修改报告。
+打开一份已完成报告，在报告详情的“导出报告表格”区域按来源章节查看正文中的 Markdown 表格。勾选要交给同事处理的表格并查看表头和内容预览，然后点击“下载 Excel 工作簿”；每张表格会写入单独的工作表，并注明报告标题和来源章节。导出读取已保存的报告正文，不会修改报告。
 
 为避免编号、日期或数值被自动改写，普通 Markdown 单元格默认按原文作为文本写入；例如 `00123` 会保留前导零，看起来像日期或数字的文字也不会被猜测转换。需要 Excel 数值运算时，可在单元格中写入 `<span data-type="number">1250.50</span>`；需要日期类型时使用 `<span data-type="date">2026-12-11</span>`。数值标记接受十进制或科学记数文本，最多 15 位有效数字；日期标记使用 ISO `YYYY-MM-DD`。只有这类明确标记的单元格会写为 Excel 数字或日期，表头与未标记内容按原文保留。示例见 [`examples/table-workbook/示例销售报告.md`](examples/table-workbook/示例销售报告.md)。
+
+可用真实 Chromium 浏览器复现导出，并检查生成的工作簿可由 LibreOffice 打开。先安装 Playwright 和 Chromium，并确保系统已安装 LibreOffice，然后运行：
+
+```bash
+python -m pip install -e '.[slide-smoke]'
+python -m playwright install chromium
+python scripts/smoke_table_workbook_browser.py
+```
+
+脚本会启动本地应用，在报告详情中勾选两张表格并实际下载 Excel 文件，再检查工作表及单元格内容，并用 LibreOffice 打开工作簿。合成报告、下载文件、LibreOffice 配置和转换 PDF 都写入临时目录，验证结束后自动清理。
 
 ### 打印前调整报告排版
 

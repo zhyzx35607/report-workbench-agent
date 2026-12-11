@@ -16,3 +16,4 @@ node_modules/
 .smoke-data-outline/
 .smoke-report-checklist-data/
 .tmp/
+.table-workbook-e2e-*/
