@@ -15,6 +15,8 @@ let activeBatchId = null, batchVersion = 0, batchHistoryVersion = 0, compareVers
 let editionCompareVersion = 0, editionComparisonState = null, editionSectionMatches = {};
 let presentationReport = null, presentationRequestVersion = 0;
 let printLayoutRequestVersion = 0;
+let printLayoutStyleRequestVersion = 0;
+let printLayoutStyles = [];
 let citationCheckVersion = 0, citationPendingAction = null, citationCheckMarkdown = null;
 let brandKits = [], activeBrandKitId = null, brandKitLogoDataUrl = '', reportBrandLogoDataUrl = '';
 let brandKitPreviewUrl = null, brandKitRequestVersion = 0, reportBrandDirty = false, reportBrandSelectionDirty = false;
@@ -2069,6 +2071,118 @@ function printLayoutPayload() {
     page_break_before_h1: $('print-layout-page-break').checked,
   };
 }
+function setPrintLayoutFields(layout) {
+  const settings = layout?.settings || layout || {};
+  $('print-layout-cover-title').value = settings.cover_title || '';
+  $('print-layout-author').value = settings.author || '';
+  $('print-layout-header').value = settings.header || '';
+  $('print-layout-footer').value = settings.footer || '';
+  $('print-layout-page-break').checked = Boolean(settings.page_break_before_h1);
+}
+function updatePrintLayoutStyleControls() {
+  const selected = Boolean($('print-layout-style-select').value);
+  $('print-layout-style-apply').disabled = !selected;
+  $('print-layout-style-delete').disabled = !selected;
+}
+async function refreshPrintLayoutStyles(selectedId = '') {
+  const version = printLayoutRequestVersion, requestVersion = ++printLayoutStyleRequestVersion;
+  const owner = workspace, reportId = activeId;
+  const current = () => version === printLayoutRequestVersion && requestVersion === printLayoutStyleRequestVersion && owner === workspace && reportId === activeId;
+  const select = $('print-layout-style-select');
+  select.disabled = true;
+  $('print-layout-style-status').textContent = '正在读取已保存的样式…';
+  try {
+    const styles = await (await api('/api/print-layout-styles')).json();
+    if (!current()) return false;
+    printLayoutStyles = styles;
+    const options = [textNode('option', styles.length ? '选择要套用或删除的样式' : '还没有已保存的样式')];
+    options[0].value = '';
+    for (const style of styles) {
+      const option = textNode('option', style.name);
+      option.value = style.id;
+      options.push(option);
+    }
+    select.replaceChildren(...options);
+    select.value = styles.some(style => style.id === selectedId) ? selectedId : '';
+    select.disabled = !styles.length;
+    updatePrintLayoutStyleControls();
+    $('print-layout-style-status').textContent = styles.length ? `当前工作区已保存 ${styles.length} 个打印样式。` : '保存的样式可在当前工作区的其他报告中套用。';
+    return true;
+  } catch (error) {
+    if (current()) {
+      select.replaceChildren(textNode('option', '读取样式失败'));
+      updatePrintLayoutStyleControls();
+      $('print-layout-style-status').textContent = error.message;
+    }
+    return false;
+  }
+}
+async function savePrintLayoutStyle() {
+  const name = $('print-layout-style-name').value.trim();
+  if (!name) {
+    $('print-layout-style-status').textContent = '请填写样式名称';
+    $('print-layout-style-name').focus();
+    return;
+  }
+  const version = printLayoutRequestVersion, owner = workspace, reportId = activeId;
+  const current = () => version === printLayoutRequestVersion && owner === workspace && reportId === activeId;
+  $('print-layout-style-save').disabled = true;
+  $('print-layout-style-status').textContent = '正在保存样式…';
+  try {
+    const style = await (await api('/api/print-layout-styles', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({name, settings: printLayoutPayload()}),
+    })).json();
+    if (!current()) return;
+    const refreshed = await refreshPrintLayoutStyles(style.id);
+    if (current()) $('print-layout-style-status').textContent = refreshed ? `样式“${style.name}”已保存，可在其他报告中套用。` : `样式“${style.name}”已保存，但列表刷新失败。`;
+  } catch (error) {
+    if (current()) $('print-layout-style-status').textContent = error.message;
+  } finally {
+    if (current()) $('print-layout-style-save').disabled = false;
+  }
+}
+async function applyPrintLayoutStyle() {
+  const styleId = $('print-layout-style-select').value;
+  const style = printLayoutStyles.find(item => item.id === styleId);
+  if (!style || activeJob?.id !== activeId || activeJob?.status !== 'completed') return;
+  const version = printLayoutRequestVersion, owner = workspace, reportId = activeId;
+  const current = () => version === printLayoutRequestVersion && owner === workspace && reportId === activeId;
+  $('print-layout-style-apply').disabled = true;
+  $('print-layout-style-status').textContent = `正在将“${style.name}”套用到此报告…`;
+  try {
+    const layout = await (await api(`/api/jobs/${encodeURIComponent(reportId)}/print-layout/apply`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({style_id: styleId}),
+    })).json();
+    if (!current()) return;
+    setPrintLayoutFields(layout);
+    $('print-layout-style-status').textContent = `已套用“${style.name}”并保存到此报告；可点“保存并预览”检查效果。`;
+  } catch (error) {
+    if (current()) $('print-layout-style-status').textContent = error.message;
+  } finally {
+    if (current()) updatePrintLayoutStyleControls();
+  }
+}
+async function deletePrintLayoutStyle() {
+  const styleId = $('print-layout-style-select').value;
+  const style = printLayoutStyles.find(item => item.id === styleId);
+  if (!style) return;
+  if (!window.confirm(`删除打印样式“${style.name}”？已套用到报告的设置不会受影响。`)) return;
+  const version = printLayoutRequestVersion, owner = workspace, reportId = activeId;
+  const current = () => version === printLayoutRequestVersion && owner === workspace && reportId === activeId;
+  $('print-layout-style-delete').disabled = true;
+  $('print-layout-style-status').textContent = '正在删除样式…';
+  try {
+    await api(`/api/print-layout-styles/${encodeURIComponent(styleId)}`, {method: 'DELETE'});
+    if (!current()) return;
+    await refreshPrintLayoutStyles();
+    if (current()) $('print-layout-style-status').textContent = `样式“${style.name}”已删除。`;
+  } catch (error) {
+    if (current()) $('print-layout-style-status').textContent = error.message;
+  } finally {
+    if (current()) updatePrintLayoutStyleControls();
+  }
+}
 async function openPrintLayoutDialog() {
   if (activeJob?.id !== activeId || activeJob?.status !== 'completed') return;
   const id = activeId, owner = workspace, version = ++printLayoutRequestVersion;
@@ -2080,15 +2194,17 @@ async function openPrintLayoutDialog() {
   try {
     const layout = await (await api(`/api/jobs/${encodeURIComponent(id)}/print-layout`)).json();
     if (!current()) return;
-    $('print-layout-cover-title').value = layout.cover_title || '';
-    $('print-layout-author').value = layout.author || '';
-    $('print-layout-header').value = layout.header || '';
-    $('print-layout-footer').value = layout.footer || '';
-    $('print-layout-page-break').checked = Boolean(layout.page_break_before_h1);
+    setPrintLayoutFields(layout);
     $('print-layout-status').textContent = '';
+    $('print-layout-style-name').value = '';
+    $('print-layout-style-select').replaceChildren(textNode('option', '正在读取…'));
+    $('print-layout-style-select').disabled = true;
+    $('print-layout-style-status').textContent = '';
+    updatePrintLayoutStyleControls();
     $('print-layout-save').disabled = false;
     $('print-layout-preview').disabled = false;
     $('print-layout-dialog').showModal();
+    refreshPrintLayoutStyles();
   } catch (error) {
     if (current()) notice(error.message);
   }
@@ -2142,6 +2258,10 @@ $('print').onclick = () => checkBeforeAction('打印预览', openPrintLayoutDial
 $('print-layout-cancel').onclick = () => $('print-layout-dialog').close();
 $('print-layout-save').onclick = () => savePrintLayout(false);
 $('print-layout-preview').onclick = () => savePrintLayout(true);
+$('print-layout-style-select').onchange = updatePrintLayoutStyleControls;
+$('print-layout-style-save').onclick = savePrintLayoutStyle;
+$('print-layout-style-apply').onclick = applyPrintLayoutStyle;
+$('print-layout-style-delete').onclick = deletePrintLayoutStyle;
 $('include-toc').onchange = () => {
   if (activeJob?.id !== activeId || activeJob?.status !== 'completed') return;
   $('preview').src = `/api/jobs/${encodeURIComponent(activeId)}/preview?workspace=${encodeURIComponent(workspace)}${includeTocQuery('&')}&revision=${Date.now()}`;

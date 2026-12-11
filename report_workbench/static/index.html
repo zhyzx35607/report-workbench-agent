@@ -391,6 +391,18 @@
   </dialog>
   <dialog id="print-layout-dialog" class="print-layout-dialog">
     <form method="dialog" class="presentation-heading"><div><h2>打印排版设置</h2><p id="print-layout-report-title"></p></div><button class="presentation-close" aria-label="关闭">×</button></form>
+    <section class="print-layout-style-library" aria-label="保存的打印样式">
+      <div class="print-layout-style-row">
+        <label>已保存的打印样式<select id="print-layout-style-select"><option value="">正在读取…</option></select></label>
+        <button id="print-layout-style-apply" class="button secondary" type="button" disabled>套用样式</button>
+        <button id="print-layout-style-delete" class="button secondary" type="button" disabled>删除样式</button>
+      </div>
+      <div class="print-layout-style-row print-layout-style-save">
+        <label>样式名称<input id="print-layout-style-name" maxlength="80" placeholder="例如：季度经营报告"></label>
+        <button id="print-layout-style-save" class="button secondary" type="button">保存当前设置为样式</button>
+      </div>
+      <p id="print-layout-style-status" class="print-layout-status" role="status"></p>
+    </section>
     <div class="print-layout-fields">
       <label>封面标题<input id="print-layout-cover-title" maxlength="200" placeholder="留空时保留已有封面标题"></label>
       <label>作者<input id="print-layout-author" maxlength="120" placeholder="作者或提交人"></label>

@@ -58,6 +58,13 @@
 
 .print-layout-dialog{width:min(620px,calc(100vw - 32px));max-height:calc(100vh - 32px);padding:24px;border:1px solid var(--line);border-radius:14px;color:var(--ink);box-shadow:0 24px 80px #203b4140}
 .print-layout-dialog::backdrop{background:#18323880;backdrop-filter:blur(2px)}
+.print-layout-style-library{margin:0 0 16px;padding:13px;border:1px solid var(--line);border-radius:9px;background:#f8fbf9}
+.print-layout-style-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:end;gap:8px}
+.print-layout-style-row label{min-width:0}
+.print-layout-style-row select,.print-layout-style-row input{display:block;width:100%;margin-top:5px}
+.print-layout-style-row .button{font-size:11px;padding:8px 11px;white-space:nowrap}
+.print-layout-style-save{grid-template-columns:minmax(0,1fr) auto;margin-top:11px}
+.print-layout-style-status{margin:8px 0 0;min-height:14px}
 .print-layout-fields{display:grid;grid-template-columns:1fr 1fr;gap:13px}
 .print-layout-fields label{min-width:0}
 .print-layout-fields input:not([type=checkbox]){display:block;width:100%;margin-top:5px}
@@ -66,7 +73,7 @@
 .print-layout-status{min-height:18px;margin:12px 0;color:var(--muted);font-size:11px}
 .print-layout-actions{display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--line);padding-top:12px}
 .print-layout-actions .button{font-size:11px;padding:8px 13px}
-@media(max-width:620px){.print-layout-dialog{padding:17px}.print-layout-fields{grid-template-columns:1fr}.print-layout-page-break{grid-column:auto}.print-layout-actions{flex-wrap:wrap}}
+@media(max-width:620px){.print-layout-dialog{padding:17px}.print-layout-style-row,.print-layout-style-save{grid-template-columns:1fr 1fr}.print-layout-style-row label{grid-column:1/-1}.print-layout-style-row .button{white-space:normal}.print-layout-fields{grid-template-columns:1fr}.print-layout-page-break{grid-column:auto}.print-layout-actions{flex-wrap:wrap}}
 
 .weekly-layout{display:grid;grid-template-columns:minmax(280px,.8fr) minmax(0,1.2fr);gap:24px;align-items:start}
 .weekly-controls{display:grid;gap:14px}

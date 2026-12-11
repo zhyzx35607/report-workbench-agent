@@ -55,6 +55,11 @@ class Store:
             conn.execute('''CREATE TABLE IF NOT EXISTS report_print_layouts (
                 report_id TEXT NOT NULL, workspace TEXT NOT NULL, settings TEXT NOT NULL,
                 updated_at TEXT NOT NULL, PRIMARY KEY (report_id, workspace))''')
+            conn.execute('''CREATE TABLE IF NOT EXISTS print_layout_styles (
+                id TEXT PRIMARY KEY, workspace TEXT NOT NULL, name TEXT NOT NULL,
+                settings TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                UNIQUE(workspace, name))''')
+            conn.execute('CREATE INDEX IF NOT EXISTS print_layout_styles_workspace ON print_layout_styles(workspace, updated_at)')
             conn.execute('''CREATE TABLE IF NOT EXISTS report_versions (
                 id TEXT PRIMARY KEY, report_id TEXT NOT NULL, workspace TEXT NOT NULL,
                 name TEXT NOT NULL, saved_at TEXT NOT NULL, title TEXT NOT NULL,
@@ -377,6 +382,49 @@ class Store:
                 VALUES(?,?,?,?) ON CONFLICT(report_id,workspace) DO UPDATE SET
                 settings=excluded.settings,updated_at=excluded.updated_at''',
                 (report_id, workspace, json.dumps(settings, ensure_ascii=False), now()))
+
+    def print_layout_styles(self, workspace):
+        with self.connect() as conn:
+            rows = conn.execute('''SELECT id,name,settings,created_at,updated_at
+                FROM print_layout_styles WHERE workspace=? ORDER BY updated_at DESC,name COLLATE NOCASE''',
+                                (workspace,)).fetchall()
+        styles = [dict(row) for row in rows]
+        for style in styles:
+            style['settings'] = json.loads(style['settings'])
+        return styles
+
+    def print_layout_style(self, style_id, workspace):
+        with self.connect() as conn:
+            row = conn.execute('''SELECT id,name,settings,created_at,updated_at
+                FROM print_layout_styles WHERE id=? AND workspace=?''',
+                               (style_id, workspace)).fetchone()
+        if row is None:
+            return None
+        style = dict(row)
+        style['settings'] = json.loads(style['settings'])
+        return style
+
+    def save_print_layout_style(self, workspace, name, settings):
+        timestamp = now()
+        style_id = str(uuid4())
+        with self.connect() as conn:
+            conn.execute('''INSERT INTO print_layout_styles(
+                id,workspace,name,settings,created_at,updated_at
+            ) VALUES(?,?,?,?,?,?) ON CONFLICT(workspace,name) DO UPDATE SET
+                settings=excluded.settings,updated_at=excluded.updated_at''', (
+                style_id, workspace, name, json.dumps(settings, ensure_ascii=False), timestamp, timestamp,
+            ))
+            row = conn.execute('''SELECT id,name,settings,created_at,updated_at
+                FROM print_layout_styles WHERE workspace=? AND name=?''', (workspace, name)).fetchone()
+        style = dict(row)
+        style['settings'] = json.loads(style['settings'])
+        return style
+
+    def delete_print_layout_style(self, style_id, workspace):
+        with self.connect() as conn:
+            cursor = conn.execute('DELETE FROM print_layout_styles WHERE id=? AND workspace=?',
+                                  (style_id, workspace))
+        return cursor.rowcount == 1
 
     def report_resource(self, report_id, resource_id, workspace):
         with self.connect() as conn:

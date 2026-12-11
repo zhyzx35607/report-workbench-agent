@@ -56,6 +56,7 @@ from report_workbench_agent.brand_kit import (
     normalize_brand_kit,
     preview_brand_kit_html,
 )
+from report_workbench_agent.cover_style_library import normalize_style_name
 from report_workbench_agent.section_checklists.core import (
     normalize_section_checklists,
     section_checklists_markdown,
@@ -185,6 +186,15 @@ class PrintLayoutUpdate(BaseModel):
     header: str = Field(default="", max_length=160)
     footer: str = Field(default="", max_length=160)
     page_break_before_h1: bool = False
+
+
+class PrintLayoutStyleSave(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    settings: PrintLayoutUpdate
+
+
+class ApplyPrintLayoutStyle(BaseModel):
+    style_id: str = Field(min_length=1, max_length=80)
 
 
 class CitationCheckRequest(BaseModel):
@@ -2380,6 +2390,46 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         workspace = normalize_workspace(x_workspace_id)
         owned(job_id, workspace)
         settings = normalize_print_layout(body.model_dump())
+        app.state.store.save_report_print_layout(job_id, workspace, settings)
+        return settings
+
+    @app.get("/api/print-layout-styles")
+    def list_print_layout_styles(x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        return app.state.store.print_layout_styles(workspace)
+
+    @app.post("/api/print-layout-styles")
+    def save_print_layout_style(
+        body: PrintLayoutStyleSave,
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        workspace = normalize_workspace(x_workspace_id)
+        try:
+            name = normalize_style_name(body.name)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        settings = normalize_print_layout(body.settings.model_dump())
+        return app.state.store.save_print_layout_style(workspace, name, settings)
+
+    @app.delete("/api/print-layout-styles/{style_id}")
+    def delete_print_layout_style(style_id: str, x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        if not app.state.store.delete_print_layout_style(style_id, workspace):
+            raise HTTPException(404, "找不到该打印样式")
+        return {"deleted": True}
+
+    @app.post("/api/jobs/{job_id}/print-layout/apply")
+    def apply_print_layout_style(
+        job_id: str,
+        body: ApplyPrintLayoutStyle,
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        workspace = normalize_workspace(x_workspace_id)
+        owned(job_id, workspace)
+        style = app.state.store.print_layout_style(body.style_id, workspace)
+        if style is None:
+            raise HTTPException(404, "找不到该打印样式")
+        settings = normalize_print_layout(style["settings"])
         app.state.store.save_report_print_layout(job_id, workspace, settings)
         return settings
 
