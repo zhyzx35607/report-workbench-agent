@@ -14,6 +14,7 @@
 - 支持六种报告模板、多种表格和文档来源、确定性统计、SVG 图表、批量任务及任务取消。
 - 在报告编辑器中修改 Markdown、插入 CSV 汇总、核对章节、记录审阅意见；也可选择同一报告的两个已保存版本，按章节或聚焦单个章节并排查看增删改，并从对比结果打开较新版本继续编辑。
 - 在报告详情和阅读页面按 Markdown 标题展示可点击的章节目录；打印预览及文档导出可选择是否包含目录，目录标题会随已保存的报告章节更新。
+- 在报告详情中按章节浏览 Markdown 表格，勾选多张表格后一次下载为 Excel 工作簿；每张工作表保留表头、报告标题和来源章节。
 - 打印前可为每份报告设置封面标题、作者、页眉页脚和一级章节分页；也可将这些设置保存为命名样式，在其他报告中套用、删除，并在独立页面预览。样式保存在当前工作区，重启后仍可复用；已保存的排版设置也用于 HTML 导出，不会改写报告正文或审阅意见。
 - 检查正文引用是否对应参考来源，定位缺失或无效的引用标记及未被引用的来源条目；可按章节跳转，并在打印或导出前复查。
 - 在当前工作区保存团队封面与页脚样式，包含封面文字、文字或图片标识、页脚信息和颜色；可预览后套用到新报告或已有报告，再逐项编辑。HTML、打印预览和 PowerPoint 导出会呈现报告已保存的样式。
@@ -47,6 +48,12 @@ v2.0 已实现六种报告模板、多表只读 SQL、确定性统计与 SVG 图
 在已完成报告的详情页查看“章节大纲”区域，先查看仅由标题组成的层级预览；点击预览中的标题可跳转到报告对应章节。选择“Markdown 大纲”或“纯文本大纲”即可下载不含正文的结构提要。Markdown 文件以标题级别和章节链接保留层级与定位信息，纯文本文件用缩进表示层级，便于会前审阅或先行确认报告结构。
 
 真实浏览器冒烟流程和本轮检查结果见[章节大纲浏览器验证记录](docs/outline-export-walkthrough.md)。
+
+### 勾选报告表格并导出 Excel 工作簿
+
+打开一份已完成报告，在“表格工作簿”区域按来源章节查看正文中的 Markdown 表格。勾选要交给同事处理的表格并查看表头和内容预览，然后点击“下载 Excel 工作簿”；每张表格会写入单独的工作表，并注明报告标题和来源章节。导出读取已保存的报告正文，不会修改报告。
+
+为避免编号、日期或数值被自动改写，普通 Markdown 单元格默认按原文作为文本写入；例如 `00123` 会保留前导零，看起来像日期或数字的文字也不会被猜测转换。需要 Excel 数值运算时，可在单元格中写入 `<span data-type="number">1250.50</span>`；需要日期类型时使用 `<span data-type="date">2026-12-11</span>`。数值标记接受十进制或科学记数文本，最多 15 位有效数字；日期标记使用 ISO `YYYY-MM-DD`。只有这类明确标记的单元格会写为 Excel 数字或日期，表头与未标记内容按原文保留。示例见 [`examples/table-workbook/示例销售报告.md`](examples/table-workbook/示例销售报告.md)。
 
 ### 打印前调整报告排版
 
@@ -292,7 +299,7 @@ flowchart TD
     API --> C[取消：终止等待及后续工具调用]
 ```
 
-核心文件：`connectors.py` 与 `sql_sandbox.py` 负责多源摄取和只读查询；`analytics.py` 实现统计；`faithfulness.py` 核验模型数字；`report_workbench/agent.py` 实现工具协议与有限循环；`engine.py` 负责模板、输入、统计和模型网关；`charts.py` 从持久化证据生成 SVG 与指标对比；`store.py` 负责参数化 SQLite 存取；`brand_kit/` 提供团队样式的规范化与预览；`app.py` 负责有界并发与 DAG 任务队列、批次、隔离、SSE、上传和导出；`static/` 包含界面。
+核心文件：`connectors.py` 与 `sql_sandbox.py` 负责多源摄取和只读查询；`analytics.py` 实现统计；`faithfulness.py` 核验模型数字；`report_workbench/agent.py` 实现工具协议与有限循环；`engine.py` 负责模板、输入、统计和模型网关；`charts.py` 从持久化证据生成 SVG 与指标对比；`store.py` 负责参数化 SQLite 存取；`brand_kit/` 提供团队样式的规范化与预览；`table_workbook/` 从报告表格生成多工作表 Excel 文件；`app.py` 负责有界并发与 DAG 任务队列、批次、隔离、SSE、上传和导出；`static/` 包含界面。
 
 新增接口均使用 `X-Workspace-Id`：`POST/GET /api/batches`、`GET /api/batches/{id}`、`GET /api/batches/{id}/export/zip`、`GET /api/compare?left={id}&right={id}`、`GET /api/jobs/{id}/trace`。单份任务请求增加 `template`，批次请求使用不重复的 `templates` 列表。已完成报告还可通过 `GET /api/jobs/{id}/export/pptx` 下载 PowerPoint 文件。
 
@@ -301,6 +308,7 @@ flowchart TD
 ```bash
 python -m pip install -e '.[test]'
 python -m pytest -q
+python -m pytest -q tests/test_table_workbook_smoke.py
 python -m pytest -q report_workbench_agent/variance_brief/tests
 node --test tests/ui-races.test.cjs
 python scripts/smoke_report_section_checklist.py

@@ -572,6 +572,32 @@
 .report-outline-link{color:var(--teal);text-decoration:underline;text-decoration-color:#b5d1c6;text-underline-offset:3px}
 @media(max-width:560px){.report-outline{padding:12px}.report-outline-heading{align-items:flex-start}.report-outline-exports{width:100%}.report-outline-exports .button{flex:1}}
 
+.report-table-workbook{margin:14px 0 18px;padding:16px;border:1px solid var(--line);border-radius:9px;background:#fbfdfc}
+.report-table-workbook-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.report-table-workbook-heading h3{margin:0;font-size:13px;font-weight:600}
+.report-table-workbook-heading p{margin:3px 0 0;color:var(--muted);font-size:10px}
+.report-table-workbook-controls,.report-table-workbook-footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.report-table-workbook-controls .button,.report-table-workbook-footer .button{padding:7px 10px;font-size:10px}
+.report-tables-status{min-height:1.4em;margin:9px 0 5px;color:var(--muted);font-size:10px}
+.report-tables-list{display:grid;gap:8px}
+.report-table-item{min-width:0;padding:10px 12px;border:1px solid #e2eae6;border-radius:8px;background:#fff}
+.report-table-item-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.report-table-select{display:flex;align-items:center;gap:8px;min-width:0;cursor:pointer}
+.report-table-select input{width:auto;margin:0;accent-color:var(--teal)}
+.report-table-select strong{font-size:11px;font-weight:600;overflow-wrap:anywhere}
+.report-table-locate{flex:none;color:var(--teal);font-size:10px;text-decoration:underline;text-decoration-color:#b5d1c6;text-underline-offset:3px}
+.report-table-section{margin:5px 0 0 24px;color:var(--muted);font-size:10px;overflow-wrap:anywhere}
+.report-table-preview{margin:9px 0 0 24px;padding-top:8px;border-top:1px solid #edf1ef}
+.report-table-preview>p{margin:0 0 5px;color:var(--muted);font-size:9px}
+.report-table-preview-scroll{max-height:190px;overflow:auto;border:1px solid #e8eeeb;border-radius:6px}
+.report-table-preview table{width:100%;border-collapse:collapse;font-size:10px}
+.report-table-preview th,.report-table-preview td{max-width:260px;padding:6px 8px;border-bottom:1px solid #edf1ef;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.report-table-preview th{position:sticky;top:0;background:#f3f7f5;font-weight:600}
+.report-tables-empty{margin:0;padding:12px;color:var(--muted);font-size:11px}
+.report-table-workbook-footer{justify-content:space-between;margin-top:11px;padding-top:10px;border-top:1px solid var(--line)}
+.report-table-workbook-footer>span{color:var(--muted);font-size:10px}
+@media(max-width:560px){.report-table-workbook{padding:12px}.report-table-workbook-heading{align-items:flex-start}.report-table-workbook-controls{width:100%}.report-table-workbook-controls .button{flex:1}.report-table-item-heading{align-items:flex-start}.report-table-select{align-items:flex-start}.report-table-select input{margin-top:3px}.report-table-section,.report-table-preview{margin-left:0}.report-table-workbook-footer{align-items:stretch;flex-direction:column}.report-table-workbook-footer .button{width:100%}}
+
 .shared-review-page{min-height:100vh;background:#f4f7f5}
 .shared-review-main{width:min(1120px,calc(100% - 40px));margin:0 auto;padding:30px 0 56px}
 .shared-review-header{display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px 20px;margin:0 0 20px}

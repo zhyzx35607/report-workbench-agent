@@ -9,7 +9,8 @@ let reportVersionsReportId = null, reportVersions = [], reportVersionsRequest = 
 let reportVersionDetails = new Map(), reportVersionSectionsRequest = 0;
 let reviewCommentsReportId = null, reviewComments = [], reviewCommentsProgress = {}, reviewCommentRequest = 0;
 let reviewShareReportId = null, reviewShareActive = false, reviewShareUrl = '', reviewShareRequest = 0;
-let reportOutlineReportId = null, reportOutlineRequest = 0;
+let reportOutlineReportId = null, reportOutlineRequest = 0, reportOutlineSections = [];
+let reportTablesReportId = null, reportTablesRequest = 0, reportTablesCatalog = [], reportTableSelection = new Set(), reportTablesTitle = '';
 let selectionVersion = 0, historyVersion = 0;
 let activeBatchId = null, batchVersion = 0, batchHistoryVersion = 0, compareVersion = 0;
 let editionCompareVersion = 0, editionComparisonState = null, editionSectionMatches = {};
@@ -1709,6 +1710,7 @@ function renderJob(job) {
   renderReportChecklists();
   if (done) {
     if (reportOutlineReportId !== job.id) loadReportOutline(job.id);
+    if (reportTablesReportId !== job.id) loadReportTables(job.id);
     refreshReviewCommentAnchors();
     if (reviewCommentsReportId !== job.id) loadReviewComments(job.id);
     if (reviewShareReportId !== job.id) loadReviewShare(job.id);
@@ -1727,6 +1729,7 @@ function clearReportOutline() {
   $('report-outline').hidden = true;
   $('report-outline-status').textContent = '';
   $('report-outline-list').replaceChildren();
+  reportOutlineSections = [];
   $('outline-export-md').disabled = true;
   $('outline-export-txt').disabled = true;
 }
@@ -1792,6 +1795,7 @@ async function loadReportOutline(id, force = false) {
   try {
     const data = await (await api(`/api/jobs/${encodeURIComponent(id)}/outline`)).json();
     if (!current()) return;
+    reportOutlineSections = Array.isArray(data.sections) ? data.sections : [];
     const hasSections = renderReportOutline(data.sections);
     $('report-outline-status').textContent = hasSections ? `${data.sections.length} 个章节` : '报告暂无可导出的章节大纲。';
     $('outline-export-md').disabled = !hasSections;
@@ -1801,6 +1805,191 @@ async function loadReportOutline(id, force = false) {
     $('report-outline-status').textContent = `大纲读取失败：${error.message}`;
   }
 }
+function clearReportTables() {
+  reportTablesRequest++;
+  reportTablesReportId = null;
+  reportTablesCatalog = [];
+  reportTableSelection = new Set();
+  reportTablesTitle = '';
+  $('report-table-workbook').hidden = true;
+  $('report-tables-status').textContent = '';
+  $('report-tables-list').replaceChildren();
+  $('report-tables-selection-status').textContent = '已选择 0 张表';
+  $('report-tables-select-all').disabled = true;
+  $('report-tables-clear').disabled = true;
+  $('report-tables-download').disabled = true;
+}
+function normalizedSectionTitle(value) {
+  return String(value || '').trim().replace(/^\s*#+\s*/, '').replace(/\s+/g, ' ').toLocaleLowerCase();
+}
+function reportSectionAnchor(section) {
+  const wanted = normalizedSectionTitle(section);
+  if (!wanted) return '';
+  const stack = [];
+  const paths = reportOutlineSections.map(item => {
+    const level = Math.max(1, Number(item.level) || 1);
+    while (stack.length && stack[stack.length - 1].level >= level) stack.pop();
+    stack.push({level, title: String(item.title || '')});
+    return {item, path: normalizedSectionTitle(stack.map(part => part.title).join(' / '))};
+  });
+  const exact = paths.filter(entry => entry.path === wanted);
+  if (exact.length === 1) return String(exact[0].item.anchor || '');
+  const suffix = paths.filter(entry => wanted.endsWith(` / ${entry.path}`));
+  if (suffix.length === 1) return String(suffix[0].item.anchor || '');
+  const finalTitle = wanted.split(' / ').pop();
+  const titleMatches = reportOutlineSections.filter(item => normalizedSectionTitle(item.title) === finalTitle);
+  return titleMatches.length === 1 ? String(titleMatches[0].anchor || '') : '';
+}
+function renderReportTablePreview(table) {
+  const wrapper = document.createElement('div');
+  wrapper.className = 'report-table-preview';
+  const caption = document.createElement('p');
+  caption.textContent = `预览 · ${Number(table.row_count) || (Array.isArray(table.preview) ? table.preview.length : 0)} 行`;
+  wrapper.append(caption);
+  const scroll = document.createElement('div');
+  scroll.className = 'report-table-preview-scroll';
+  const preview = document.createElement('table');
+  const headers = Array.isArray(table.headers) ? table.headers : [];
+  const head = document.createElement('thead'), headRow = document.createElement('tr');
+  headers.forEach(value => headRow.append(textNode('th', String(value ?? ''))));
+  head.append(headRow);
+  const body = document.createElement('tbody');
+  (Array.isArray(table.preview) ? table.preview : []).slice(0, 3).forEach(row => {
+    const values = Array.isArray(row) ? row : headers.map(header => row?.[header]);
+    const tr = document.createElement('tr');
+    values.forEach(value => tr.append(textNode('td', String(value ?? ''))));
+    body.append(tr);
+  });
+  preview.append(head, body);
+  scroll.append(preview);
+  wrapper.append(scroll);
+  return wrapper;
+}
+function renderReportTables() {
+  const list = $('report-tables-list');
+  list.replaceChildren();
+  const available = reportTablesCatalog.length > 0;
+  for (let index = 0; index < reportTablesCatalog.length; index++) {
+    const table = reportTablesCatalog[index];
+    const item = document.createElement('article');
+    item.className = 'report-table-item';
+    const heading = document.createElement('div');
+    heading.className = 'report-table-item-heading';
+    const label = document.createElement('label');
+    label.className = 'report-table-select';
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.value = String(table.id);
+    checkbox.checked = reportTableSelection.has(String(table.id));
+    checkbox.setAttribute('aria-label', `选择表格：${table.caption || `第 ${index + 1} 张表`}`);
+    label.append(checkbox, textNode('strong', String(table.caption || `第 ${index + 1} 张表`)));
+    heading.append(label);
+    const section = String(table.section || '未归属章节');
+    const anchor = reportSectionAnchor(section);
+    if (anchor) {
+      const locate = textNode('a', '定位章节', 'report-table-locate');
+      locate.href = `#${encodeURIComponent(anchor)}`;
+      locate.onclick = event => {
+        event.preventDefault();
+        const frame = $('preview');
+        if (frame.hidden || activeJob?.id !== activeId) return;
+        const target = new URL(frame.src, window.location.href);
+        target.hash = encodeURIComponent(anchor);
+        frame.src = target.href;
+        frame.scrollIntoView({behavior: 'smooth', block: 'start'});
+      };
+      heading.append(locate);
+    }
+    item.append(heading, textNode('p', `来源章节：${section}`, 'report-table-section'));
+    if (checkbox.checked) item.append(renderReportTablePreview(table));
+    list.append(item);
+  }
+  if (!available && reportTablesReportId) {
+    list.append(textNode('p', '这份报告没有可导出的表格。', 'report-tables-empty'));
+  }
+  const selected = reportTableSelection.size;
+  $('report-tables-selection-status').textContent = `已选择 ${selected} 张表`;
+  $('report-tables-select-all').disabled = !available || selected === reportTablesCatalog.length;
+  $('report-tables-clear').disabled = !selected;
+  $('report-tables-download').disabled = !selected;
+}
+async function loadReportTables(id, force = false) {
+  if (!force && reportTablesReportId === id) return;
+  const request = ++reportTablesRequest, owner = workspace;
+  reportTablesReportId = id;
+  reportTablesCatalog = [];
+  reportTableSelection = new Set();
+  $('report-table-workbook').hidden = false;
+  $('report-tables-status').textContent = '正在读取报告表格…';
+  $('report-tables-list').replaceChildren();
+  $('report-tables-selection-status').textContent = '已选择 0 张表';
+  $('report-tables-select-all').disabled = true;
+  $('report-tables-clear').disabled = true;
+  $('report-tables-download').disabled = true;
+  const current = () => request === reportTablesRequest && reportTablesReportId === id && activeId === id && owner === workspace;
+  try {
+    const [catalog, outline] = await Promise.all([
+      api(`/api/jobs/${encodeURIComponent(id)}/tables`).then(response => response.json()),
+      api(`/api/jobs/${encodeURIComponent(id)}/outline`).then(response => response.json()).catch(() => ({sections: []})),
+    ]);
+    if (!current()) return;
+    reportTablesCatalog = Array.isArray(catalog.tables) ? catalog.tables : [];
+    reportTablesTitle = String(catalog.title || activeJob?.title || '报告');
+    reportOutlineSections = Array.isArray(outline.sections) ? outline.sections : reportOutlineSections;
+    renderReportTables();
+    $('report-tables-status').textContent = reportTablesCatalog.length
+      ? `共找到 ${reportTablesCatalog.length} 张表格，可查看已勾选表格的表头和内容预览。`
+      : '这份报告没有可导出的表格。';
+  } catch (error) {
+    if (!current()) return;
+    $('report-tables-status').textContent = `表格目录读取失败：${error.message}`;
+  }
+}
+$('report-tables-list').addEventListener('change', event => {
+  const checkbox = event.target.closest('input[type="checkbox"]');
+  if (!checkbox) return;
+  const id = checkbox.value;
+  if (checkbox.checked) reportTableSelection.add(id);
+  else reportTableSelection.delete(id);
+  renderReportTables();
+  const updatedCheckbox = [...$('report-tables-list').querySelectorAll('input[type="checkbox"]')].find(item => item.value === id);
+  updatedCheckbox?.focus();
+});
+$('report-tables-select-all').onclick = () => {
+  reportTableSelection = new Set(reportTablesCatalog.map(table => String(table.id)));
+  renderReportTables();
+};
+$('report-tables-clear').onclick = () => {
+  reportTableSelection.clear();
+  renderReportTables();
+};
+$('report-tables-download').onclick = async () => {
+  if (!reportTablesReportId || !reportTableSelection.size) return;
+  const id = reportTablesReportId, owner = workspace;
+  const button = $('report-tables-download');
+  button.disabled = true;
+  $('report-tables-status').textContent = '正在生成 Excel 工作簿…';
+  try {
+    const response = await api(`/api/jobs/${encodeURIComponent(id)}/tables/export`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({table_ids: [...reportTableSelection]}),
+    });
+    const blob = await response.blob();
+    if (owner !== workspace || activeId !== id || reportTablesReportId !== id) return;
+    const url = URL.createObjectURL(blob), link = document.createElement('a');
+    link.href = url;
+    link.download = `工作簿-${id.slice(0, 8)}.xlsx`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    $('report-tables-status').textContent = `已下载《${reportTablesTitle}》的 Excel 工作簿。`;
+  } catch (error) {
+    if (owner === workspace && activeId === id && reportTablesReportId === id) {
+      $('report-tables-status').textContent = `工作簿下载失败：${error.message}`;
+    }
+  } finally {
+    if (owner === workspace && activeId === id && reportTablesReportId === id) renderReportTables();
+  }
+};
 function watchJob(id) {
   if(stream) stream.close();
   const watchedWorkspace = workspace;
@@ -1826,6 +2015,7 @@ async function selectJob(id) {
   resetReviewShare();
   activeId=id;notice();clearCitationCheck();if(stream){stream.close();stream=null;}
   clearReportOutline();
+  clearReportTables();
   activeJob=null;reportEditorDirty=false;reportSectionChecklists=[];renderReportChecklists();reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;$('report-version-results').replaceChildren();["preview","result-meta","cancel","progress-panel","agent-trace","failure","report-editor","report-checklists","report-version-compare"].forEach(panel=>$(panel).hidden=true);
   reviewCommentRequest++;reviewCommentsReportId=null;reviewComments=[];reviewCommentsProgress={};$('review-comments').hidden=true;$('review-anchor-navigator').hidden=true;$('export-review-comments-wrap').hidden=true;$('review-comment-list').replaceChildren();$('review-comment-status').textContent='';
   $('export-toc-wrap').hidden = true;
@@ -2271,6 +2461,7 @@ function resetEditor() {
   if ($('print-layout-dialog').open) $('print-layout-dialog').close();
   clearCitationCheck();
   clearReportOutline();
+  clearReportTables();
   selectionVersion++;
   batchVersion++;activeBatchId=null;compareVersion++;$('batch-panel').hidden=true;$('comparison').hidden=true;
   reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;

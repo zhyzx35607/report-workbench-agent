@@ -201,6 +201,10 @@ class CitationCheckRequest(BaseModel):
     markdown: str | None = Field(default=None, max_length=30000)
 
 
+class TableWorkbookExport(BaseModel):
+    table_ids: list[str] = Field(min_length=1, max_length=80)
+
+
 class NewReviewComment(BaseModel):
     anchor_type: Literal["section", "block"]
     anchor_id: str = Field(min_length=1, max_length=160)
@@ -2036,6 +2040,63 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.get("/api/jobs/{job_id}")
     def get_job(job_id: str, x_workspace_id: str | None = Header(default=None)):
         return owned(job_id, normalize_workspace(x_workspace_id))
+
+    @app.get("/api/jobs/{job_id}/tables")
+    def report_tables(job_id: str, x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        job = owned(job_id, workspace)
+        if job["status"] != "completed":
+            raise HTTPException(409, "只有已完成的报告可以查看表格目录")
+
+        from report_workbench_agent.table_workbook import list_tables
+
+        tables = list_tables(job["markdown"])
+        return {
+            "title": job["title"],
+            "tables": [
+                {
+                    "id": table["id"],
+                    "section": table["section"],
+                    "caption": table.get("caption", ""),
+                    "headers": table["headers"],
+                    "preview": table["rows"][:3],
+                    "row_count": len(table["rows"]),
+                }
+                for table in tables
+            ],
+        }
+
+    @app.post("/api/jobs/{job_id}/tables/export")
+    def export_report_tables(
+        job_id: str,
+        body: TableWorkbookExport,
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        workspace = normalize_workspace(x_workspace_id)
+        job = owned(job_id, workspace)
+        if job["status"] != "completed":
+            raise HTTPException(409, "只有已完成的报告可以导出表格")
+
+        from report_workbench_agent.table_workbook import build_workbook, list_tables
+
+        markdown = job["markdown"]
+        available_ids = {table["id"] for table in list_tables(markdown)}
+        table_ids = list(dict.fromkeys(body.table_ids))
+        if any(table_id not in available_ids for table_id in table_ids):
+            raise HTTPException(422, "所选表格已不在报告中，请刷新表格目录")
+        try:
+            content = build_workbook(job["title"], markdown, table_ids)
+        except ValueError as exc:
+            raise HTTPException(422, f"无法导出所选表格：{exc}") from exc
+        return Response(
+            content,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={
+                "Content-Disposition": f'attachment; filename="report-tables-{job_id[:8]}.xlsx"',
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, no-store",
+            },
+        )
 
     @app.post("/api/jobs/{job_id}/citation-check")
     def check_report_citations(
