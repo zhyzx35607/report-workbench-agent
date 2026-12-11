@@ -99,7 +99,9 @@ def _run_browser(base_url: str, browser_path: str | None) -> dict:
             browser = playwright.chromium.launch(headless=True, executable_path=browser_path)
             author_context = browser.new_context(viewport={"width": 1440, "height": 1000})
             author_context.add_init_script(
-                "if (location.origin === " + json.dumps(base_url) + ") "
+                "if (window === window.top && location.origin === "
+                + json.dumps(base_url)
+                + ") "
                 + "localStorage.setItem('report-workspace', "
                 + json.dumps(workspace)
                 + ");"
