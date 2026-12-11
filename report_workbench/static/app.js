@@ -8,6 +8,7 @@ let reportChartBlocks = [], reportChartBlockEditor = null, reportSectionChecklis
 let reportVersionsReportId = null, reportVersions = [], reportVersionsRequest = 0, reportCompareRequest = 0;
 let reportVersionDetails = new Map(), reportVersionSectionsRequest = 0;
 let reviewCommentsReportId = null, reviewComments = [], reviewCommentsProgress = {}, reviewCommentRequest = 0;
+let reviewShareReportId = null, reviewShareActive = false, reviewShareUrl = '', reviewShareRequest = 0;
 let reportOutlineReportId = null, reportOutlineRequest = 0;
 let selectionVersion = 0, historyVersion = 0;
 let activeBatchId = null, batchVersion = 0, batchHistoryVersion = 0, compareVersion = 0;
@@ -1055,6 +1056,119 @@ reviewCommentForm.onsubmit = event => {
   submitReviewComment($('review-comment-body').value.trim());
 };
 $('review-comments-filter').onchange = () => loadReviewComments();
+function resetReviewShare() {
+  reviewShareRequest++;
+  reviewShareReportId = null;
+  reviewShareActive = false;
+  reviewShareUrl = '';
+  $('review-share-panel').hidden = true;
+  $('review-share-status').textContent = '';
+  $('review-share-link').value = '';
+  $('review-share-link-row').hidden = true;
+  $('review-share-revoke').hidden = true;
+  $('review-share-create').textContent = '生成审阅链接';
+  $('review-share-create').disabled = false;
+}
+function renderReviewShare(message) {
+  $('review-share-panel').hidden = !activeJob || activeJob.id !== activeId || activeJob.status !== 'completed';
+  $('review-share-create').textContent = reviewShareActive ? '生成新链接' : '生成审阅链接';
+  $('review-share-revoke').hidden = !reviewShareActive;
+  $('review-share-link-row').hidden = !reviewShareUrl;
+  $('review-share-link').value = reviewShareUrl;
+  if (message !== undefined) $('review-share-status').textContent = message;
+  else if (reviewShareUrl) $('review-share-status').textContent = '审阅链接已生成，可复制后发送给同事。';
+  else if (reviewShareActive) $('review-share-status').textContent = '当前已有有效审阅链接，但本页面未保留其地址。生成新链接会使旧链接失效。';
+  else $('review-share-status').textContent = '';
+}
+async function loadReviewShare(reportId = activeId) {
+  if (!reportId) return;
+  const request = ++reviewShareRequest, owner = workspace;
+  reviewShareReportId = reportId;
+  renderReviewShare('正在读取审阅链接状态…');
+  try {
+    const data = await (await api(`/api/jobs/${encodeURIComponent(reportId)}/review-share`)).json();
+    if (request !== reviewShareRequest || owner !== workspace || activeId !== reportId) return;
+    reviewShareActive = Boolean(data.share?.active);
+    reviewShareUrl = '';
+    const storageKey = `report-review-share:${encodeURIComponent(owner)}:${encodeURIComponent(reportId)}`;
+    try {
+      if (reviewShareActive) {
+        const token = sessionStorage.getItem(storageKey);
+        if (token) reviewShareUrl = new URL(`/review/${encodeURIComponent(token)}`, window.location.href).href;
+      } else {
+        sessionStorage.removeItem(storageKey);
+      }
+    } catch {
+      // Storage may be unavailable in restricted browser contexts.
+    }
+    renderReviewShare();
+  } catch (error) {
+    if (request === reviewShareRequest && owner === workspace && activeId === reportId) renderReviewShare(error.message);
+  }
+}
+async function createReviewShare() {
+  const reportId = activeId, owner = workspace;
+  if (!reportId || activeJob?.status !== 'completed') return;
+  if (reportEditorDirty || reportBrandDirty || reportBrandSelectionDirty) {
+    renderReviewShare('请先保存报告内容和封面页脚，再生成审阅链接。');
+    return;
+  }
+  const button = $('review-share-create');
+  button.disabled = true;
+  renderReviewShare('正在生成审阅链接…');
+  try {
+    const data = await (await api(`/api/jobs/${encodeURIComponent(reportId)}/review-share`, {method: 'POST'})).json();
+    if (owner !== workspace || activeId !== reportId) return;
+    reviewShareActive = true;
+    reviewShareUrl = new URL(data.url, window.location.href).href;
+    try {
+      sessionStorage.setItem(`report-review-share:${encodeURIComponent(owner)}:${encodeURIComponent(reportId)}`, data.token);
+    } catch {
+      // The link remains available in this page even when browser storage is unavailable.
+    }
+    renderReviewShare();
+  } catch (error) {
+    if (owner === workspace && activeId === reportId) renderReviewShare(error.message);
+  } finally {
+    if (owner === workspace && activeId === reportId) button.disabled = false;
+  }
+}
+async function revokeReviewShare() {
+  const reportId = activeId, owner = workspace;
+  if (!reportId || !reviewShareActive) return;
+  const button = $('review-share-revoke');
+  button.disabled = true;
+  renderReviewShare('正在撤销审阅链接…');
+  try {
+    await api(`/api/jobs/${encodeURIComponent(reportId)}/review-share`, {method: 'DELETE'});
+    if (owner !== workspace || activeId !== reportId) return;
+    reviewShareActive = false;
+    reviewShareUrl = '';
+    try {
+      sessionStorage.removeItem(`report-review-share:${encodeURIComponent(owner)}:${encodeURIComponent(reportId)}`);
+    } catch {
+      // The server-side revocation is authoritative.
+    }
+    renderReviewShare('审阅链接已撤销。');
+  } catch (error) {
+    if (owner === workspace && activeId === reportId) renderReviewShare(error.message);
+  } finally {
+    if (owner === workspace && activeId === reportId) button.disabled = false;
+  }
+}
+$('review-share-create').onclick = () => createReviewShare();
+$('review-share-revoke').onclick = () => revokeReviewShare();
+$('review-share-copy').onclick = async () => {
+  if (!reviewShareUrl) return;
+  try {
+    await navigator.clipboard.writeText(reviewShareUrl);
+    renderReviewShare('审阅链接已复制。');
+  } catch {
+    $('review-share-link').focus();
+    $('review-share-link').select();
+    renderReviewShare('请复制已选中的审阅链接。');
+  }
+};
 function updateReportVersionControls() {
   const left = $('report-version-left').value, right = $('report-version-right').value;
   const ready = reportVersions.length >= 2 && left && right && left !== right;
@@ -1540,6 +1654,7 @@ async function refreshHistory() {
 function renderJob(job) {
   const newReport = job.id !== reportEditorSourceId;
   if (newReport) {
+    resetReviewShare();
     reportEditorSourceId = job.id;
     reportEditorDirty = false;
     $('report-editor').open = job.template === 'docx-import';
@@ -1589,6 +1704,7 @@ function renderJob(job) {
     if (reportOutlineReportId !== job.id) loadReportOutline(job.id);
     refreshReviewCommentAnchors();
     if (reviewCommentsReportId !== job.id) loadReviewComments(job.id);
+    if (reviewShareReportId !== job.id) loadReviewShare(job.id);
   }
   $("agent-trace").hidden=job.mode!=="agent";$("trace-list").replaceChildren();
   (job.trace||[]).forEach(entry=>{const li=document.createElement("li");li.dataset.status=entry.status;const round=document.createElement("span");round.textContent=`第 ${entry.round} 轮`;const summary=document.createElement("span");summary.textContent=entry.summary+(entry.arguments?' · 参数 '+JSON.stringify(entry.arguments):'')+(entry.duration_ms!==undefined?` · ${entry.duration_ms} ms`:'')+(entry.kind==='model'&&entry.status==='completed'?' · tokens '+(entry.usage?JSON.stringify(entry.usage):'未提供'):'');li.append(round,summary);$("trace-list").append(li);});
@@ -1700,6 +1816,7 @@ async function selectJob(id) {
   reportBrandSelectionDirty = false;
   const version = ++selectionVersion, requestedWorkspace = workspace;
   const current = () => version === selectionVersion && activeId === id && requestedWorkspace === workspace;
+  resetReviewShare();
   activeId=id;notice();clearCitationCheck();if(stream){stream.close();stream=null;}
   clearReportOutline();
   activeJob=null;reportEditorDirty=false;reportSectionChecklists=[];renderReportChecklists();reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;$('report-version-results').replaceChildren();["preview","result-meta","cancel","progress-panel","agent-trace","failure","report-editor","report-checklists","report-version-compare"].forEach(panel=>$(panel).hidden=true);
@@ -2033,6 +2150,7 @@ function resetEditor() {
   batchVersion++;activeBatchId=null;compareVersion++;$('batch-panel').hidden=true;$('comparison').hidden=true;
   reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;
   reviewCommentRequest++;reviewCommentsReportId=null;reviewComments=[];reviewCommentsProgress={};$('review-comments').hidden=true;$('review-anchor-navigator').hidden=true;$('export-review-comments-wrap').hidden=true;$('review-comment-list').replaceChildren();$('review-comment-status').textContent='';
+  resetReviewShare();
   $('export-toc-wrap').hidden = true;
   if(stream){stream.close();stream=null;}activeId=null;activeJob=null;reportEditorSourceId=null;reportEditorDirty=false;reportBrandDirty=false;reportBrandSelectionDirty=false;showReportBrandKit(null);sources=[];renderSources();notice();
   reportChartBlocks = []; reportSectionChecklists = []; reportChartBlockEditor.reset(); reportChartBlockEditor.setBlocks([]);

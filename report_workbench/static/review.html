@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>报告审阅</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="shared-review-page">
+  <main class="shared-review-main">
+    <header class="shared-review-header">
+      <a class="shared-review-brand" href="/">纸页 · 报告工作台</a>
+      <p>只读报告审阅</p>
+      <h1 id="shared-report-title">正在载入报告…</h1>
+      <p>查看报告后，可选择章节提交意见。</p>
+    </header>
+    <p id="shared-review-status" class="shared-review-status" role="status" aria-live="polite"></p>
+    <section id="shared-report" class="shared-report" hidden aria-label="报告内容">
+      <iframe id="shared-report-frame" title="只读报告内容" sandbox=""></iframe>
+    </section>
+    <section id="shared-comment-section" class="shared-comment-section" hidden aria-labelledby="shared-comment-title">
+      <div class="shared-review-section-heading">
+        <div>
+          <h2 id="shared-comment-title">提交章节意见</h2>
+          <p>意见会发送给报告作者。</p>
+        </div>
+      </div>
+      <form id="shared-comment-form" class="shared-comment-form">
+        <label>所属章节<select id="shared-comment-anchor" required></select></label>
+        <label>署名<input id="shared-comment-author" maxlength="120" autocomplete="name" required></label>
+        <label class="shared-comment-body">意见<textarea id="shared-comment-body" rows="4" maxlength="10000" placeholder="写下需要作者查看的内容" required></textarea></label>
+        <button id="shared-comment-submit" class="button primary" type="submit">提交意见</button>
+      </form>
+    </section>
+    <section id="shared-comment-list-section" class="shared-comment-list-section" hidden aria-labelledby="shared-comments-title">
+      <div class="shared-review-section-heading">
+        <div>
+          <h2 id="shared-comments-title">已有意见</h2>
+          <p id="shared-comment-count"></p>
+        </div>
+      </div>
+      <div id="shared-comment-list" class="shared-comment-list"></div>
+    </section>
+  </main>
+  <script>
+    const $ = id => document.getElementById(id);
+    let reportComments = [];
+    let reportAnchors = [];
+
+    function status(message, error = false) {
+      const element = $('shared-review-status');
+      element.textContent = message;
+      element.dataset.error = error ? 'true' : 'false';
+    }
+
+    async function request(url, options = {}) {
+      const response = await fetch(url, options);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.detail || '请求失败，请刷新页面后重试。');
+      return data;
+    }
+
+    function sectionSlug(label) {
+      const normalized = label.normalize('NFKC').toLocaleLowerCase('zh-CN');
+      const slug = normalized.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
+      return slug || encodeURIComponent(normalized);
+    }
+
+    function getSections(markdown) {
+      const sections = [{type: 'section', id: 'section:0', label: '报告正文'}];
+      const occurrences = new Map();
+      for (const match of markdown.matchAll(/^#{1,6}\s+(.+?)\s*#*\s*$/gm)) {
+        const label = match[1].trim();
+        const slug = sectionSlug(label);
+        const occurrence = (occurrences.get(slug) || 0) + 1;
+        occurrences.set(slug, occurrence);
+        sections.push({
+          type: 'section',
+          id: `section:heading:${slug}${occurrence > 1 ? `-${occurrence}` : ''}`,
+          label,
+        });
+      }
+      return sections;
+    }
+
+    function renderComments() {
+      const section = $('shared-comment-list-section');
+      const list = $('shared-comment-list');
+      section.hidden = reportComments.length === 0;
+      $('shared-comment-count').textContent = `${reportComments.length} 条意见`;
+      list.replaceChildren();
+      for (const comment of reportComments) {
+        const card = document.createElement('article');
+        card.className = 'shared-comment';
+        const heading = document.createElement('div');
+        heading.className = 'shared-comment-heading';
+        const author = document.createElement('strong');
+        author.textContent = comment.author;
+        const anchor = document.createElement('span');
+        anchor.textContent = comment.anchor_label || '报告正文';
+        heading.append(author, anchor);
+        const body = document.createElement('p');
+        body.textContent = comment.body;
+        card.append(heading, body);
+        for (const reply of comment.replies || []) {
+          const replyCard = document.createElement('div');
+          replyCard.className = 'shared-comment-reply';
+          const replyAuthor = document.createElement('strong');
+          replyAuthor.textContent = reply.author;
+          const replyBody = document.createElement('p');
+          replyBody.textContent = reply.body;
+          replyCard.append(replyAuthor, replyBody);
+          card.append(replyCard);
+        }
+        list.append(card);
+      }
+    }
+
+    async function submitComment(event) {
+      event.preventDefault();
+      const button = $('shared-comment-submit');
+      const selected = $('shared-comment-anchor').selectedOptions[0];
+      const body = $('shared-comment-body').value.trim();
+      const author = $('shared-comment-author').value.trim();
+      if (!selected || !body || !author) return;
+      button.disabled = true;
+      status('正在提交意见…');
+      try {
+        const comment = await request(`/api/review-shares/${encodeURIComponent(location.pathname.split('/').filter(Boolean).pop())}/comments`, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            anchor_type: selected.dataset.type,
+            anchor_id: selected.value,
+            anchor_label: selected.dataset.label,
+            body,
+            author,
+          }),
+        });
+        reportComments.push(comment);
+        $('shared-comment-body').value = '';
+        renderComments();
+        status('意见已提交，感谢审阅。');
+      } catch (error) {
+        status(error.message, true);
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    async function loadSharedReport() {
+      const token = location.pathname.split('/').filter(Boolean).pop();
+      try {
+        const data = await request(`/api/review-shares/${encodeURIComponent(token)}`);
+        const report = data.report;
+        $('shared-report-title').textContent = report.title || '报告审阅';
+        document.title = `${report.title || '报告审阅'} · 纸页`;
+        $('shared-report-frame').srcdoc = report.html;
+        $('shared-report').hidden = false;
+        reportAnchors = getSections(report.markdown || '');
+        $('shared-comment-anchor').replaceChildren(...reportAnchors.map(anchor => {
+          const option = document.createElement('option');
+          option.value = anchor.id;
+          option.dataset.type = anchor.type;
+          option.dataset.label = anchor.label;
+          option.textContent = anchor.label;
+          return option;
+        }));
+        $('shared-comment-section').hidden = false;
+        reportComments = Array.isArray(data.comments) ? data.comments : [];
+        renderComments();
+        status('报告已载入。');
+      } catch (error) {
+        $('shared-report-title').textContent = '无法打开审阅链接';
+        status(error.message, true);
+      }
+    }
+
+    $('shared-comment-form').addEventListener('submit', submitComment);
+    loadSharedReport();
+  </script>
+</body>
+</html>

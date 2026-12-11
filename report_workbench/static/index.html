@@ -300,6 +300,11 @@
       <div class="review-anchor-navigator-heading"><h3 id="review-anchor-navigator-title">按章节查看意见</h3><p>查看各章节的意见数量，定位到正文并添加意见。</p></div>
       <div id="review-anchor-list" class="review-anchor-list"></div>
     </section>
+    <section id="review-share-panel" class="review-share-panel" hidden aria-labelledby="review-share-title">
+      <div class="review-share-heading"><div><h3 id="review-share-title">邀请同事审阅</h3><p>生成只读审阅链接，同事可针对具体章节提交意见。</p></div><div class="review-share-actions"><button id="review-share-create" class="button secondary" type="button">生成审阅链接</button><button id="review-share-revoke" class="button secondary" type="button" hidden>撤销链接</button></div></div>
+      <p id="review-share-status" class="review-share-status" role="status"></p>
+      <div id="review-share-link-row" class="review-share-link-row" hidden><input id="review-share-link" type="url" readonly aria-label="审阅链接"><button id="review-share-copy" class="button secondary" type="button">复制链接</button></div>
+    </section>
     <section id="citation-check-results" class="citation-check-results" hidden aria-labelledby="citation-check-title" aria-live="polite">
       <div class="citation-check-heading"><div><h3 id="citation-check-title">引用检查</h3><p id="citation-check-summary"></p></div><button id="citation-check-close" class="button secondary" type="button">收起结果</button></div>
       <div id="citation-check-groups" class="citation-check-groups"></div>

@@ -50,6 +50,7 @@ from report_workbench_agent.docx_import import convert_docx
 from report_workbench_agent.version_compare.core import compare_sections
 from report_workbench_agent.section_version_compare import compare_section_versions
 from report_workbench_agent.review_comments import ReviewCommentNotFound, ReviewComments
+from report_workbench_agent.review_sharing import ReviewShareNotFound, ReviewSharing
 from report_workbench_agent.brand_kit import (
     brand_kit_markup,
     normalize_brand_kit,
@@ -565,6 +566,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         app.state.queue_slot = asyncio.Semaphore(concurrency)
         app.state.store = Store(data_dir or Path(os.getenv("REPORT_DATA_DIR", "data")))
         app.state.review_comments = ReviewComments(app.state.store)
+        app.state.review_sharing = ReviewSharing(app.state.store)
         yield
         for task in list(tasks.values()):
             task.cancel()
@@ -1730,6 +1732,79 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         return {**updated, "progress": app.state.review_comments.summary(job_id, workspace)}
+
+    @app.get("/api/jobs/{job_id}/review-share")
+    def get_review_share(job_id: str, x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        completed_report(job_id, workspace)
+        active = app.state.review_sharing.active(job_id, workspace)
+        return {"share": {"active": True} if active else None}
+
+    @app.post("/api/jobs/{job_id}/review-share", status_code=201)
+    def create_review_share(
+        job_id: str, request: Request, x_workspace_id: str | None = Header(default=None),
+    ):
+        workspace = normalize_workspace(x_workspace_id)
+        completed_report(job_id, workspace)
+        try:
+            token = app.state.review_sharing.create(job_id, workspace)
+        except ReviewShareNotFound as exc:
+            raise HTTPException(404, "找不到可分享的已完成报告") from exc
+        return {"token": token, "url": f"{str(request.base_url).rstrip('/')}/review/{token}"}
+
+    @app.delete("/api/jobs/{job_id}/review-share")
+    def revoke_review_share(job_id: str, x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        completed_report(job_id, workspace)
+        return {"revoked": app.state.review_sharing.revoke(job_id, workspace)}
+
+    def shared_report(token: str):
+        try:
+            report_id, workspace = app.state.review_sharing.resolve(token)
+        except ReviewShareNotFound as exc:
+            raise HTTPException(404, "审阅链接无效或已撤销") from exc
+        job = app.state.store.get(report_id, workspace)
+        if job is None or job["status"] != "completed":
+            raise HTTPException(404, "审阅链接无效或已撤销")
+        return report_id, workspace, job
+
+    @app.get("/api/review-shares/{token}")
+    def get_shared_report(token: str):
+        report_id, workspace, job = shared_report(token)
+        resources = app.state.store.report_resources(report_id, workspace)
+        markdown = inline_report_resources(job["markdown"], report_id, workspace, resources)
+        checklist_markdown = section_checklists_markdown(job.get("section_checklists", []))
+        rendered = export_html(
+            markdown, job["title"], job.get("evidence", []), job.get("chart_blocks", []),
+            checklist_markdown, job.get("brand_kit"),
+        )
+        report = {
+            "title": job["title"],
+            "html": rendered,
+            "markdown": job["markdown"],
+            "chart_blocks": job.get("chart_blocks", []),
+            "section_checklists": job.get("section_checklists", []),
+        }
+        comments = app.state.review_comments.list(report_id, workspace)
+        return {"report": report, "comments": comments}
+
+    @app.post("/api/review-shares/{token}/comments", status_code=201)
+    def add_shared_review_comment(token: str, body: NewReviewComment):
+        report_id, workspace, _ = shared_report(token)
+        try:
+            return app.state.review_comments.create(
+                report_id, workspace, body.anchor_type, body.anchor_id.strip(),
+                body.anchor_label.strip(), body.body.strip(), body.author.strip(),
+            )
+        except ReviewCommentNotFound as exc:
+            raise HTTPException(404, "报告或章节不存在") from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.get("/review/{token}")
+    def shared_review_page(token: str):
+        shared_report(token)
+        return FileResponse(STATIC / "review.html")
 
     @app.get("/api/jobs/{job_id}/versions")
     def report_versions(job_id: str, x_workspace_id: str | None = Header(default=None)):
