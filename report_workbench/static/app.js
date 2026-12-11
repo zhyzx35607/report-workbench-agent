@@ -4030,6 +4030,10 @@ for (const eventName of ['click', 'keyup', 'mouseup', 'select', 'blur']) {
   });
 }
 function saveSelectedTextAsReusableBlock() {
+  if (!activeJob || activeJob.id !== activeId || activeJob.status !== 'completed') {
+    $('reusable-block-status').textContent = '请先打开一份已完成报告，再收藏选中文字。';
+    return;
+  }
   const editor = $('report-markdown-editor');
   const start = editor.selectionStart, end = editor.selectionEnd;
   if (start === end) {
