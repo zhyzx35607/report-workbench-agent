@@ -117,7 +117,6 @@ def main() -> int:
                     def open_report():
                         page = context.new_page()
                         page.set_default_timeout(30_000)
-                        page.set_default_expect_timeout(30_000)
                         page.goto(base_url, wait_until="domcontentloaded")
                         expect(page.locator("#history .history-item")).to_have_count(1)
                         page.locator("#history .history-item").click()

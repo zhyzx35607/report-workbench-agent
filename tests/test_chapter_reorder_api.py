@@ -1,9 +1,11 @@
 from html.parser import HTMLParser
+import re
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
 from report_workbench.app import create_app
+from report_workbench_agent.table_of_contents import extract_headings
 
 
 REPORT = """# Annual Report
@@ -106,7 +108,10 @@ def test_reordered_report_is_saved_and_exports_renumbered_linked_sections(tmp_pa
         assert markdown_export.status_code == 200
         markdown = markdown_export.text
         assert markdown.index("- [1. Risks](#1-risks)") < markdown.index("- [2. Overview](#2-overview)")
-        assert markdown.index("## 1. Risks") < markdown.index("## 2. Overview") < markdown.index("## 3. Results")
+        markdown_without_explicit_anchors = re.sub(r'<a id="[^"]+"></a>\s*', "", markdown)
+        assert [heading["title"] for heading in extract_headings(markdown_without_explicit_anchors, max_level=6)] == [
+            "1. Risks", "2. Overview", "3. Results",
+        ]
         assert "[risks](#1-risks)" in markdown
         assert "[results](#3-results)" in markdown
 
