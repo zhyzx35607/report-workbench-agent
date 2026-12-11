@@ -282,6 +282,14 @@
       <div class="report-reusable-blocks-editor-tools"><span>编辑章节时可直接收藏选中文字，或打开片段库插入已有内容。</span><button id="reusable-block-editor-save-selection" class="button secondary" type="button">收藏选中文字</button><a href="#reusable-blocks">打开片段库</a></div>
       <label for="report-markdown-editor">报告内容</label>
       <textarea id="report-markdown-editor" rows="18" spellcheck="false"></textarea>
+      <section id="chapter-reorder-panel" class="chapter-reorder-panel" aria-labelledby="chapter-reorder-title">
+        <div class="chapter-reorder-heading">
+          <div><h3 id="chapter-reorder-title">章节结构调整</h3><p>拖动章节可改变位置，放在另一章节中间可设为子章节。章节编号、目录和跳转会自动更新。</p></div>
+          <button id="undo-chapter-reorder" class="button secondary" type="button" disabled>撤销上一步</button>
+        </div>
+        <p id="chapter-reorder-status" class="chapter-reorder-status" role="status" aria-live="polite">正在读取章节结构…</p>
+        <ul id="chapter-reorder-tree" class="chapter-reorder-tree" role="tree" aria-label="报告章节，可拖动调整顺序"></ul>
+      </section>
       <div class="citation-check-actions"><button id="citation-check-draft" class="button secondary" type="button">检查当前草稿引用</button><span id="citation-check-status" role="status"></span></div>
       <section class="report-brand-kit-editor" aria-labelledby="report-brand-kit-title">
         <div class="report-brand-kit-heading"><div><h3 id="report-brand-kit-title">报告封面与页脚</h3><p>套用团队样式后，仍可在此单独修改这份报告的文字、标识和颜色。</p></div><label>套用团队样式<select id="report-brand-kit-select"><option value="">选择已保存样式</option></select></label></div>
@@ -379,6 +387,13 @@
     </div>
     <p id="template-save-status" class="template-status" role="status"></p>
     <div class="template-dialog-actions"><button id="template-save-cancel" class="button secondary" type="button">取消</button><button id="template-save-submit" class="button primary" type="button">保存模板</button></div>
+  </dialog>
+  <dialog id="chapter-structure-preview" class="chapter-structure-preview" aria-labelledby="chapter-structure-preview-title">
+    <form method="dialog" class="presentation-heading"><div><h2 id="chapter-structure-preview-title">保存前结构预览</h2><p>确认章节顺序、层级和编号后保存报告。</p></div><button class="presentation-close" aria-label="关闭">×</button></form>
+    <p id="chapter-structure-preview-summary" class="chapter-structure-preview-summary"></p>
+    <ul id="chapter-structure-preview-list" class="chapter-structure-preview-list"></ul>
+    <p id="chapter-structure-preview-status" class="chapter-structure-preview-status" role="status"></p>
+    <div class="template-dialog-actions"><button id="chapter-structure-preview-cancel" class="button secondary" type="button">继续编辑</button><button id="chapter-structure-preview-save" class="button primary" type="button">确认保存</button></div>
   </dialog>
   <dialog id="template-create-dialog" class="template-dialog">
     <form method="dialog" class="presentation-heading"><div><h2 id="template-create-heading">新建报告</h2><p id="template-create-description"></p></div><button class="presentation-close" aria-label="关闭">×</button></form>

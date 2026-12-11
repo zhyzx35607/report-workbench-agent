@@ -49,6 +49,11 @@ from report_workbench_agent.chart_blocks import (
 from report_workbench_agent.docx_import import convert_docx
 from report_workbench_agent.version_compare.core import compare_sections
 from report_workbench_agent.section_version_compare import compare_section_versions
+from report_workbench_agent.chapter_reorder import (
+    apply_chapter_operations,
+    chapter_outline,
+    preview_structure,
+)
 from report_workbench_agent.review_comments import ReviewCommentNotFound, ReviewComments
 from report_workbench_agent.review_sharing import ReviewShareNotFound, ReviewSharing
 from report_workbench_agent.brand_kit import (
@@ -178,6 +183,18 @@ class EditSavedReport(BaseModel):
     chart_blocks: list[dict] = Field(default_factory=list, max_length=12)
     version_name: str | None = Field(default=None, max_length=80)
     section_checklists: list[SectionChecklistGroup] | None = Field(default=None, max_length=80)
+
+
+class ChapterReorderOperation(BaseModel):
+    type: Literal["move", "move_up", "move_down", "indent", "outdent"]
+    anchor: str = Field(min_length=1, max_length=240)
+    target_anchor: str | None = Field(default=None, max_length=240)
+    placement: Literal["before", "after", "inside"] = "before"
+
+
+class ChapterReorderRequest(BaseModel):
+    markdown: str = Field(min_length=1, max_length=30000)
+    operations: list[ChapterReorderOperation] = Field(default_factory=list, max_length=40)
 
 
 class PrintLayoutUpdate(BaseModel):
@@ -1656,6 +1673,25 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                                                        chart_blocks, body.version_name, section_checklists):
             raise HTTPException(409, "报告状态已变化，请重新打开后再保存")
         return owned(job_id, workspace)
+
+    @app.post("/api/jobs/{job_id}/chapter-reorder")
+    def reorder_report_chapters(job_id: str, body: ChapterReorderRequest,
+                                x_workspace_id: str | None = Header(default=None)):
+        workspace = normalize_workspace(x_workspace_id)
+        job = owned(job_id, workspace)
+        if job["status"] != "completed":
+            raise HTTPException(409, "只有已完成的报告可以调整章节")
+        operations = [operation.model_dump(exclude_none=True) for operation in body.operations]
+        if any(operation["type"] == "move" and not operation.get("target_anchor")
+               for operation in operations):
+            raise HTTPException(422, "拖动章节时必须指定目标章节")
+        try:
+            markdown = apply_chapter_operations(body.markdown, operations)
+            sections = chapter_outline(markdown)
+            structure = preview_structure(job["markdown"], markdown)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {"markdown": markdown, "sections": sections, "structure": structure}
 
     def completed_report(job_id: str, workspace: str):
         job = owned(job_id, workspace)
