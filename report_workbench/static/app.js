@@ -1937,7 +1937,11 @@ function renderJob(job) {
   if (done) {
     if (reportOutlineReportId !== job.id) loadReportOutline(job.id);
     if (reportTablesReportId !== job.id) loadReportTables(job.id);
-    if (executiveSummaryReportId !== job.id) loadExecutiveSummary(job.id);
+    if (executiveSummaryControlsAvailable()) {
+      if (executiveSummaryReportId !== job.id) loadExecutiveSummary(job.id);
+    } else {
+      clearExecutiveSummary();
+    }
     refreshReviewCommentAnchors();
     if (reviewCommentsReportId !== job.id) loadReviewComments(job.id);
     if (reviewShareReportId !== job.id) loadReviewShare(job.id);
@@ -1954,6 +1958,16 @@ function renderJob(job) {
 }
 function executiveSummarySelection() {
   return Array.from($('executive-summary-sections').querySelectorAll('input:checked'), input => input.value);
+}
+const executiveSummaryControlIds = [
+  'executive-summary-panel', 'executive-summary-sections', 'executive-summary-editor',
+  'executive-summary-version', 'executive-summary-title-preview', 'executive-summary-status',
+  'executive-summary-preview', 'executive-summary-generate', 'executive-summary-save',
+  'executive-summary-load-version', 'executive-summary-export-md',
+  'executive-summary-export-html', 'executive-summary-print',
+];
+function executiveSummaryControlsAvailable() {
+  return executiveSummaryControlIds.every(id => $(id));
 }
 function executiveSummarySourcesMatch() {
   const selected = executiveSummarySelection();
@@ -2014,11 +2028,13 @@ function clearExecutiveSummary() {
   executiveSummarySourceSections = [];
   executiveSummaryBusy = false;
   executiveSummaryReportTitle = '';
+  if (!executiveSummaryControlsAvailable()) return;
   $('executive-summary-panel').hidden = true;
   $('executive-summary-sections').replaceChildren();
   $('executive-summary-editor').value = '';
-  $('executive-summary-version').replaceChildren(textNode('option', '暂无保存版本'));
-  $('executive-summary-version').firstElementChild.value = '';
+  const emptyVersion = textNode('option', '暂无保存版本');
+  emptyVersion.value = '';
+  $('executive-summary-version').replaceChildren(emptyVersion);
   $('executive-summary-title-preview').textContent = '';
   $('executive-summary-status').textContent = '';
   renderExecutiveSummaryPreview();
@@ -2053,6 +2069,10 @@ function showExecutiveSummaryVersion(version) {
   updateExecutiveSummaryActions();
 }
 async function loadExecutiveSummary(id) {
+  if (!executiveSummaryControlsAvailable()) {
+    clearExecutiveSummary();
+    return;
+  }
   clearExecutiveSummary();
   const request = ++executiveSummaryRequest, owner = workspace;
   executiveSummaryReportId = id;
@@ -2225,31 +2245,33 @@ async function exportExecutiveSummary(format) {
     if (owner === workspace && activeId === id) $('executive-summary-status').textContent = `摘要导出失败：${error.message}`;
   }
 }
-$('executive-summary-generate').onclick = generateExecutiveSummary;
-$('executive-summary-save').onclick = saveExecutiveSummary;
-$('executive-summary-load-version').onclick = loadExecutiveSummaryVersion;
-$('executive-summary-version').onchange = updateExecutiveSummaryActions;
-$('executive-summary-editor').oninput = () => {
-  executiveSummaryDirty = true;
-  renderExecutiveSummaryPreview();
-  updateExecutiveSummaryActions();
-  $('executive-summary-status').textContent = executiveSummarySourcesMatch()
-    ? '摘要有未保存的编辑，导出时会自动保存新版本。'
-    : '摘要有未保存的编辑，章节选择已调整，请重新生成后再保存或导出。';
-};
-$('executive-summary-sections').onchange = () => {
-  updateExecutiveSummaryActions();
-  $('executive-summary-status').textContent = !executiveSummarySelection().length
-    ? '请至少选择一个报告章节。'
-    : !executiveSummarySourcesMatch()
-      ? '章节选择已调整，请重新生成摘要后再保存或导出。'
-      : executiveSummaryDirty
-        ? '摘要有未保存的编辑，章节选择与当前摘要来源一致。'
-        : '章节选择与当前摘要来源一致。';
-};
-$('executive-summary-export-md').onclick = () => exportExecutiveSummary('md');
-$('executive-summary-export-html').onclick = () => exportExecutiveSummary('html');
-$('executive-summary-print').onclick = () => exportExecutiveSummary('print');
+if (executiveSummaryControlsAvailable()) {
+  $('executive-summary-generate').onclick = generateExecutiveSummary;
+  $('executive-summary-save').onclick = saveExecutiveSummary;
+  $('executive-summary-load-version').onclick = loadExecutiveSummaryVersion;
+  $('executive-summary-version').onchange = updateExecutiveSummaryActions;
+  $('executive-summary-editor').oninput = () => {
+    executiveSummaryDirty = true;
+    renderExecutiveSummaryPreview();
+    updateExecutiveSummaryActions();
+    $('executive-summary-status').textContent = executiveSummarySourcesMatch()
+      ? '摘要有未保存的编辑，导出时会自动保存新版本。'
+      : '摘要有未保存的编辑，章节选择已调整，请重新生成后再保存或导出。';
+  };
+  $('executive-summary-sections').onchange = () => {
+    updateExecutiveSummaryActions();
+    $('executive-summary-status').textContent = !executiveSummarySelection().length
+      ? '请至少选择一个报告章节。'
+      : !executiveSummarySourcesMatch()
+        ? '章节选择已调整，请重新生成摘要后再保存或导出。'
+        : executiveSummaryDirty
+          ? '摘要有未保存的编辑，章节选择与当前摘要来源一致。'
+          : '章节选择与当前摘要来源一致。';
+  };
+  $('executive-summary-export-md').onclick = () => exportExecutiveSummary('md');
+  $('executive-summary-export-html').onclick = () => exportExecutiveSummary('html');
+  $('executive-summary-print').onclick = () => exportExecutiveSummary('print');
+}
 function clearReportOutline() {
   reportOutlineRequest++;
   reportOutlineReportId = null;

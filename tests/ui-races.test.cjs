@@ -17,12 +17,13 @@ const citationsClear = {
   missing_references: [], invalid_citations: [], unused_sources: [],
 };
 
-async function harness() {
+async function harness({ missingElements = [] } = {}) {
   const elements = new Map(), pending = [], requests = [], downloads = [], prints = [], streams = [], timers = [];
+  const missing = new Set(missingElements);
   const checkedTemplates = ['study', 'comparison', 'overview'];
   let automaticHistory = true, uuid = 0, confirmResult = true;
-  function element() {
-    return { hidden: false, textContent: '', disabled: false, src: '', value: '', dataset: {}, children: [], listeners: {},
+  function element(tagName = 'div') {
+    return { tagName: tagName.toUpperCase(), hidden: false, textContent: '', disabled: false, src: '', value: '', dataset: {}, children: [], listeners: {},
       addEventListener(name, callback) { (this.listeners[name] ||= []).push(callback); },
       dispatchEvent(event) { for (const callback of this.listeners[event.type] || []) callback.call(this, event); },
       replaceChildren(...values) { this.children = values; },
@@ -33,10 +34,16 @@ async function harness() {
       close() { this.open = false; },
       setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
       querySelectorAll(selector) {
-        if (selector !== 'input[type="checkbox"]') return [];
         const matches = [];
+        const matchesSelector = node => {
+          const input = node.tagName === 'INPUT' || node.type === 'checkbox';
+          if (selector === 'input') return input;
+          if (selector === 'input:checked') return input && node.checked;
+          if (selector === 'input[type="checkbox"]') return node.type === 'checkbox';
+          return false;
+        };
         const visit = node => {
-          if (node.type === 'checkbox') matches.push(node);
+          if (matchesSelector(node)) matches.push(node);
           node.children.forEach(visit);
         };
         this.children.forEach(visit);
@@ -47,6 +54,7 @@ async function harness() {
     };
   }
   function el(id) {
+    if (missing.has(id)) return null;
     if (!elements.has(id)) {
       const node = element();
       if (id === 'include-toc') node.checked = true;
@@ -669,6 +677,35 @@ test('retry stays disabled during a single in-flight retry request', async () =>
   const retry=h.el('retry').onclick();assert.equal(h.el('retry').disabled,true);
   h.reject('/api/jobs/A/retry',new Error('retry error'));await retry;
   assert.equal(h.el('retry').disabled,false);
+});
+
+test('completed report restores its latest executive summary without a load error', async () => {
+  const h = await harness(), selecting = h.run("selectJob('A')");
+  h.respond('/api/jobs/A', report('A')); await selecting;
+  const context = h.take('/api/jobs/A/executive-summary');
+  const history = h.take('/api/jobs/A/executive-summary/versions');
+  const latest = {id: 'summary-1', markdown: '# Restored summary',
+    selected_sections: ['overview'], saved_at: '2026-11-06T00:00:00Z'};
+  context.resolve(h.response({title: 'Report A', sections: [
+    {id: 'overview', title: 'Overview'}, {id: 'details', title: 'Details'},
+  ], latest}));
+  history.resolve(h.response({versions: [latest]}));
+  await settle();
+
+  assert.equal(h.el('executive-summary-panel').hidden, false);
+  assert.equal(h.el('executive-summary-editor').value, latest.markdown);
+  assert.equal(h.el('executive-summary-version').value, latest.id);
+  assert.deepEqual(h.el('executive-summary-sections').querySelectorAll('input').map(input => input.checked), [true, false]);
+  assert.match(h.el('executive-summary-status').textContent, /已恢复最近保存的摘要/);
+});
+
+test('completed report loads when an executive summary control is missing', async () => {
+  const h = await harness({ missingElements: ['executive-summary-editor'] });
+  const selecting = h.run("selectJob('A')");
+  h.respond('/api/jobs/A', report('A')); await selecting;
+
+  assert.equal(h.el('executive-summary-editor'), null);
+  assert.equal(h.requests.some(({ url }) => url.includes('/executive-summary')), false);
 });
 
 test('batch submission forwards retries and selected dependency mapping', async () => {
