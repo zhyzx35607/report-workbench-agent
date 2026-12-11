@@ -247,7 +247,7 @@
   <section id="batch-panel" class="card" hidden><div class="section-title"><h2>批次进度 <span id="batch-status"></span></h2><button id="export-batch" class="button secondary" disabled>下载完成报告 ZIP</button></div><h3 id="batch-title"></h3><div id="batch-jobs" class="batch-jobs"></div></section>
   <section class="card result">
     <div class="section-title"><h2><span>02</span> 报告与证据</h2><div class="exports"><button id="save-report-template" disabled>保存为模板</button><button id="compare-active-edition" disabled>比较版本</button><button id="export-md" disabled>↓ Markdown</button><button id="export-html" disabled>↓ HTML</button><button id="export-pptx" title="选择章节与图表，整理成可编辑演示文稿" disabled>制作演示文稿</button><button id="print" disabled>打印预览</button><button id="retry" hidden>重试报告</button></div></div>
-    <label id="export-toc-wrap" class="export-review-comments" hidden><input id="include-toc" type="checkbox" checked> 显示章节目录</label>
+    <label id="export-toc-wrap" class="export-review-comments" hidden><input id="include-toc" type="checkbox" checked> 显示章节目录 <span>应用于预览和支持目录的导出/打印版；章节调整保存后生效。</span></label>
     <label id="export-review-comments-wrap" class="export-review-comments" hidden><input id="export-review-comments" type="checkbox"> 在导出和打印版中附加审阅意见</label>
     <div id="progress-panel" hidden><div class="progress-label"><span id="stage">等待生成</span><button id="cancel" class="danger">取消任务</button></div><progress id="progress" max="100" value="0"></progress></div>
     <details id="agent-trace" hidden open><summary>智能体执行步骤 <small>仅动作与结果摘要，不保存隐藏思维</small></summary><button id="export-trace" class="button secondary">导出公开轨迹 JSON</button><ol id="trace-list"></ol></details>
@@ -289,6 +289,15 @@
         </div>
         <p id="chapter-reorder-status" class="chapter-reorder-status" role="status" aria-live="polite">正在读取章节结构…</p>
         <ul id="chapter-reorder-tree" class="chapter-reorder-tree" role="tree" aria-label="报告章节，可拖动调整顺序"></ul>
+        <section id="chapter-reorder-preview" class="chapter-reorder-preview" hidden aria-labelledby="chapter-reorder-preview-title">
+          <h4 id="chapter-reorder-preview-title">保存前结构预览</h4>
+          <p id="chapter-reorder-preview-status" role="status"></p>
+          <div class="chapter-reorder-preview-columns">
+            <div><h5>调整前目录</h5><ol id="chapter-reorder-before-list"></ol></div>
+            <div><h5>调整后目录</h5><ol id="chapter-reorder-after-list"></ol></div>
+          </div>
+          <div class="chapter-reorder-preview-actions"><button id="cancel-chapter-reorder-save" class="button secondary" type="button">返回继续调整</button><button id="confirm-chapter-reorder-save" class="button primary" type="button">确认并保存</button></div>
+        </section>
       </section>
       <div class="citation-check-actions"><button id="citation-check-draft" class="button secondary" type="button">检查当前草稿引用</button><span id="citation-check-status" role="status"></span></div>
       <section class="report-brand-kit-editor" aria-labelledby="report-brand-kit-title">
