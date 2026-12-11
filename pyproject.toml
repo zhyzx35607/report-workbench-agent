@@ -25,5 +25,6 @@ report_workbench = ["static/*"]
 testpaths = ["tests"]
 
 [project.scripts]
+report-workbench = "report_workbench.__main__:main"
 sql-lineage = "report_workbench.sql_lineage.cli:main"
 report-refresh = "report_workbench_agent.report_refresh.__main__:main"

@@ -35,7 +35,7 @@ def _report_sections(markdown: str) -> list[dict[str, str]]:
             in_fence = not in_fence
         match = None if in_fence else _HEADING.match(line)
         if match:
-            if body:
+            if has_section_heading or "\n".join(body).strip():
                 chunks.append((title, body))
             title, body = match.group(2).strip(), []
             has_section_heading = True
@@ -45,19 +45,18 @@ def _report_sections(markdown: str) -> list[dict[str, str]]:
             continue
         else:
             body.append(line)
-    if body:
+    if has_section_heading or "\n".join(body).strip():
         chunks.append((title, body))
 
     if not has_section_heading:
         content = "\n".join(line for line in markdown.splitlines() if not re.match(r"^#\s+", line)).strip()
-        chunks = [("Report", content or markdown.strip())]
+        report_text = content or markdown.strip()
+        chunks = [("Report", report_text.splitlines())] if report_text else []
 
     sections: list[dict[str, str]] = []
     counts: dict[str, int] = {}
     for heading, lines in chunks:
         text = "\n".join(lines).strip()
-        if not text:
-            continue
         base = _slug(heading)
         counts[base] = counts.get(base, 0) + 1
         identifier = base if counts[base] == 1 else f"{base}-{counts[base]}"
@@ -132,6 +131,7 @@ def compare_reports(
     previous_report: Mapping[str, Any],
     current_report: Mapping[str, Any],
     section_matches: Mapping[str, str] | None = None,
+    changes_only: bool = False,
 ) -> dict[str, Any]:
     """Compare two saved reports by heading, with optional section-pair corrections.
 
@@ -226,7 +226,10 @@ def compare_reports(
     return {
         "previous_report": previous_info,
         "current_report": current_info,
-        "sections": sections,
+        "sections": [
+            section for section in sections
+            if not changes_only or section["status"] != "unchanged"
+        ],
         "numeric_changes": numeric_changes,
         "numeric_change_notice": "数值差异只表示报告文本变化，不代表业务结论。",
         "unmatched": {
@@ -281,6 +284,9 @@ def export_html(comparison: Mapping[str, Any]) -> str:
         f"<title>{html.escape(previous['title'])} 与 {html.escape(current['title'])} 的版本对照</title>",
         "<style>body{font:16px/1.5 system-ui,sans-serif;max-width:1100px;margin:2rem auto;padding:0 1rem;color:#1f2933}"
         "h1,h2{line-height:1.2}.notice{background:#fff7d6;padding:.8rem 1rem;border-left:4px solid #b7791f}"
+        ".legend{display:flex;flex-wrap:wrap;gap:.75rem 1.25rem;padding:.75rem 1rem;background:#f5f7f9;border:1px solid #ccd3da}"
+        ".legend-item{display:inline-flex;align-items:center;gap:.4rem}.legend-swatch{width:.9rem;height:.9rem;border:1px solid #52606d;border-radius:2px}"
+        ".legend-swatch.added{background:#dff5e5}.legend-swatch.removed{background:#ffe1e4}.legend-swatch.unchanged{background:#fff}"
         "table{border-collapse:collapse;width:100%;table-layout:fixed;margin:1rem 0 2rem}th,td{border:1px solid #ccd3da;padding:.75rem;vertical-align:top}"
         "th{background:#eef2f5;text-align:left}pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font:inherit}"
         ".diff-line{display:block;min-height:1.5em}.diff-line.empty{color:transparent}del{background:#ffe1e4;color:#8b1e2d;text-decoration:line-through}"
@@ -289,6 +295,11 @@ def export_html(comparison: Mapping[str, Any]) -> str:
         ".numeric del{color:#8b1e2d}.numeric ins{color:#176b3a}footer{color:#52606d;font-size:.9rem}</style></head><body>",
         "<h1>报告版本对照</h1>",
         f"<p>较早版本：{_link(previous)}<br>较新版本：{_link(current)}</p>",
+        '<div class="legend" aria-label="差异颜色图例">'
+        '<span class="legend-item"><span class="legend-swatch added" aria-hidden="true"></span>绿色表示新增内容</span>'
+        '<span class="legend-item"><span class="legend-swatch removed" aria-hidden="true"></span>红色表示删除内容</span>'
+        '<span class="legend-item"><span class="legend-swatch unchanged" aria-hidden="true"></span>白色表示未变化内容</span>'
+        "</div>",
         f"<p class=\"notice\">{html.escape(str(comparison.get('numeric_change_notice', '数值差异只表示报告文本变化，不代表业务结论。')))}</p>",
     ]
     for section in comparison.get("sections", []):

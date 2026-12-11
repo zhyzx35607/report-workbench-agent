@@ -440,6 +440,7 @@
 @media(max-width:430px){#digest-html-preview.digest-mobile-preview{width:100%}.digest-sections{gap:8px 12px}}
 .edition-compare .section-title{align-items:flex-start}
 .edition-compare-actions{display:flex;gap:8px;flex-wrap:wrap}
+.edition-compare-filter{display:inline-flex;align-items:center;gap:6px;margin:10px 0 0;font-size:11px;color:var(--muted)}
 .edition-compare-note,#edition-compare-status{font-size:11px;color:var(--muted)}
 #edition-compare-status{min-height:18px;margin:8px 0}
 .edition-correction{margin:14px 0;padding:14px;border:1px solid #e6d5a6;border-radius:8px;background:#fffaf0}

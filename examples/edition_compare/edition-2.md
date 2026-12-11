@@ -16,6 +16,8 @@ Online completed 100 deliveries. The online team scheduled 100 deliveries. Store
 
 Late deliveries were 9 out of 150 shipments. A review is planned for May 5.
 
+The operations team reviews delivery exceptions twice each week.
+
 ## New region
 
 South region opened 25 new accounts. The 25 accounts remain under manual review.

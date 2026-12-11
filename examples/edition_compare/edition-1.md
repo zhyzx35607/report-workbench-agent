@@ -12,6 +12,10 @@ Online completed 80 deliveries. The online team scheduled 80 deliveries. Stores 
 
 Late deliveries were 12 out of 120 shipments. A review is planned for May 5.
 
+The regional team reviews delivery exceptions each week.
+
+This edition includes a staffing note that is removed later.
+
 ## Method
 
 Figures exclude cancelled test orders. Values come from the weekly operations ledger.

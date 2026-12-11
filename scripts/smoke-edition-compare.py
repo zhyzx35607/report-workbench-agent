@@ -52,43 +52,35 @@ def wait_for_app(base_url: str, process: subprocess.Popen, log_path: Path):
     )
 
 
-def create_saved_edition(base_url: str, title: str, report_markdown: str) -> dict:
-    _, _, created = request(
-        base_url,
-        "/api/jobs",
-        method="POST",
-        payload={
-            "title": title,
-            "mode": "rules",
-            "template": "overview",
-            "instruction": "保存这份演示报告版本。",
-            "sources": [
-                {"name": title + ".md", "kind": "md", "content": report_markdown}
-            ],
-        },
-    )
-    report_id = json.loads(created)["id"]
-    deadline = time.monotonic() + 20
-    while time.monotonic() < deadline:
-        _, _, response = request(base_url, f"/api/jobs/{report_id}")
-        report = json.loads(response)
-        if report["status"] in {"completed", "failed", "cancelled"}:
-            break
-        time.sleep(0.1)
-    else:
-        raise RuntimeError(f"Saved report did not finish: {title}")
-    if report["status"] != "completed":
-        raise RuntimeError(f"Saved report failed: {title}: {report.get('error', '')}")
+def create_saved_edition(page, base_url: str, title: str, report_markdown: str) -> dict:
+    """Create a report and save its edited Markdown through the workbench UI."""
+    page.goto(base_url, wait_until="networkidle")
+    page.locator("#title").fill(title)
+    page.locator("#mode").select_option("rules")
+    page.locator("#template").select_option("overview")
+    page.locator("#paste-kind").select_option("md")
+    page.locator("#paste-name").fill(title + ".md")
+    page.locator("#paste").fill(report_markdown)
+    page.locator("#add-paste").click()
+    page.locator("#generate").click()
 
-    # This is the same saved-report editor route used by the workbench. The source
-    # has already gone through normal report generation and persistence above.
-    request(
-        base_url,
-        f"/api/jobs/{report_id}",
-        method="PATCH",
-        payload={"title": title, "markdown": report_markdown},
+    page.locator("#result-meta").wait_for(state="visible", timeout=30000)
+    page.locator("#report-editor").evaluate("element => element.open = true")
+    editor = page.locator("#report-markdown-editor")
+    editor.fill(report_markdown)
+    page.locator("#report-version-name").fill("对比演示保存版")
+    page.locator("#save-report-edits").click()
+    page.wait_for_function(
+        "document.querySelector('#report-editor-status')?.textContent === '报告已保存。'",
+        timeout=15000,
     )
-    _, _, saved = request(base_url, f"/api/jobs/{report_id}")
+
+    _, _, jobs_body = request(base_url, "/api/jobs")
+    jobs = json.loads(jobs_body)
+    matching_job = next((job for job in jobs if job["title"] == title), None)
+    if matching_job is None:
+        raise RuntimeError(f"Saved report is missing from history: {title}")
+    _, _, saved = request(base_url, f"/api/jobs/{matching_job['id']}")
     report = json.loads(saved)
     if report["markdown"] != report_markdown:
         raise RuntimeError(f"Saved edition did not retain its Markdown: {title}")

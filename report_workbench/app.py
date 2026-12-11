@@ -227,6 +227,7 @@ class EditionCompareRequest(BaseModel):
     previous_id: str = Field(min_length=1, max_length=80)
     current_id: str = Field(min_length=1, max_length=80)
     section_matches: dict[str, str] = Field(default_factory=dict, max_length=80)
+    changes_only: bool = False
 
 
 async def read_variance_csv(file: UploadFile):
@@ -1489,9 +1490,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         try:
             previous_report = comparison_report(previous)
             current_report = comparison_report(current)
-            result = compare_editions(previous_report, current_report, body.section_matches or None)
+            result = compare_editions(
+                previous_report, current_report, body.section_matches or None, body.changes_only
+            )
             result.setdefault('previous_report', {key: previous_report[key] for key in ('id', 'title', 'url')})
             result.setdefault('current_report', {key: current_report[key] for key in ('id', 'title', 'url')})
+            result['changes_only'] = body.changes_only
             return result
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
