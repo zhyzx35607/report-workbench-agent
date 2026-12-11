@@ -137,7 +137,11 @@ def main() -> None:
                 preview = client.get(
                     f"/api/jobs/{report_id}/preview", params={"workspace": workspace}
                 )
-                for response in (markdown, html, preview):
+                print_preview = client.get(
+                    f"/api/jobs/{report_id}/print-preview",
+                    params={"workspace": workspace},
+                )
+                for response in (markdown, html, preview, print_preview):
                     response.raise_for_status()
                     assert COMPLETED in response.text and PENDING in response.text
                     assert "完成 1/2" in response.text

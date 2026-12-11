@@ -115,7 +115,11 @@ def test_section_checklists_save_reopen_and_export(tmp_path):
             f"/api/jobs/{report_id}/preview",
             params={"workspace": workspace["X-Workspace-Id"]},
         )
-        for response in (markdown, html, preview):
+        print_preview = client.get(
+            f"/api/jobs/{report_id}/print-preview",
+            params={"workspace": workspace["X-Workspace-Id"]},
+        )
+        for response in (markdown, html, preview, print_preview):
             assert response.status_code == 200, response.text
             assert "已完成项：核对销售汇总" in response.text
             assert "未完成项：复核来源记录" in response.text

@@ -302,7 +302,7 @@ python scripts/smoke_report_section_checklist.py
 python scripts/evaluate_runtime.py
 ```
 
-章节核对清单冒烟脚本会启动本地应用，以示例 CSV 创建报告，保存并重开报告，再检查 Markdown、HTML 导出和打印预览中的完成状态。Python 测试覆盖连接器、SQL 沙盒、统计精度、忠实度、六模板、图表、并发 DAG、取消、重试、持久化、API、章节核对清单保存/重开/导出、周度 CSV 简报与 PowerPoint 导出。模型测试使用 HTTP MockTransport，不访问真实供应商或消耗额度。GitHub Actions 在 Python 3.11 / 3.12 上运行上述安装、Python 测试和 JavaScript 测试命令。
+Python 测试覆盖连接器、SQL 沙盒、统计精度、忠实度、六模板、图表、并发 DAG、取消、重试、持久化、API、章节核对清单保存/重开/导出、周度 CSV 简报与 PowerPoint 导出。模型测试使用 HTTP MockTransport，不访问真实供应商或消耗额度。GitHub Actions 在 Python 3.11 / 3.12 上运行上述依赖安装、两条 Python 测试和 JavaScript 测试命令。章节核对清单冒烟脚本会启动本地应用，以示例 CSV 创建报告，添加已完成和待办项，保存并重启后重新打开报告，再检查 Markdown、HTML 导出和打印预览中的完成状态。
 
 采用 MIT 许可证。
 
