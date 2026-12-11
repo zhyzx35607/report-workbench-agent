@@ -524,7 +524,12 @@ async function deleteReusableBlock(block) {
   }
 }
 function insertReusableBlock(block) {
-  const editor = $('report-markdown-editor'), value = editor.value;
+  const editor = $('report-markdown-editor');
+  if (!activeJob || activeJob.id !== activeId || activeJob.status !== 'completed') {
+    $('reusable-block-status').textContent = '请先打开一份已完成报告，再插入常用片段。';
+    return;
+  }
+  const value = editor.value;
   const liveSelection = {start: editor.selectionStart, end: editor.selectionEnd};
   const selection = liveSelection.start !== liveSelection.end
     ? liveSelection
@@ -4024,8 +4029,7 @@ for (const eventName of ['click', 'keyup', 'mouseup', 'select', 'blur']) {
     reportMarkdownSelection = {start: editor.selectionStart, end: editor.selectionEnd};
   });
 }
-$('reusable-block-new').onclick = () => openReusableBlockForm();
-$('reusable-block-save-selection').onclick = () => {
+function saveSelectedTextAsReusableBlock() {
   const editor = $('report-markdown-editor');
   const start = editor.selectionStart, end = editor.selectionEnd;
   if (start === end) {
@@ -4033,7 +4037,10 @@ $('reusable-block-save-selection').onclick = () => {
     return;
   }
   openReusableBlockForm(null, editor.value.slice(start, end));
-};
+}
+$('reusable-block-new').onclick = () => openReusableBlockForm();
+$('reusable-block-save-selection').onclick = saveSelectedTextAsReusableBlock;
+$('reusable-block-editor-save-selection').onclick = saveSelectedTextAsReusableBlock;
 $('reusable-block-form').onsubmit = event => { event.preventDefault(); saveReusableBlock(); };
 $('reusable-block-form-cancel').onclick = () => {
   $('reusable-block-form').hidden = true;
@@ -4233,6 +4240,7 @@ $('switch-workspace').onclick = () => {
   refreshBrandKits().catch(error => $('brand-kit-status').textContent = error.message);
 };
 refreshBrandKits();
+refreshReusableBlocks().catch(error => $('reusable-block-status').textContent = error.message);
 const priorReusableBlocksWorkspaceSwitch = $('switch-workspace').onclick;
 $('switch-workspace').onclick = () => {
   const previousWorkspace = workspace;
@@ -4249,4 +4257,5 @@ $('switch-workspace').onclick = () => {
   $('reusable-block-form-save').disabled = false;
   $('reusable-block-list').replaceChildren();
   $('reusable-block-status').textContent = '常用片段按工作区分别保存。';
+  refreshReusableBlocks().catch(error => $('reusable-block-status').textContent = error.message);
 };

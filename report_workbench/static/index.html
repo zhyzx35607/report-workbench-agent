@@ -12,7 +12,7 @@
 <aside class="sidebar">
   <a class="brand" href="/" aria-label="纸页报告工作台"><span class="mark">▤</span><div>纸页<small>本地报告工作台</small></div></a>
   <button id="new-report" class="button secondary wide">＋ 新建报告</button>
-  <nav class="primary-nav" aria-label="工作台导航"><a href="#client-packs">客户简报</a><a href="#report-templates">报告模板</a><a href="#brand-kits">团队样式</a><a href="#edition-compare">比较报告版本</a></nav>
+  <nav class="primary-nav" aria-label="工作台导航"><a href="#client-packs">客户简报</a><a href="#report-templates">报告模板</a><a href="#reusable-blocks">常用片段</a><a href="#brand-kits">团队样式</a><a href="#edition-compare">比较报告版本</a></nav>
   <nav class="workflow-nav" aria-label="分析工作流"><a href="#variance-brief">差异简报</a><a href="#budget-variance">预算与实际</a><a href="#weekly-brief">每周简报</a><a href="#scenario-forecast">情景预测</a></nav>
   <div class="history-label">最近报告 <button id="refresh" title="刷新历史" aria-label="刷新历史">↻</button></div>
   <div id="history" class="history"></div>
@@ -259,22 +259,23 @@
       <ol id="report-outline-list" class="report-outline-list"></ol>
     </section>
     <section id="docx-import-summary" class="docx-import-summary" hidden aria-live="polite"></section>
+    <section id="reusable-blocks" class="report-reusable-blocks reusable-blocks-page" aria-labelledby="report-reusable-blocks-title">
+      <div class="report-reusable-blocks-heading"><div><h2 id="report-reusable-blocks-title">常用片段</h2><p>管理可复用的公司介绍、方法说明和免责声明。打开报告后可从这里搜索并插入片段。</p></div><div class="report-reusable-blocks-actions"><button id="reusable-block-save-selection" class="button secondary" type="button">收藏选中文字</button><button id="reusable-block-new" class="button secondary" type="button">新增片段</button></div></div>
+      <label class="report-reusable-block-search">搜索片段<input id="reusable-block-search" type="search" maxlength="200" placeholder="按名称、分类或正文搜索"></label>
+      <p id="reusable-block-status" class="report-reusable-block-status" role="status" aria-live="polite"></p>
+      <form id="reusable-block-form" class="report-reusable-block-form" hidden>
+        <label>片段名称<input id="reusable-block-name" maxlength="120" required></label>
+        <label>分类<input id="reusable-block-category" maxlength="80" value="通用" required></label>
+        <label class="report-reusable-block-body">片段正文<textarea id="reusable-block-body" rows="5" maxlength="20000" required></textarea></label>
+        <div class="report-reusable-block-form-actions"><button id="reusable-block-form-save" class="button primary" type="submit">保存片段</button><button id="reusable-block-form-cancel" class="button secondary" type="button">取消</button></div>
+      </form>
+      <div id="reusable-block-list" class="report-reusable-block-list"></div>
+    </section>
     <details id="report-editor" class="report-editor" hidden>
       <summary>编辑报告 Markdown</summary>
+      <div class="report-reusable-blocks-editor-tools"><span>编辑章节时可直接收藏选中文字，或打开片段库插入已有内容。</span><button id="reusable-block-editor-save-selection" class="button secondary" type="button">收藏选中文字</button><a href="#reusable-blocks">打开片段库</a></div>
       <label for="report-markdown-editor">报告内容</label>
       <textarea id="report-markdown-editor" rows="18" spellcheck="false"></textarea>
-      <section id="report-reusable-blocks" class="report-reusable-blocks" aria-labelledby="report-reusable-blocks-title">
-        <div class="report-reusable-blocks-heading"><div><h3 id="report-reusable-blocks-title">常用片段</h3><p>搜索并插入片段；选中正文后可直接将选中文字保存为片段。</p></div><div class="report-reusable-blocks-actions"><button id="reusable-block-save-selection" class="button secondary" type="button">收藏选中文字</button><button id="reusable-block-new" class="button secondary" type="button">新增片段</button></div></div>
-        <label class="report-reusable-block-search">搜索片段<input id="reusable-block-search" type="search" maxlength="200" placeholder="按名称、分类或正文搜索"></label>
-        <p id="reusable-block-status" class="report-reusable-block-status" role="status" aria-live="polite"></p>
-        <form id="reusable-block-form" class="report-reusable-block-form" hidden>
-          <label>片段名称<input id="reusable-block-name" maxlength="120" required></label>
-          <label>分类<input id="reusable-block-category" maxlength="80" value="通用" required></label>
-          <label class="report-reusable-block-body">片段正文<textarea id="reusable-block-body" rows="5" maxlength="20000" required></textarea></label>
-          <div class="report-reusable-block-form-actions"><button id="reusable-block-form-save" class="button primary" type="submit">保存片段</button><button id="reusable-block-form-cancel" class="button secondary" type="button">取消</button></div>
-        </form>
-        <div id="reusable-block-list" class="report-reusable-block-list"></div>
-      </section>
       <div class="citation-check-actions"><button id="citation-check-draft" class="button secondary" type="button">检查当前草稿引用</button><span id="citation-check-status" role="status"></span></div>
       <section class="report-brand-kit-editor" aria-labelledby="report-brand-kit-title">
         <div class="report-brand-kit-heading"><div><h3 id="report-brand-kit-title">报告封面与页脚</h3><p>套用团队样式后，仍可在此单独修改这份报告的文字、标识和颜色。</p></div><label>套用团队样式<select id="report-brand-kit-select"><option value="">选择已保存样式</option></select></label></div>

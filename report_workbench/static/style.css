@@ -275,6 +275,11 @@
 .report-editor>label{margin-top:10px}
 #report-markdown-editor{display:block;margin-top:5px;min-height:240px;font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre}
 .report-reusable-blocks{margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:8px;background:#fff}
+.reusable-blocks-page{margin:0 0 16px}
+.reusable-blocks-page .report-reusable-blocks-heading h2{margin:0;font-size:14px}
+.report-reusable-blocks-editor-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0;color:var(--muted);font-size:10px}
+.report-reusable-blocks-editor-tools a{color:var(--teal);font-weight:600}
+.report-reusable-blocks-editor-tools .button{padding:5px 8px;font-size:8px}
 .report-reusable-blocks-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .report-reusable-blocks-heading h3{margin:0;font-size:12px}
 .report-reusable-blocks-heading p{margin:3px 0 0;color:var(--muted);font-size:10px}
