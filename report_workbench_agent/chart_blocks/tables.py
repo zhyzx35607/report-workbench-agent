@@ -128,6 +128,17 @@ def ensure_report_table_ids(markdown: str) -> str:
     return "".join(lines)
 
 
+def strip_report_table_ids(markdown: str) -> str:
+    """Remove table metadata comments from Markdown intended for text output."""
+    lines = markdown.splitlines(keepends=True)
+    marker_lines = {
+        table["_marker_line"]
+        for table in _extract(markdown)
+        if table["_marker_line"] is not None
+    }
+    return "".join(line for index, line in enumerate(lines) if index not in marker_lines)
+
+
 def inspect_report_tables(markdown: str) -> list[dict]:
     """List real Markdown tables, numeric candidates and a bounded preview.
 

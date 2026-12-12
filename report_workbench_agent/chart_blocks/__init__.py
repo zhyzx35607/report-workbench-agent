@@ -13,6 +13,7 @@ from .tables import (
     ensure_report_table_ids,
     inspect_report_tables,
     refresh_chart_blocks,
+    strip_report_table_ids,
 )
 
 __all__ = [
@@ -24,6 +25,7 @@ __all__ = [
     "inspect_report_tables",
     "ensure_report_table_ids",
     "refresh_chart_blocks",
+    "strip_report_table_ids",
     "render_chart_block_svg",
     "validate_chart_block",
 ]

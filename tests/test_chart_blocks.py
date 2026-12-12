@@ -11,6 +11,7 @@ from report_workbench_agent.chart_blocks import (
     inspect_report_tables,
     ensure_report_table_ids,
     refresh_chart_blocks,
+    strip_report_table_ids,
     render_chart_block_svg,
     validate_chart_block,
 )
@@ -143,6 +144,14 @@ def test_report_table_ids_aggregation_and_refresh_survive_cell_edits():
     refreshed = refresh_chart_blocks(edited, [block])[0]
     assert refreshed["rows"][0]["value"] == "160"
     assert "source_error" not in refreshed
+
+
+def test_text_markdown_removes_table_metadata_without_touching_code_examples():
+    report = "```markdown\n<!-- report-table:example -->\n```\n\n" + REPORT
+    marked = ensure_report_table_ids(report)
+
+    assert "<!-- report-table:" in marked
+    assert strip_report_table_ids(marked) == report
 
 
 def test_report_chart_source_errors_clear_stale_rows_and_render_explicitly():

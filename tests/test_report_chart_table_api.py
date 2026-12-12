@@ -109,7 +109,8 @@ def test_report_table_chart_preview_rejects_empty_or_removed_sources_in_chinese(
         )
         marked = client.post(
             f"/api/jobs/{report_id}/chart-tables", headers=headers,
-            json={"markdown": REPORT.replace("120", "—").replace("90", "–").replace("0 |", "N/A |")},
+            json={"markdown": REPORT.replace("120", "—").replace("90", "–")
+                  .replace("| 华北 | 0 |", "| 华北 | N/A |")},
         ).json()
         table = marked["tables"][0]
         request = {
