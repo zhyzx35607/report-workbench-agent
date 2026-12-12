@@ -435,6 +435,7 @@ function resetReportChartSources(markdown = $('report-markdown-editor').value) {
 function refreshReportEditorDirty() {
   if (!activeJob || activeJob.id !== activeId) return;
   const markdown = $('report-markdown-editor').value;
+  renderReportSourceCitationList(markdown);
   if (markdown !== reportChartSourceMarkdown) {
     resetReportChartSources(markdown);
     const revision = reportChartSourceRevision;
@@ -447,6 +448,140 @@ function refreshReportEditorDirty() {
     JSON.stringify(reportChartBlocks) !== JSON.stringify(activeJob.chart_blocks || []) ||
     JSON.stringify(reportSectionChecklists) !== JSON.stringify(activeJob.section_checklists || []);
   $('report-editor-status').textContent = reportEditorDirty ? '有未保存编辑' : '';
+}
+function isReportMarkdownPositionEscaped(markdown, index) {
+  let backslashes = 0;
+  for (let cursor = index - 1; cursor >= 0 && markdown[cursor] === '\\'; cursor--) backslashes++;
+  return backslashes % 2 === 1;
+}
+function reportMarkdownCodeRanges(markdown) {
+  const ranges = [];
+  let offset = 0, fenceCharacter = null, fenceSize = 0, fenceStart = 0;
+  for (const line of markdown.split(/(?<=\n)/)) {
+    const lineEnd = offset + line.length;
+    const content = line.replace(/\r?\n$/, '');
+    const fenceMatch = content.match(/^ {0,3}(`{3,}|~{3,})/);
+    if (fenceCharacter) {
+      if (fenceMatch) {
+        const marker = fenceMatch[1];
+        if (marker[0] === fenceCharacter && marker.length >= fenceSize && !content.slice(fenceMatch[0].length).trim()) {
+          ranges.push([fenceStart, lineEnd]);
+          fenceCharacter = null;
+        }
+      }
+      offset = lineEnd;
+      continue;
+    }
+    if (fenceMatch && !isReportMarkdownPositionEscaped(content, fenceMatch.index + fenceMatch[0].indexOf(fenceMatch[1]))) {
+      const marker = fenceMatch[1];
+      fenceCharacter = marker[0];
+      fenceSize = marker.length;
+      fenceStart = offset;
+      offset = lineEnd;
+      continue;
+    }
+    let cursor = 0;
+    while (cursor < content.length) {
+      if (content[cursor] !== '`' || isReportMarkdownPositionEscaped(content, cursor)) {
+        cursor++;
+        continue;
+      }
+      let runEnd = cursor + 1;
+      while (runEnd < content.length && content[runEnd] === '`') runEnd++;
+      const marker = content.slice(cursor, runEnd);
+      let close = runEnd;
+      let found = false;
+      while (close < content.length) {
+        close = content.indexOf(marker, close);
+        if (close < 0) break;
+        const beforeIsBacktick = close > 0 && content[close - 1] === '`';
+        const after = close + marker.length;
+        const afterIsBacktick = after < content.length && content[after] === '`';
+        if (!beforeIsBacktick && !afterIsBacktick) {
+          ranges.push([offset + cursor, offset + after]);
+          cursor = after;
+          found = true;
+          break;
+        }
+        close = after;
+      }
+      if (!found) cursor = runEnd;
+    }
+    offset = lineEnd;
+  }
+  if (fenceCharacter) ranges.push([fenceStart, markdown.length]);
+  return ranges;
+}
+function reportSourceName(source, index) {
+  if (!source || typeof source !== 'object') return `来源 ${index}`;
+  return String(source.name || source.title || source.source_name || source.url || `来源 ${index}`);
+}
+function reportSourceCitationIndices(markdown, sourceCount) {
+  const ranges = reportMarkdownCodeRanges(markdown);
+  const indices = [], seen = new Set();
+  let rangeIndex = 0;
+  for (const match of markdown.matchAll(/\[\^source-(\d+)\]/g)) {
+    while (rangeIndex < ranges.length && ranges[rangeIndex][1] <= match.index) rangeIndex++;
+    if (rangeIndex < ranges.length && ranges[rangeIndex][0] <= match.index && match.index < ranges[rangeIndex][1]) continue;
+    if (isReportMarkdownPositionEscaped(markdown, match.index)) continue;
+    const index = Number(match[1]);
+    if (index < 1 || index > sourceCount || seen.has(index)) continue;
+    seen.add(index);
+    indices.push(index);
+  }
+  return indices;
+}
+function renderReportSourceCitationList(markdown = $('report-markdown-editor').value || '') {
+  const list = $('report-cited-source-list');
+  const status = $('report-source-citation-status');
+  if (!list || !status) return;
+  list.replaceChildren();
+  const reportSources = Array.isArray(activeJob?.sources) ? activeJob.sources : [];
+  if (!reportSources.length) {
+    status.textContent = '当前报告没有可引用来源。';
+    return;
+  }
+  const cited = reportSourceCitationIndices(markdown, reportSources.length);
+  status.textContent = cited.length ? `正文已引用 ${cited.length} 个来源：` : '正文尚未引用来源。';
+  for (const index of cited) {
+    list.append(textNode('li', `[^source-${index}] ${reportSourceName(reportSources[index - 1], index)}`));
+  }
+}
+function renderReportSourceCitationTools() {
+  const select = $('report-source-citation-select');
+  const button = $('insert-report-source-citation');
+  if (!select || !button) return;
+  const previousValue = select.value;
+  const reportSources = Array.isArray(activeJob?.sources) ? activeJob.sources : [];
+  select.replaceChildren();
+  for (let index = 0; index < reportSources.length; index++) {
+    const option = document.createElement('option');
+    option.value = String(index + 1);
+    option.textContent = `${index + 1}. ${reportSourceName(reportSources[index], index + 1)}`;
+    select.append(option);
+  }
+  select.disabled = reportSources.length === 0;
+  button.disabled = reportSources.length === 0 || activeJob?.status !== 'completed';
+  if (reportSources.some((_, index) => String(index + 1) === previousValue)) select.value = previousValue;
+  renderReportSourceCitationList();
+}
+function insertReportSourceCitation() {
+  const editor = $('report-markdown-editor');
+  const sourceIndex = Number($('report-source-citation-select').value);
+  const reportSources = Array.isArray(activeJob?.sources) ? activeJob.sources : [];
+  if (!activeJob || activeJob.id !== activeId || activeJob.status !== 'completed' ||
+      !Number.isInteger(sourceIndex) || sourceIndex < 1 || sourceIndex > reportSources.length) return;
+  const value = editor.value;
+  const liveSelection = {start: editor.selectionStart, end: editor.selectionEnd};
+  const selection = liveSelection.start !== liveSelection.end
+    ? liveSelection
+    : (reportMarkdownSelection || {start: value.length, end: value.length});
+  const start = Math.max(0, Math.min(selection.start, value.length));
+  const end = Math.max(start, Math.min(selection.end, value.length));
+  editor.setRangeText(`[^source-${sourceIndex}]`, start, end, 'end');
+  reportMarkdownSelection = {start: editor.selectionStart, end: editor.selectionEnd};
+  editor.dispatchEvent(new Event('input', {bubbles: true}));
+  editor.focus();
 }
 function clearChapterReorderState() {
   chapterReorderRequest++;
@@ -2006,6 +2141,7 @@ function renderJob(job) {
     resetReportChartSources();
     reportChartBlockEditor.setBlocks(reportChartBlocks);
   }
+  renderReportSourceCitationTools();
   refreshReportChecklistSections();
   renderReportChecklists();
   if (done) {
@@ -5042,6 +5178,7 @@ $('report-markdown-editor').oninput = () => {
   refreshReportEditorDirty();
   refreshReviewCommentAnchors();
 };
+$('insert-report-source-citation').onclick = insertReportSourceCitation;
 for (const eventName of ['click', 'keyup', 'mouseup', 'select', 'blur']) {
   $('report-markdown-editor').addEventListener(eventName, () => {
     const editor = $('report-markdown-editor');

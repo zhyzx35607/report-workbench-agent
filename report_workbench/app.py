@@ -81,6 +81,11 @@ from report_workbench_agent.outline_export import (
 )
 from report_workbench_agent.table_of_contents import markdown_with_toc, render_markdown
 from report_workbench_agent.print_layout.core import apply_print_layout, normalize_print_layout
+from report_workbench_agent.source_footnotes import (
+    prepare_source_footnotes,
+    source_footnotes_html,
+    source_footnotes_markdown,
+)
 
 from . import agent, engine
 from .charts import chart_specs, compare_reports, render_charts, render_svg
@@ -551,8 +556,16 @@ def export_html(
     markdown: str, title: str, evidence: list[dict] | None = None,
     chart_blocks: list[dict] | None = None, appendix_markdown: str = "",
     brand_kit: dict | None = None, include_toc: bool = False,
+    sources: list[dict] | None = None,
 ) -> str:
     markdown, source_ids = unpack_report_table_ids(markdown)
+    markdown, footnotes = prepare_source_footnotes(markdown, sources or [])
+    reference_anchors = {}
+    for footnote in footnotes:
+        anchor = f'<a id="{html.escape(footnote["id"] + "-ref", quote=True)}"></a>'
+        token = f"SOURCE_FOOTNOTE_REF_{uuid4().hex}"
+        markdown = markdown.replace(anchor, token, 1)
+        reference_anchors[token] = anchor
     table_charts = {source_id: [] for source_id in source_ids if source_id}
     trailing = []
     for block in chart_blocks or []:
@@ -561,14 +574,17 @@ def export_html(
         markdown, include_toc=include_toc,
         after_tables=[chart_blocks_html(table_charts.get(source_id)) for source_id in source_ids],
     )
+    for token, anchor in reference_anchors.items():
+        rendered = rendered.replace(html.escape(token), anchor)
     rendered_appendix = MarkdownIt("commonmark", {"html": False, "linkify": False}).enable("table").render(appendix_markdown) if appendix_markdown else ""
+    rendered_footnotes = source_footnotes_html(footnotes) if footnotes else ""
     branding = brand_kit_markup(brand_kit, title) if brand_kit else None
     brand_css = f"{branding['css']}" if branding else ""
     cover = branding["cover_html"] if branding else ""
     footer = branding["footer_html"] if branding else ""
     return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:">
-<title>{html.escape(title)}</title><style>body{{font-family:system-ui,sans-serif;max-width:960px;margin:48px auto;padding:0 24px;color:#172a35;line-height:1.75}}table{{border-collapse:collapse;width:100%;font-size:.88rem;display:block;overflow:auto}}td,th{{padding:8px 12px;border:1px solid #ccd8dc;text-align:left}}th{{background:#eef5f5}}pre{{white-space:pre-wrap}}code{{overflow-wrap:anywhere}}blockquote{{border-left:3px solid #2e8b85;padding-left:18px;color:#475d67}}.report-toc{{margin:0 0 2rem;padding:16px 20px;border:1px solid #dce6e1;border-radius:10px;background:#f6faf8}}.report-toc::before{{content:'目录';display:block;font-weight:700}}.report-toc ol{{margin:.55rem 0 0;padding-left:1.3rem}}.report-toc li{{margin:.2rem 0}}.report-toc-level-2{{margin-left:1.2rem}}.report-toc-level-3{{margin-left:2.4rem}}.report-toc a{{color:#176a61;text-decoration:underline;text-underline-offset:2px}}.data-chart,.report-chart-block{{margin:20px 0;border:1px solid #dce6e1;padding:16px;border-radius:10px;break-inside:avoid}}.data-chart svg,.report-chart-block svg{{width:100%;height:auto}}figcaption{{font-size:12px;color:#61756c}}@media print{{body{{margin:0;max-width:none}}table{{font-size:9pt}}}}{brand_css}</style><body>{cover}<article>{render_charts(evidence or [])}{rendered}{chart_blocks_html(trailing)}{rendered_appendix}</article>{footer}</body></html>"""
+<title>{html.escape(title)}</title><style>body{{font-family:system-ui,sans-serif;max-width:960px;margin:48px auto;padding:0 24px;color:#172a35;line-height:1.75}}table{{border-collapse:collapse;width:100%;font-size:.88rem;display:block;overflow:auto}}td,th{{padding:8px 12px;border:1px solid #ccd8dc;text-align:left}}th{{background:#eef5f5}}pre{{white-space:pre-wrap}}code{{overflow-wrap:anywhere}}blockquote{{border-left:3px solid #2e8b85;padding-left:18px;color:#475d67}}.report-toc{{margin:0 0 2rem;padding:16px 20px;border:1px solid #dce6e1;border-radius:10px;background:#f6faf8}}.report-toc::before{{content:'目录';display:block;font-weight:700}}.report-toc ol{{margin:.55rem 0 0;padding-left:1.3rem}}.report-toc li{{margin:.2rem 0}}.report-toc-level-2{{margin-left:1.2rem}}.report-toc-level-3{{margin-left:2.4rem}}.report-toc a{{color:#176a61;text-decoration:underline;text-underline-offset:2px}}.data-chart,.report-chart-block{{margin:20px 0;border:1px solid #dce6e1;padding:16px;border-radius:10px;break-inside:avoid}}.data-chart svg,.report-chart-block svg{{width:100%;height:auto}}figcaption{{font-size:12px;color:#61756c}}.source-footnotes{{margin-top:2rem}}@media print{{body{{margin:0;max-width:none}}table{{font-size:9pt}}}}{brand_css}</style><body>{cover}<article>{render_charts(evidence or [])}{rendered}{chart_blocks_html(trailing)}{rendered_appendix}{rendered_footnotes}</article>{footer}</body></html>"""
 
 
 def inline_report_resources(markdown: str, report_id: str, workspace: str, resources: list[dict]) -> str:
@@ -1513,12 +1529,18 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                         checklist_markdown,
                     ) if part)
                     markdown = strip_report_table_ids(markdown)
+                    markdown, footnotes = prepare_source_footnotes(
+                        markdown, job.get('sources', [])
+                    )
                     cover, footer = brand_kit_markdown(job.get('brand_kit'), job['title'])
-                    markdown = "\n\n".join(part for part in (cover, markdown, footer) if part)
+                    source_notes = source_footnotes_markdown(footnotes) if footnotes else ""
+                    markdown = "\n\n".join(
+                        part for part in (cover, markdown, source_notes, footer) if part
+                    )
                     for suffix, content in [('md', markdown), ('html', export_html(
                         job['markdown'], job['title'], job['evidence'],
                         job.get('chart_blocks', []), checklist_markdown,
-                        job.get('brand_kit'),
+                        job.get('brand_kit'), sources=job.get('sources', []),
                     ))]:
                         filename = prefix + '.' + suffix
                         archive.writestr(filename, content)
@@ -1879,7 +1901,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         checklist_markdown = section_checklists_markdown(job.get("section_checklists", []))
         rendered = export_html(
             markdown, job["title"], job.get("evidence", []), job.get("chart_blocks", []),
-            checklist_markdown, job.get("brand_kit"),
+            checklist_markdown, job.get("brand_kit"), sources=job.get("sources", []),
         )
         report = {
             "title": job["title"],
@@ -2600,6 +2622,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 "slide_titles": slide_titles,
             },
             brand_kit=job.get("brand_kit"),
+            sources=job.get("sources", []),
         )
         return Response(
             content,
@@ -2770,13 +2793,16 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 markdown = "\n\n".join(part for part in (markdown, appendix) if part)
         if format == "md":
             markdown = strip_report_table_ids(markdown)
+            markdown, footnotes = prepare_source_footnotes(markdown, job.get('sources', []))
             markdown = markdown_with_toc(markdown, include_toc=include_toc)
             cover, footer = brand_kit_markdown(job.get('brand_kit'), job['title'])
-            markdown = "\n\n".join(part for part in (cover, markdown, footer) if part)
+            source_notes = source_footnotes_markdown(footnotes) if footnotes else ""
+            markdown = "\n\n".join(part for part in (cover, markdown, source_notes, footer) if part)
             return Response(markdown, media_type="text/markdown; charset=utf-8", headers=headers)
         if format == "pptx":
             content = export_pptx(strip_report_table_ids(markdown), job['title'], job['evidence'],
                                   charts=chart_blocks_for_presentation(job.get('chart_blocks', [])),
+                                  sources=job.get('sources', []),
                                   brand_kit=job.get('brand_kit'), include_toc=include_toc)
             return Response(content, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation", headers=headers)
         resources = app.state.store.report_resources(job_id, workspace)
@@ -2787,7 +2813,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         appendix = "\n\n".join(part for part in appendix_parts if part)
         document = export_html(
             markdown_with_images, job['title'], job['evidence'], job.get('chart_blocks', []), appendix,
-            job.get('brand_kit'), include_toc,
+            job.get('brand_kit'), include_toc, job.get('sources', []),
         )
         settings = normalize_print_layout(app.state.store.report_print_layout(job_id, workspace))
         return HTMLResponse(apply_print_layout(document, job['title'], settings), headers=headers)
@@ -2835,7 +2861,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         appendix = "\n\n".join(part for part in appendix_parts if part)
         return HTMLResponse(export_html(
             markdown, job['title'], job['evidence'], job.get('chart_blocks', []), appendix,
-            job.get('brand_kit'), include_toc,
+            job.get('brand_kit'), include_toc, job.get('sources', []),
         ))
 
     @app.get("/api/jobs/{job_id}/print-preview")
@@ -2855,7 +2881,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         appendix = "\n\n".join(part for part in appendix_parts if part)
         document = export_html(
             markdown, job['title'], job['evidence'], job.get('chart_blocks', []), appendix,
-            job.get('brand_kit'), include_toc,
+            job.get('brand_kit'), include_toc, job.get('sources', []),
         )
         settings = normalize_print_layout(app.state.store.report_print_layout(job_id, workspace_id))
         return HTMLResponse(apply_print_layout(document, job['title'], settings))

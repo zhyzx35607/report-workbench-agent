@@ -168,6 +168,8 @@ def check_citations(markdown: str) -> dict:
                 continue
 
             body = match.group(1)
+            if re.fullmatch(r"\^source-[1-9]\d*", body):
+                continue
             numbers = _citation_numbers(body)
             if numbers is None:
                 if re.search(r"\d", body) or body.lstrip().startswith(("@", "^")):
