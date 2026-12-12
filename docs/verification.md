@@ -36,3 +36,18 @@ GitHub Actions 配置在 Python 3.11/3.12 上执行 Python 与 JavaScript 测试
 冒烟实际选中来源报告中的文字并保存为常用片段，在另一份报告中搜索、插入、修改正文并保存；随后从历史记录重开两份报告，确认已保存正文及版本快照一致，并在打印预览页确认片段正文存在。最后编辑并保存片段名称、分类与正文，再删除片段。完整流程通过，页面异常和 API 错误均为 0。未新增 Mock 测试。
 
 `/tmp/report-reusable-blocks-venv/bin/python -m pytest -q tests/test_reusable_blocks_api.py`、`/tmp/report-reusable-blocks-venv/bin/python -m py_compile scripts/smoke_reusable_blocks.py` 和 `git diff --check` 均通过。`gitleaks detect --no-git --source . --redact --no-banner` 扫描整个工作区，结果为 `no leaks found`。
+
+## 报告来源注脚实跑（2026-12-12）
+
+在隔离虚拟环境运行 README 的 `sh start.sh`（Python 3.12.3、python-pptx 1.0.2，`include-system-site-packages=false`），没有注入运行时符号；`-I` 模式可直接导入 `report_workbench.app`、PPTX 导出函数及 `pptx.oxml.xmlchemy.OxmlElement`。示例报告同时添加两份合成来源（先上传客户访谈、再上传运营台账），用报告编辑器选择并插入来源 2、2、1 的注脚，保存后刷新并从历史重新打开，正文与引用列表不变。
+
+Chromium 159 的真实界面实点预览、打印预览、Markdown（由项目 Markdown 渲染器实际渲染）和 HTML 中的三个注脚。重复引用“合计 120 单”两次均跳至运营台账来源，满意度声明跳至客户访谈来源；逐一点击来源回链均返回对应正文首引位置。各页面均检查了浏览器 `:target`、来源编号和来源名称。页面实际下载 PPTX 后，用 LibreOffice 24.2 转为 PDF 核对幻灯片内容，并解析实际文件内的超链接与关系：幻灯片 3、4、5、6 上的五个正文注脚均指向第 8 页；第 8 页对应编号 1 为运营台账、编号 2 为客户访谈；两条回链均指向正文首次引用的第 3 页。脚注编号遵循正文首次引用顺序，并非来源列表序号。浏览器页面异常及 API 错误为 0。
+
+本轮引用检查冒烟测试只增加了一个输入标记，没有删改断言。相对 `origin/main` 的单行差异为：
+
+```diff
+-同比提升[1]。预算数字[99]。
++同比提升[1]。预算数字[99]。资料来源注脚[^source-1]。
+```
+
+`tests/test_citation_checker_smoke.py` 原有缺失编号、两个非法编号、未引用来源及 `citation_count == 3` 等断言仍在；修改输入不改变这些计数和问题列表。Python 3.11/3.12 均按工作流原顺序执行安装、完整 pytest、variance_brief pytest 和 Node UI 竞态测试；两组命令均通过。全工作区 gitleaks 脱敏扫描无泄漏。
