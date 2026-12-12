@@ -67,6 +67,10 @@ def test_real_report_table_chart_preview_links_persist_and_refresh_for_export(tm
             json={**config, "chart_type": "bar"},
         )
         assert bar.status_code == 200 and "<rect" in bar.json()["svg"]
+        svg = bar.json()["svg"]
+        assert svg.count("</title></rect>") == 3
+        assert "<title>华东：120万元</title>" in svg and "<title>华北：0万元</title>" in svg
+        assert "<title>华南：" not in svg and "折线" not in svg
 
         saved = client.patch(
             f"/api/jobs/{report_id}", headers=headers,
@@ -120,6 +124,34 @@ def test_real_report_table_chart_preview_links_persist_and_refresh_for_export(tm
         assert removed.json()["markdown"] == expected_markdown
         assert table_marker not in removed.json()["markdown"]
         assert removed.json()["chart_blocks"] == []
+
+
+def test_chart_stays_with_its_source_table_between_sections(tmp_path):
+    workspace, report_id = str(uuid4()), str(uuid4())
+    headers = {"X-Workspace-Id": workspace}
+    second_table = REPORT[REPORT.index("| 区域"):].replace("120", "186")
+    report = f"{REPORT}\n## 次月表现\n\n{second_table}\n## 后续安排\n"
+    with TestClient(create_app(tmp_path), headers=headers) as client:
+        client.app.state.store.create_template_report(report_id, workspace, "经营报告", report, "multi-table")
+        path = f"/api/jobs/{report_id}"
+        marked = client.post(f"{path}/chart-tables", json={"markdown": report}).raise_for_status().json()
+        ids = [table["id"] for table in marked["tables"]]
+        block = client.post(f"{path}/chart-tables/preview", json={
+            "markdown": marked["markdown"], "source_table_id": ids[1], "category_column": "区域",
+            "value_column": "收入（万元）", "title": "次月收入", "chart_type": "bar",
+        }).raise_for_status().json()["block"]
+        client.patch(path, json={
+            "title": "经营报告", "markdown": marked["markdown"], "chart_blocks": [block],
+        }).raise_for_status()
+
+        tables = client.get(f"{path}/tables").raise_for_status().json()["tables"]
+        assert [table["source_table_id"] for table in tables] == ids
+        assert tables[0]["caption"] == "经营指标"
+        html = client.get(f"{path}/export/html").raise_for_status().text
+        assert "report-table:" not in html and html.count('<figure class="report-chart-block"') == 1
+        table_end = html.index("</table>", html.index("次月表现"))
+        assert table_end < html.index("次月收入") < html.index("后续安排")
+        assert "华东：186" in html
 
 
 def test_report_table_chart_preview_rejects_empty_or_removed_sources_in_chinese(tmp_path):

@@ -95,9 +95,20 @@ def render_toc_html(headings: list[dict[str, str | int]]) -> str:
     return '<nav class="report-toc" aria-label="章节目录"><ol>' + "".join(items) + "</ol></nav>"
 
 
-def render_markdown(markdown: str, *, include_toc: bool = True, max_level: int = 3) -> str:
+def render_markdown(
+    markdown: str, *, include_toc: bool = True, max_level: int = 3,
+    after_tables: list[str] | None = None,
+) -> str:
     """Render report Markdown with heading anchors and an optional linked TOC."""
     parser, tokens, all_headings = _parse(markdown)
+    if after_tables:
+        figures = iter(after_tables)
+        annotated = []
+        for token in tokens:
+            annotated.append(token)
+            if token.type == "table_close" and (figure := next(figures, "")):
+                annotated.append(Token("html_block", "", 0, content=figure))
+        tokens = annotated
     rendered = parser.renderer.render(tokens, parser.options, {})
     if not include_toc:
         return rendered

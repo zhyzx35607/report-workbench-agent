@@ -34,6 +34,9 @@ def test_inspect_and_aggregate_exact_sum_count_and_sorting():
     ]
     counted = aggregate_csv(CSV, "category", "revenue", "count", "category_asc")
     assert [row["value"] for row in counted["rows"]] == ["2", "1"]
+    html = chart_block_html({**counted, "id": "count", "title": "订单数", "chart_type": "line", "unit": "万元"})
+    assert "有效记录数（条）" in html and "North：2条" in html
+    assert "万元" not in html and "折线在缺失处断开" not in html
     reversed_categories = aggregate_csv(CSV, "category", "revenue", "sum", "category_desc")
     assert [row["category"] for row in reversed_categories["rows"]] == ["South", "North"]
 
@@ -146,12 +149,89 @@ def test_report_table_ids_aggregation_and_refresh_survive_cell_edits():
     assert "source_error" not in refreshed
 
 
+def test_report_table_numeric_columns_consider_rows_beyond_the_preview():
+    report = (
+        "| **区域** | 收入 | 成本 | 备注 |\n"
+        "| --- | --- | --- | --- |\n"
+        + "| 华东 | — | 10 | |\n" * 8
+        + "| 华南 | 0 | 待确认 | N/A |\n"
+    )
+    marked = ensure_report_table_ids(report)
+    table, = inspect_report_tables(marked)
+    assert table["row_count"] == 9
+    assert len(table["preview"]) == 8
+    assert table["numeric_columns"] == ["收入"]
+    assert "表格 第 10 行的“成本”不是有效数值" in table["numeric_errors"]["成本"]
+    assert "没有可绘制的数值" in table["numeric_errors"]["备注"]
+    income = aggregate_report_table(marked, table["id"], "区域", "收入")
+    assert income["rows"] == [
+        {"category": "华东", "value": None, "count": 0},
+        {"category": "华南", "value": "0", "count": 1},
+    ]
+
+
+def test_refresh_follows_table_ids_and_column_names_after_reordering():
+    first = ensure_report_table_ids(REPORT)
+    second = ensure_report_table_ids(REPORT.replace("华东 | 120", "华中 | 45"))
+    report = first + "\n" + second
+    tables = inspect_report_tables(report)
+    assert [table["label"] for table in tables] == ["经营数据", "经营数据"]
+    assert tables[0]["id"] != tables[1]["id"]
+    linked = [aggregate_report_table(report, table["id"], "区域", "收入") for table in tables]
+    snapshot = validate_chart_block(aggregate_csv(CSV, "category", "revenue"))
+
+    edited = first.replace("收入 | 成本", "成本 | 收入").replace("华东 | 120 | 80", "华东 | 80 | 160")
+    reordered = second.replace("华中 | 45", "华中 | 55") + "\n" + edited
+    first_chart, second_chart, csv_chart = refresh_chart_blocks(reordered, [*linked, snapshot])
+    assert first_chart["rows"][0] == {"category": "华东", "value": "160", "count": 1}
+    assert second_chart["rows"][0] == {"category": "华中", "value": "55", "count": 1}
+    assert csv_chart == snapshot
+
+
+def test_duplicated_table_id_invalidates_original_link_and_restamps_both_tables():
+    marked = ensure_report_table_ids(REPORT)
+    source, = inspect_report_tables(marked)
+    block = aggregate_report_table(marked, source["id"], "区域", "收入")
+    duplicated = marked.replace("华东 | 120", "华东 | 999") + "\n" + marked
+    restamped = ensure_report_table_ids(duplicated)
+
+    first, second = inspect_report_tables(restamped)
+    assert len({source["id"], first["id"], second["id"]}) == 3
+    assert ensure_report_table_ids(restamped) == restamped
+    for markdown in (duplicated, restamped):
+        invalid, = refresh_chart_blocks(markdown, [block])
+        assert invalid["rows"] == [] and invalid["row_count"] == 0
+        assert "重新选择" in invalid["source_error"]
+
+
+@pytest.mark.parametrize(("column", "error"), [("区域", "分类列"), ("收入", "数值列")])
+def test_refresh_clears_stale_rows_and_recovers_when_mapped_column_returns(column, error):
+    marked = ensure_report_table_ids(REPORT)
+    table, = inspect_report_tables(marked)
+    data = aggregate_report_table(marked, table["id"], "区域", "收入", "count", "category_asc")
+    block = validate_chart_block({**data, "id": "income-count", "chart_type": "line", "title": "收入记录数"})
+
+    renamed = marked.replace(f"| {column} |", "| 新列名 |")
+    invalid, = refresh_chart_blocks(renamed, [block])
+    assert error in invalid["source_error"]
+    assert invalid["rows"] == [] and invalid["row_count"] == 0
+    assert invalid["warnings"] == []
+    assert refresh_chart_blocks(marked, [invalid]) == [block]
+
+
 def test_text_markdown_removes_table_metadata_without_touching_code_examples():
     report = "```markdown\n<!-- report-table:example -->\n```\n\n" + REPORT
     marked = ensure_report_table_ids(report)
 
     assert "<!-- report-table:" in marked
     assert strip_report_table_ids(marked) == report
+
+
+def test_strip_orphaned_table_markers_preserves_fenced_and_inline_examples():
+    marker = "<!-- report-table:deleted -->"
+    examples = f"```markdown\n{marker}\n```\n\n示例：`{marker}`\n"
+    report = f"# 报告\n\n{marker}\n> - {marker}\n{examples}"
+    assert strip_report_table_ids(report) == f"# 报告\n\n{examples}"
 
 
 def test_strip_report_table_ids_skips_table_parsing_without_markers(monkeypatch):

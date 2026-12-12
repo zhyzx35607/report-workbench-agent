@@ -147,7 +147,11 @@ test('报告表格检查只为当前正文应用最新来源 ID', async () => {
   assert.equal((await latest).tables[0].id, 'stable');
   assert.equal(editor.value, stamped);
   assert.equal(editor.selectionStart, stamped.length);
+  assert.equal(h.el('report-editor-status').textContent, '');
+  editor.value = stamped.replace('华东 | 12', '华东 | 13'); editor.oninput();
   assert.equal(h.el('report-editor-status').textContent, '有未保存编辑');
+  editor.value = stamped; editor.oninput();
+  assert.equal(h.el('report-editor-status').textContent, '');
   olderRequest.resolve(h.response({markdown: '过期正文', tables: []}));
   assert.equal(await older, null);
   assert.equal(editor.value, stamped);

@@ -1,26 +1,32 @@
 .chart-block-form,
 .chart-block-saved {
+  min-width: 0;
   border: 1px solid #dce6e1;
   border-radius: 10px;
   background: #fff;
   padding: 16px;
 }
 
-.chart-block-form { display: grid; gap: 14px; }
+.chart-block-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .chart-block-source-tools { display: flex; align-items: flex-end; gap: 12px; }
 .chart-block-source-tools label { display: grid; flex: 1; min-width: 0; gap: 6px; color: #425b57; font-size: 13px; }
 .chart-block-source-tools .button { flex-shrink: 0; }
 .chart-block-upload { display: grid; gap: 7px; font-weight: 600; }
+.chart-block-upload input { min-width: 0; max-width: 100%; }
 .chart-block-controls,
-.chart-block-text-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 12px; }
+.chart-block-text-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr)); gap: 12px; }
 .chart-block-controls label,
-.chart-block-text-fields label { display: grid; gap: 6px; color: #425b57; font-size: 13px; }
+.chart-block-text-fields label { display: grid; min-width: 0; gap: 6px; color: #425b57; font-size: 13px; }
 .chart-block-source-tools select,
 .chart-block-controls select,
 .chart-block-text-fields input,
-.chart-block-text-fields textarea { width: 100%; min-width: 0; border: 1px solid #cbd8d2; border-radius: 6px; padding: 9px 10px; color: #203b41; background: #fff; font: inherit; }
+.chart-block-text-fields textarea { box-sizing: border-box; width: 100%; min-width: 0; border: 1px solid #cbd8d2; border-radius: 6px; padding: 9px 10px; color: #203b41; background: #fff; font: inherit; }
 .chart-block-text-fields textarea { resize: vertical; }
-.chart-block-chart { min-height: 150px; padding: 8px; border: 1px solid #e2eae6; border-radius: 8px; background: #fbfdfc; }
+.chart-block-numeric-hint { margin: 0; padding: 9px 10px; border-radius: 6px; background: #fff7e8; color: #79501b; font-size: 13px; }
+.chart-block-preview { display: grid; gap: 8px; min-width: 0; }
+.chart-block-preview-title { margin: 0; color: #203b41; font-size: 15px; overflow-wrap: anywhere; }
+.chart-block-chart { min-width: 0; min-height: 150px; padding: 8px; border: 1px solid #e2eae6; border-radius: 8px; background: #fbfdfc; }
+.chart-block-empty-state { display: grid; min-height: 132px; margin: 0; place-items: center; text-align: center; color: #526966; font-size: 13px; overflow-wrap: anywhere; }
 .chart-block-chart svg { display: block; width: 100%; height: auto; }
 .chart-block-chart-note { margin: 5px 4px 0; color: #6c7f7a; font-size: 12px; }
 .chart-block-axis { stroke: #a6b7b0; stroke-width: 1; }
@@ -32,18 +38,18 @@
 .chart-block-unit { font-weight: 600; }
 .chart-block-form details summary,
 .chart-block-saved details summary { cursor: pointer; color: #326b5b; font-weight: 600; }
-.chart-block-table-wrap { max-height: 280px; overflow: auto; margin-top: 10px; }
+.chart-block-table-wrap { min-width: 0; max-width: 100%; max-height: 280px; overflow: auto; margin-top: 10px; }
 .chart-block-table-wrap table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .chart-block-table-wrap th,
-.chart-block-table-wrap td { padding: 7px 9px; border: 1px solid #dce6e1; text-align: left; }
+.chart-block-table-wrap td { padding: 7px 9px; border: 1px solid #dce6e1; text-align: left; overflow-wrap: anywhere; }
 .chart-block-table-wrap th { background: #eff5f2; }
 .chart-block-status { min-height: 1.3em; margin: 0; color: #526966; font-size: 13px; }
 .chart-block-actions,
 .chart-block-card-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .chart-block-list { display: grid; gap: 12px; margin-top: 14px; }
 .chart-block-saved-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.chart-block-saved-heading h4 { margin: 0; }
-.chart-block-description { white-space: pre-wrap; color: #526966; }
+.chart-block-saved-heading h4 { margin: 0; overflow-wrap: anywhere; }
+.chart-block-description { white-space: pre-wrap; overflow-wrap: anywhere; color: #526966; }
 .chart-block-source { margin: 8px 0; color: #526966; font-size: 13px; overflow-wrap: anywhere; }
 .chart-block-source-error { margin: 8px 0; padding: 9px 10px; border: 1px solid #e8c8bc; border-radius: 6px; background: #fff7f2; color: #8d4030; font-size: 13px; }
 .chart-block-empty { margin: 8px 0; color: #6c7f7a; font-size: 13px; }

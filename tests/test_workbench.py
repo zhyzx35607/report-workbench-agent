@@ -93,6 +93,7 @@ def test_history_isolation_export_and_progress(client, owner):
     assert "Content-Security-Policy" in exported.text
     events = client.get(f"/api/jobs/{job_id}/events", params={"workspace": owner['X-Workspace-Id']})
     assert "event: progress" in events.text and '"status": "completed"' in events.text
+    assert json.loads(events.text.split("data: ", 1)[1])["markdown"] == job["markdown"]
 
 
 def test_history_persists_without_original_documents(tmp_path, owner):
