@@ -52,6 +52,7 @@ from report_workbench_agent.chart_blocks.tables import (
     inspect_report_tables,
     refresh_chart_blocks,
     strip_report_table_ids,
+    unpack_report_table_ids,
 )
 from report_workbench_agent.docx_import import convert_docx
 from report_workbench_agent.version_compare.core import compare_sections
@@ -551,7 +552,15 @@ def export_html(
     chart_blocks: list[dict] | None = None, appendix_markdown: str = "",
     brand_kit: dict | None = None, include_toc: bool = False,
 ) -> str:
-    rendered = render_markdown(markdown, include_toc=include_toc)
+    markdown, source_ids = unpack_report_table_ids(markdown)
+    table_charts = {source_id: [] for source_id in source_ids if source_id}
+    trailing = []
+    for block in chart_blocks or []:
+        table_charts.get(block.get("source_table_id"), trailing).append(block)
+    rendered = render_markdown(
+        markdown, include_toc=include_toc,
+        after_tables=[chart_blocks_html(table_charts.get(source_id)) for source_id in source_ids],
+    )
     rendered_appendix = MarkdownIt("commonmark", {"html": False, "linkify": False}).enable("table").render(appendix_markdown) if appendix_markdown else ""
     branding = brand_kit_markup(brand_kit, title) if brand_kit else None
     brand_css = f"{branding['css']}" if branding else ""
@@ -559,7 +568,7 @@ def export_html(
     footer = branding["footer_html"] if branding else ""
     return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:">
-<title>{html.escape(title)}</title><style>body{{font-family:system-ui,sans-serif;max-width:960px;margin:48px auto;padding:0 24px;color:#172a35;line-height:1.75}}table{{border-collapse:collapse;width:100%;font-size:.88rem;display:block;overflow:auto}}td,th{{padding:8px 12px;border:1px solid #ccd8dc;text-align:left}}th{{background:#eef5f5}}pre{{white-space:pre-wrap}}code{{overflow-wrap:anywhere}}blockquote{{border-left:3px solid #2e8b85;padding-left:18px;color:#475d67}}.report-toc{{margin:0 0 2rem;padding:16px 20px;border:1px solid #dce6e1;border-radius:10px;background:#f6faf8}}.report-toc::before{{content:'目录';display:block;font-weight:700}}.report-toc ol{{margin:.55rem 0 0;padding-left:1.3rem}}.report-toc li{{margin:.2rem 0}}.report-toc-level-2{{margin-left:1.2rem}}.report-toc-level-3{{margin-left:2.4rem}}.report-toc a{{color:#176a61;text-decoration:underline;text-underline-offset:2px}}.data-chart,.report-chart-block{{margin:20px 0;border:1px solid #dce6e1;padding:16px;border-radius:10px;break-inside:avoid}}.data-chart svg,.report-chart-block svg{{width:100%;height:auto}}figcaption{{font-size:12px;color:#61756c}}@media print{{body{{margin:0;max-width:none}}table{{font-size:9pt}}}}{brand_css}</style><body>{cover}<article>{render_charts(evidence or [])}{rendered}{chart_blocks_html(chart_blocks)}{rendered_appendix}</article>{footer}</body></html>"""
+<title>{html.escape(title)}</title><style>body{{font-family:system-ui,sans-serif;max-width:960px;margin:48px auto;padding:0 24px;color:#172a35;line-height:1.75}}table{{border-collapse:collapse;width:100%;font-size:.88rem;display:block;overflow:auto}}td,th{{padding:8px 12px;border:1px solid #ccd8dc;text-align:left}}th{{background:#eef5f5}}pre{{white-space:pre-wrap}}code{{overflow-wrap:anywhere}}blockquote{{border-left:3px solid #2e8b85;padding-left:18px;color:#475d67}}.report-toc{{margin:0 0 2rem;padding:16px 20px;border:1px solid #dce6e1;border-radius:10px;background:#f6faf8}}.report-toc::before{{content:'目录';display:block;font-weight:700}}.report-toc ol{{margin:.55rem 0 0;padding-left:1.3rem}}.report-toc li{{margin:.2rem 0}}.report-toc-level-2{{margin-left:1.2rem}}.report-toc-level-3{{margin-left:2.4rem}}.report-toc a{{color:#176a61;text-decoration:underline;text-underline-offset:2px}}.data-chart,.report-chart-block{{margin:20px 0;border:1px solid #dce6e1;padding:16px;border-radius:10px;break-inside:avoid}}.data-chart svg,.report-chart-block svg{{width:100%;height:auto}}figcaption{{font-size:12px;color:#61756c}}@media print{{body{{margin:0;max-width:none}}table{{font-size:9pt}}}}{brand_css}</style><body>{cover}<article>{render_charts(evidence or [])}{rendered}{chart_blocks_html(trailing)}{rendered_appendix}</article>{footer}</body></html>"""
 
 
 def inline_report_resources(markdown: str, report_id: str, workspace: str, resources: list[dict]) -> str:
@@ -611,6 +620,7 @@ def chart_blocks_for_presentation(blocks: list[dict] | None) -> list[dict]:
         charts.append({
             "id": f"chart-block-{block['id']}", "kind": block["chart_type"],
             "title": block["title"], "series": [(block["title"], points)], "note": note,
+            "svg": render_chart_block_svg(block) if block.get("source_table_id") else None,
         })
     return charts
 
@@ -2231,19 +2241,21 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
         from report_workbench_agent.table_workbook import list_tables
 
-        tables = list_tables(job["markdown"])
+        markdown, source_ids = unpack_report_table_ids(job["markdown"])
+        tables = list_tables(markdown)
         return {
             "title": job["title"],
             "tables": [
                 {
                     "id": table["id"],
+                    **({"source_table_id": source_ids[index]} if index < len(source_ids) and source_ids[index] else {}),
                     "section": table["section"],
                     "caption": table.get("caption", ""),
                     "headers": table["headers"],
                     "preview": table["rows"][:3],
                     "row_count": len(table["rows"]),
                 }
-                for table in tables
+                for index, table in enumerate(tables)
             ],
         }
 
@@ -2315,7 +2327,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
         from report_workbench_agent.table_workbook import build_workbook, list_tables
 
-        markdown = job["markdown"]
+        markdown = strip_report_table_ids(job["markdown"])
         available_ids = {table["id"] for table in list_tables(markdown)}
         table_ids = list(dict.fromkeys(body.table_ids))
         if any(table_id not in available_ids for table_id in table_ids):
@@ -2430,7 +2442,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         job = owned(job_id, workspace)
         if job["status"] != "completed":
             raise HTTPException(409, "只有完成的报告可以制作演示文稿")
-        return job
+        return {**job, "markdown": strip_report_table_ids(job["markdown"])}
 
     def presentation_sources(job: dict) -> list[dict]:
         """Keep stable source fingerprints with the names shown in deck notes."""
@@ -2455,7 +2467,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
              "native": spec["kind"] in {"bar", "line", "grouped-bar"}}
             for spec in chart_specs(job["evidence"])
         ] + [
-            {"id": spec["id"], "kind": spec["kind"], "title": spec["title"], "native": True}
+            {"id": spec["id"], "kind": spec["kind"], "title": spec["title"], "native": not bool(spec.get("svg"))}
             for spec in chart_blocks_for_presentation(job.get("chart_blocks", []))
         ]
         sections = presentation_sections(report_markdown)
@@ -2762,7 +2774,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             markdown = "\n\n".join(part for part in (cover, markdown, footer) if part)
             return Response(markdown, media_type="text/markdown; charset=utf-8", headers=headers)
         if format == "pptx":
-            content = export_pptx(markdown, job['title'], job['evidence'],
+            content = export_pptx(strip_report_table_ids(markdown), job['title'], job['evidence'],
                                   charts=chart_blocks_for_presentation(job.get('chart_blocks', [])),
                                   brand_kit=job.get('brand_kit'), include_toc=include_toc)
             return Response(content, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation", headers=headers)

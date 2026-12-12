@@ -132,18 +132,19 @@ def ensure_report_table_ids(markdown: str) -> str:
     return "".join(lines)
 
 
-def strip_report_table_ids(markdown: str) -> str:
-    """Remove table metadata comments from Markdown intended for text output."""
+def unpack_report_table_ids(markdown: str) -> tuple[str, list[str]]:
+    """Return clean Markdown and its persistent table IDs in document order."""
     if not isinstance(markdown, str):
         raise ValueError("报告内容必须是文本")
     if "<!-- report-table:" not in markdown:
-        return markdown
+        return markdown, []
 
     lines = markdown.splitlines(keepends=True)
     marker_lines: set[int] = set()
     replacements: dict[int, str] = {}
     omitted: set[int] = set()
-    for table in _extract(markdown):
+    tables = _extract(markdown)
+    for table in tables:
         marker_line = table["_marker_line"]
         if marker_line is None:
             continue
@@ -169,7 +170,11 @@ def strip_report_table_ids(markdown: str) -> str:
             output.append(replacements[index])
         elif index not in marker_lines and index not in omitted:
             output.append(line)
-    return "".join(output)
+    return "".join(output), [table["id"] if table["_stable"] else "" for table in tables]
+
+
+def strip_report_table_ids(markdown: str) -> str:
+    return unpack_report_table_ids(markdown)[0]
 
 
 def inspect_report_tables(markdown: str) -> list[dict]:

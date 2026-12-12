@@ -595,12 +595,13 @@ def _add_chart_slide(
         image = cairosvg.svg2png(
             bytestring=(svg or render_svg(chart_spec)).encode("utf-8"), scale=2
         )
-        slide.shapes.add_picture(
-            io.BytesIO(image),
-            Inches(1.0),
-            Inches(1.72),
-            width=Inches(11.3),
-        )
+        picture = slide.shapes.add_picture(io.BytesIO(image), 0, 0, width=Inches(11.3))
+        max_height = Inches(4.46)
+        if picture.height > max_height:
+            picture.width = round(picture.width * max_height / picture.height)
+            picture.height = max_height
+        picture.left = (prs.slide_width - picture.width) // 2
+        picture.top = Inches(1.72) + (max_height - picture.height) // 2
         label = "图表已导出为静态图像 · " + CHART_NAMES.get(kind, kind)
     _add_text(slide, label, 0.95, 6.28, 11.3, 0.25, size=10, color=MUTED)
     chart_note = str(chart_spec.get("note") or "")

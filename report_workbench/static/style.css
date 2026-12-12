@@ -605,7 +605,8 @@
 .report-tables-status{min-height:1.4em;margin:9px 0 5px;color:var(--muted);font-size:10px}
 .report-tables-list{display:grid;gap:8px}
 .report-table-item{min-width:0;padding:10px 12px;border:1px solid #e2eae6;border-radius:8px;background:#fff}
-.report-table-item-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.report-table-item-heading{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+.report-table-create-chart.button{margin-left:auto;padding:6px 12px;font-size:.85rem}
 .report-table-select{display:flex;align-items:center;gap:8px;min-width:0;cursor:pointer}
 .report-table-select input{width:auto;margin:0;accent-color:var(--teal)}
 .report-table-select strong{font-size:11px;font-weight:600;overflow-wrap:anywhere}

@@ -146,6 +146,58 @@ def test_report_table_ids_aggregation_and_refresh_survive_cell_edits():
     assert "source_error" not in refreshed
 
 
+def test_report_table_numeric_columns_consider_rows_beyond_the_preview():
+    report = (
+        "| **区域** | 收入 | 成本 | 备注 |\n"
+        "| --- | --- | --- | --- |\n"
+        + "| 华东 | — | 10 | |\n" * 8
+        + "| 华南 | 0 | 待确认 | N/A |\n"
+    )
+    marked = ensure_report_table_ids(report)
+    table, = inspect_report_tables(marked)
+    assert table["row_count"] == 9
+    assert len(table["preview"]) == 8
+    assert table["numeric_columns"] == ["收入"]
+    income = aggregate_report_table(marked, table["id"], "区域", "收入")
+    assert income["rows"] == [
+        {"category": "华东", "value": None, "count": 0},
+        {"category": "华南", "value": "0", "count": 1},
+    ]
+
+
+def test_refresh_follows_table_ids_and_column_names_after_reordering():
+    first = ensure_report_table_ids(REPORT)
+    second = ensure_report_table_ids(REPORT.replace("华东 | 120", "华中 | 45"))
+    report = first + "\n" + second
+    tables = inspect_report_tables(report)
+    assert [table["label"] for table in tables] == ["经营数据", "经营数据"]
+    assert tables[0]["id"] != tables[1]["id"]
+    linked = [aggregate_report_table(report, table["id"], "区域", "收入") for table in tables]
+    snapshot = validate_chart_block(aggregate_csv(CSV, "category", "revenue"))
+
+    edited = first.replace("收入 | 成本", "成本 | 收入").replace("华东 | 120 | 80", "华东 | 80 | 160")
+    reordered = second.replace("华中 | 45", "华中 | 55") + "\n" + edited
+    first_chart, second_chart, csv_chart = refresh_chart_blocks(reordered, [*linked, snapshot])
+    assert first_chart["rows"][0] == {"category": "华东", "value": "160", "count": 1}
+    assert second_chart["rows"][0] == {"category": "华中", "value": "55", "count": 1}
+    assert csv_chart == snapshot
+
+
+@pytest.mark.parametrize(("column", "error"), [("区域", "分类列"), ("收入", "数值列")])
+def test_refresh_clears_stale_rows_and_recovers_when_mapped_column_returns(column, error):
+    marked = ensure_report_table_ids(REPORT)
+    table, = inspect_report_tables(marked)
+    data = aggregate_report_table(marked, table["id"], "区域", "收入", "count", "category_asc")
+    block = validate_chart_block({**data, "id": "income-count", "chart_type": "line", "title": "收入记录数"})
+
+    renamed = marked.replace(f"| {column} |", "| 新列名 |")
+    invalid, = refresh_chart_blocks(renamed, [block])
+    assert error in invalid["source_error"]
+    assert invalid["rows"] == [] and invalid["row_count"] == 0
+    assert invalid["warnings"] == []
+    assert refresh_chart_blocks(marked, [invalid]) == [block]
+
+
 def test_text_markdown_removes_table_metadata_without_touching_code_examples():
     report = "```markdown\n<!-- report-table:example -->\n```\n\n" + REPORT
     marked = ensure_report_table_ids(report)

@@ -7,9 +7,14 @@ from zipfile import ZipFile
 import xml.etree.ElementTree as ET
 
 from fastapi.testclient import TestClient
+from PIL import Image, ImageChops
 from pptx import Presentation
+from pptx.enum.shapes import MSO_SHAPE_TYPE
+from pptx.util import Inches
+import pytest
 
 from report_workbench.app import create_app
+from report_workbench_agent.chart_blocks import render_chart_block_svg
 from report_workbench_agent.slide_export import export_pptx
 from report_workbench_agent.weekly_brief import build_brief
 
@@ -158,6 +163,54 @@ def test_saved_table_chart_exports_the_provided_svg_as_a_static_png():
             for name in names if re.fullmatch(r"ppt/notesSlides/notesSlide\d+\.xml", name)
         )
         assert "东北缺少数值" in notes
+
+
+@pytest.mark.parametrize("kind", ["bar", "line"])
+def test_rendered_table_chart_is_visible_and_fits_above_slide_caption(kind):
+    rows = [
+        {"category": "华东", "value": "182.4"},
+        {"category": "华南", "value": "146.8"},
+        {"category": "东北", "value": None},
+        {"category": "西北区域重点客户服务中心的月度业务统计", "value": "-125.8"},
+    ]
+    if kind == "bar":
+        rows.extend({"category": f"门店{index}", "value": index} for index in range(26))
+    svg = render_chart_block_svg({
+        "chart_type": kind, "title": "各区域销售额", "unit": "万元", "rows": rows,
+    })
+    deck = Presentation(BytesIO(export_pptx(
+        "# 区域月报", "区域月报", charts=[{"kind": kind, "title": "各区域销售额", "svg": svg}],
+    )))
+    slide = deck.slides[-1]
+    picture = next(shape for shape in slide.shapes if shape.shape_type == MSO_SHAPE_TYPE.PICTURE)
+    caption = next(shape for shape in slide.shapes if shape.has_text_frame and "静态图像" in shape.text)
+    image = Image.open(BytesIO(picture.image.blob)).convert("RGBA")
+    assert image.getchannel("A").getextrema() == (255, 255)
+    ink = ImageChops.difference(image.convert("RGB"), Image.new("RGB", image.size, "white"))
+    bounds = ink.getbbox()
+    assert bounds and 0 < bounds[0] < bounds[2] < image.width
+    root = ET.fromstring(svg)
+    green = (23, 106, 97, 255)
+    if kind == "bar":
+        bar = root.find('.//{*}rect[@fill="#176a61"]')
+        scale = image.width / float(root.attrib["viewBox"].split()[2])
+        center_x = (float(bar.attrib["x"]) + float(bar.attrib["width"]) / 2) * scale
+        center_y = (float(bar.attrib["y"]) + float(bar.attrib["height"]) / 2) * scale
+        assert image.getpixel((round(center_x), round(center_y))) == green
+        value_label = next(
+            node for node in root.findall('.//{*}text')
+            if node.attrib.get("fill") == "#203b41" and node.text == "182.4万元"
+        )
+        label_x = round(float(value_label.attrib["x"]) * scale)
+        assert ink.crop((label_x, round(center_y - 10), image.width, round(center_y + 10))).getbbox()
+    else:
+        point = root.find('.//{*}circle')
+        scale = image.width / float(root.attrib["viewBox"].split()[2])
+        assert image.getpixel((round(float(point.attrib["cx"]) * scale), round(float(point.attrib["cy"]) * scale))) == green
+    assert picture.width / picture.height == pytest.approx(image.width / image.height)
+    assert abs(picture.left * 2 + picture.width - deck.slide_width) <= 1
+    assert picture.top >= Inches(1.72)
+    assert picture.top + picture.height <= caption.top - Inches(0.1)
 
 
 def test_saved_report_pptx_uses_team_cover_and_footer_style():

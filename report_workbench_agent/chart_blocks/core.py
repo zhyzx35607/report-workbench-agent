@@ -322,30 +322,42 @@ def render_chart_block_svg(block: dict) -> str:
     block = validate_chart_block(block)
     chart_type, title, unit, rows = _chart_values(block)
     visible = rows[:MAX_CHART_ROWS]
-    width = 760
-    height = max(330, 48 + len(visible) * 23 + 56) if chart_type == "bar" else 330
-    left, right, top, bottom = 204, 22, 48, 56
-    plot_width = width - left - right
-    plot_height = height - top - bottom
+    top, bottom = 48, 56
+    height = max(330, top + len(visible) * 23 + bottom) if chart_type == "bar" else 330
     numbers = [value for _, value in visible if value is not None]
-    low = min([Decimal(0), *numbers]) if numbers else Decimal(0)
-    high = max([Decimal(0), *numbers]) if numbers else Decimal(1)
+    low = min([Decimal(0), *numbers])
+    high = max([Decimal(0), *numbers])
     if low == high:
         high = low + 1
 
-    def y(value: Decimal) -> float:
-        return top + plot_height * float((high - value) / (high - low))
+    def text_width(value: str) -> int:
+        return sum(8 if char in "0123456789.-" else 12 for char in value)
+
+    limit = 24 if chart_type == "bar" else 18
+    category_labels = [
+        category if len(category) <= limit else category[:limit-1] + "…"
+        for category, _ in visible
+    ]
+    category_width = max(map(text_width, category_labels), default=0)
+    value_width = max((text_width(_number_text(value) + unit) for value in numbers), default=0)
+    if chart_type == "bar":
+        category_end = max(70, category_width + 12)
+        left = category_end + 10 + (value_width + 6 if low < 0 else 0)
+        right = value_width + 16
+    else:
+        left = right = max(64, max(category_width, value_width) // 2 + 12)
+    width = max(760, left + right + 360)
+    plot_width = width - left - right
+    plot_height = height - top - bottom
 
     def label(value: object) -> str:
         return _text(value)
 
     parts = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" role="img" aria-label="{label(title)}" style="width:100%;height:auto;font-family:Noto Sans CJK SC,Microsoft YaHei,sans-serif;font-size:12px">',
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" role="img" aria-label="{label(title)}" style="font-family:Noto Sans CJK SC,Microsoft YaHei,sans-serif;font-size:12px">',
         '<rect width="100%" height="100%" fill="#ffffff"/>',
         f'<text x="{left}" y="25" fill="#203b41" font-size="16" font-weight="600">{label(title)}</text>',
     ]
-    baseline = y(Decimal(0))
-    parts.append(f'<line x1="{left}" y1="{baseline:.2f}" x2="{width-right}" y2="{baseline:.2f}" stroke="#8ba09b"/>')
     if not numbers:
         reason = block.get("source_error") or (
             f"前 {len(visible)} 项没有可绘制的数值，请查看完整汇总数据。"
@@ -354,12 +366,13 @@ def render_chart_block_svg(block: dict) -> str:
         )
         parts.append(f'<text x="{width/2:.1f}" y="{height/2:.1f}" text-anchor="middle" fill="#a74732">无法绘制图表：{label(reason)}</text>')
     elif chart_type == "bar":
-        row_height = min(27, plot_height / len(visible))
-        bar_height = max(8, row_height * .58)
+        row_height = plot_height / len(visible)
+        bar_height = min(24, row_height * .58)
         zero_x = left + plot_width * float((Decimal(0) - low) / (high - low))
+        parts.append(f'<line x1="{zero_x:.2f}" y1="{top}" x2="{zero_x:.2f}" y2="{height-bottom}" stroke="#8ba09b"/>')
         for index, (category, value) in enumerate(visible):
             center_y = top + row_height * (index + .5)
-            parts.append(f'<text x="{left-10}" y="{center_y+4:.2f}" text-anchor="end" fill="#405b5d">{label(category[:38])}</text>')
+            parts.append(f'<text x="{category_end}" y="{center_y+4:.2f}" text-anchor="end" fill="#405b5d">{label(category_labels[index])}</text>')
             if value is None:
                 parts.append(f'<text x="{left+5}" y="{center_y+4:.2f}" fill="#617579">缺失</text>')
                 continue
@@ -369,18 +382,15 @@ def render_chart_block_svg(block: dict) -> str:
             color = "#176a61" if value >= 0 else "#b45d46"
             parts.append(f'<rect x="{bar_x:.2f}" y="{center_y-bar_height/2:.2f}" width="{bar_width:.2f}" height="{bar_height:.2f}" rx="3" fill="{color}"><title>{label(category)}：{label(_number_text(value))}{label(unit)}</title></rect>')
             if value >= 0:
-                label_x = min(width - right, value_x + 5)
+                label_x = value_x + 5
                 anchor = "start"
             else:
-                label_x = max(left, value_x - 5)
+                label_x = value_x - 5
                 anchor = "end"
             parts.append(f'<text x="{label_x:.2f}" y="{center_y+4:.2f}" text-anchor="{anchor}" fill="#203b41">{label(_number_text(value))}{label(unit)}</text>')
     else:
-        values_min = min(numbers)
-        values_max = max(numbers)
-        if values_min == values_max:
-            values_min -= 1
-            values_max += 1
+        baseline = top + plot_height * float(high / (high - low))
+        parts.append(f'<line x1="{left}" y1="{baseline:.2f}" x2="{width-right}" y2="{baseline:.2f}" stroke="#8ba09b"/>')
         x_step = plot_width / max(1, len(visible)-1)
         segments = []
         points = []
@@ -393,7 +403,7 @@ def render_chart_block_svg(block: dict) -> str:
                     segment = []
                 points.append((x, None, category, None))
                 continue
-            chart_y = top + plot_height * float((values_max-value)/(values_max-values_min))
+            chart_y = top + plot_height * float((high - value) / (high - low))
             points.append((x, chart_y, category, value))
             segment.append((x, chart_y))
         if segment:
@@ -401,14 +411,15 @@ def render_chart_block_svg(block: dict) -> str:
         for segment in segments:
             if len(segment) > 1:
                 parts.append('<polyline fill="none" stroke="#176a61" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" points="' + " ".join(f"{x:.2f},{chart_y:.2f}" for x, chart_y in segment) + '"/>')
-        label_stride = max(1, (len(points) + 6) // 7)
+        label_count = min(7, len(points), 1 + plot_width // (max(category_width, value_width) + 12))
+        label_indices = {round(index * (len(points) - 1) / max(1, label_count - 1)) for index in range(label_count)}
         for index, (x, chart_y, category, value) in enumerate(points):
             if value is not None:
                 parts.append(f'<circle cx="{x:.2f}" cy="{chart_y:.2f}" r="4" fill="#176a61"><title>{label(category)}：{label(_number_text(value))}{label(unit)}</title></circle>')
-            else:
-                parts.append(f'<text x="{x:.2f}" y="{height-39}" text-anchor="middle" fill="#617579">缺失</text>')
-            if index % label_stride == 0 or index == len(points)-1:
-                parts.append(f'<text x="{x:.2f}" y="{height-23}" text-anchor="middle" fill="#405b5d">{label(category[:18])}</text>')
+            if index in label_indices:
+                value_label = "缺失" if value is None else _number_text(value) + unit
+                parts.append(f'<text x="{x:.2f}" y="{height-39}" text-anchor="middle" fill="#617579">{label(value_label)}</text>')
+                parts.append(f'<text x="{x:.2f}" y="{height-23}" text-anchor="middle" fill="#405b5d">{label(category_labels[index])}</text>')
     notes = []
     if block.get("warnings") or any(value is None for _, value in rows):
         notes.append("缺失值未补零；折线在缺失处断开")
@@ -463,6 +474,8 @@ def chart_block_html(block: dict) -> str:
     source = str(block.get("source_name") or "")
     category_column = str(block.get("category_column") or "分类")
     value_column = str(block.get("value_column") or "数值")
+    if unit and not value_column.endswith((f"（{unit}）", f"({unit})")):
+        value_column += f"（{unit}）"
     table_rows = "".join(
         f"<tr><td>{_text(row['category'])}</td><td>{_text(row['value']) + _text(unit) if row['value'] is not None else '缺失'}</td><td>{row['count']}</td></tr>"
         for row in block.get("rows", [])
@@ -482,6 +495,6 @@ def chart_block_html(block: dict) -> str:
         f"{render_chart_block_svg(block)}"
         f"<figcaption>{caption}</figcaption>"
         "<details open><summary>汇总数据</summary>"
-        f"<table><thead><tr><th>{_text(category_column)}</th><th>{_text(value_column)}{f'（{_text(unit)}）' if unit else ''}</th><th>有效值数</th></tr></thead>"
+        f"<table><thead><tr><th>{_text(category_column)}</th><th>{_text(value_column)}</th><th>有效值数</th></tr></thead>"
         f"<tbody>{table_rows}</tbody></table></details></figure>"
     )

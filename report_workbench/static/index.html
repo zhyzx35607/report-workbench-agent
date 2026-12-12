@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>纸页 · 报告工作台</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23176a61'/%3E%3Cpath d='M7 9h18M7 16h18M7 23h12' stroke='white' stroke-width='3'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/chart-blocks.css">
   <script src="/static/chart-blocks.js" defer></script>
@@ -259,7 +260,7 @@
       <ol id="report-outline-list" class="report-outline-list"></ol>
     </section>
     <section id="report-table-workbook" class="report-table-workbook" hidden aria-labelledby="report-table-workbook-title">
-      <div class="report-table-workbook-heading"><div><h3 id="report-table-workbook-title">导出报告表格</h3><p>勾选需要继续处理的表格，可一次下载为包含多个工作表的 Excel 工作簿。</p></div><div class="report-table-workbook-controls"><button id="report-tables-select-all" class="button secondary" type="button" disabled>全选</button><button id="report-tables-clear" class="button secondary" type="button" disabled>清空选择</button></div></div>
+      <div class="report-table-workbook-heading"><div><h3 id="report-table-workbook-title">报告表格</h3><p>点击表格旁的“生成图表”，在原章节插入柱状图或折线图。也可以勾选多张表格，下载为 Excel 工作簿。</p></div><div class="report-table-workbook-controls"><button id="report-tables-select-all" class="button secondary" type="button" disabled>全选</button><button id="report-tables-clear" class="button secondary" type="button" disabled>清空选择</button></div></div>
       <p id="report-tables-status" class="report-tables-status" role="status" aria-live="polite"></p>
       <div id="report-tables-list" class="report-tables-list"></div>
       <div class="report-table-workbook-footer"><span id="report-tables-selection-status" role="status" aria-live="polite">已选择 0 张表</span><button id="report-tables-download" class="button primary" type="button" disabled>下载 Excel 工作簿</button></div>

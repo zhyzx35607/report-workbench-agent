@@ -2502,6 +2502,14 @@ function renderReportTables() {
     checkbox.setAttribute('aria-label', `选择表格：${table.caption || `第 ${index + 1} 张表`}`);
     label.append(checkbox, textNode('strong', String(table.caption || `第 ${index + 1} 张表`)));
     heading.append(label);
+    const create = textNode('button', '生成图表', 'report-table-create-chart button secondary');
+    create.type = 'button';
+    create.onclick = () => {
+      clearTimeout(reportChartSourceTimer);
+      reportChartSourceTimer = null;
+      reportChartBlockEditor.createFromTable(index, table.source_table_id);
+    };
+    heading.append(create);
     const section = String(table.section || '未归属章节');
     const anchor = reportSectionAnchor(section);
     if (anchor) {
@@ -5150,6 +5158,7 @@ $('save-report-edits').onclick = async () => {
     if (owner !== workspace || activeId !== id) return;
     reportEditorDirty = false;
     renderJob(updated);
+    loadReportTables(id, true);
     loadReportOutline(id, true);
     refreshReviewCommentAnchors();
     $('report-editor-status').textContent = '报告已保存。';
