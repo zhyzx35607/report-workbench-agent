@@ -67,6 +67,10 @@ def test_real_report_table_chart_preview_links_persist_and_refresh_for_export(tm
             json={**config, "chart_type": "bar"},
         )
         assert bar.status_code == 200 and "<rect" in bar.json()["svg"]
+        svg = bar.json()["svg"]
+        assert svg.count("</title></rect>") == 3
+        assert "<title>华东：120万元</title>" in svg and "<title>华北：0万元</title>" in svg
+        assert "<title>华南：" not in svg and "折线" not in svg
 
         saved = client.patch(
             f"/api/jobs/{report_id}", headers=headers,

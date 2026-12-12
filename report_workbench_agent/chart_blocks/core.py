@@ -155,7 +155,7 @@ def _aggregate_rows(
         "sort_order": sort_order,
         "row_count": len(source_rows),
         "rows": summary_rows,
-        "warnings": [f"所选数值列有 {missing_count} 个缺失值；缺失值未补零，折线在缺失处断开。"] if missing_count else [],
+        "warnings": [f"所选数值列有 {missing_count} 个缺失值；仅汇总有效数值，缺失值未补零。"] if missing_count else [],
     }
 
 
@@ -205,7 +205,7 @@ def _chart_values(block: dict) -> tuple[str, str, str, list[tuple[str, Decimal |
     if chart_type not in {"bar", "line"}:
         raise ValueError("图表类型必须是柱状图或折线图")
     title = str(block.get("title") or "数据图表")
-    unit = str(block.get("unit") or "")
+    unit = "条" if block.get("aggregation") == "count" else str(block.get("unit") or "")
     rows = []
     for row in block.get("rows", []):
         category = str(row.get("category", ""))
@@ -422,7 +422,9 @@ def render_chart_block_svg(block: dict) -> str:
                 parts.append(f'<text x="{x:.2f}" y="{height-23}" text-anchor="middle" fill="#405b5d">{label(category_labels[index])}</text>')
     notes = []
     if block.get("warnings") or any(value is None for _, value in rows):
-        notes.append("缺失值未补零；折线在缺失处断开")
+        notes.append("缺失值未补零")
+        if chart_type == "line" and any(value is None for _, value in visible):
+            notes.append("折线在缺失处断开")
     if len(rows) > len(visible):
         notes.append(f"图中显示前 {len(visible)} 项，共 {len(rows)} 项")
     if notes:
@@ -473,7 +475,7 @@ def chart_block_html(block: dict) -> str:
     description = str(block.get("description") or "")
     source = str(block.get("source_name") or "")
     category_column = str(block.get("category_column") or "分类")
-    value_column = str(block.get("value_column") or "数值")
+    value_column = "有效记录数" if block["aggregation"] == "count" else str(block.get("value_column") or "数值")
     if unit and not value_column.endswith((f"（{unit}）", f"({unit})")):
         value_column += f"（{unit}）"
     table_rows = "".join(

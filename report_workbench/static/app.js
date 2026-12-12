@@ -9,6 +9,7 @@ let chapterReorderRequest = 0, chapterReorderTimer = null, chapterReorderLoadedM
 let chapterReorderPendingSave = null, chapterReorderStructure = null, chapterReorderBusy = false;
 let reportChartBlocks = [], reportChartBlockEditor = null, reportSectionChecklists = [];
 let reportChartSourceRevision = 0, reportChartSourceRequest = 0, reportChartSourceMarkdown = null, reportChartSourceTimer = null;
+let reportChartBaseline = null;
 let reportVersionsReportId = null, reportVersions = [], reportVersionsRequest = 0, reportCompareRequest = 0;
 let reportVersionDetails = new Map(), reportVersionSectionsRequest = 0;
 let reviewCommentsReportId = null, reviewComments = [], reviewCommentsProgress = {}, reviewCommentRequest = 0;
@@ -442,7 +443,7 @@ function refreshReportEditorDirty() {
       if (revision === reportChartSourceRevision) reportChartBlockEditor?.refreshSources();
     }, 350);
   }
-  reportEditorDirty = markdown !== (activeJob.markdown || '') ||
+  reportEditorDirty = (markdown !== (activeJob.markdown || '') && markdown !== reportChartBaseline?.markdown) ||
     JSON.stringify(reportChartBlocks) !== JSON.stringify(activeJob.chart_blocks || []) ||
     JSON.stringify(reportSectionChecklists) !== JSON.stringify(activeJob.section_checklists || []);
   $('report-editor-status').textContent = reportEditorDirty ? '有未保存编辑' : '';
@@ -958,6 +959,9 @@ reportChartBlockEditor = window.ReportChartBlocks.mount($('report-chart-block-ed
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({markdown}),
       })).json();
       if (!current()) return null;
+      if (markdown === (activeJob.markdown || '')) {
+        reportChartBaseline = {markdown: result.markdown, tableIds: result.tables.map(table => table.id)};
+      }
       if (typeof result.markdown === 'string' && result.markdown !== markdown) {
         const next = result.markdown, start = editor.selectionStart, end = editor.selectionEnd;
         let prefix = 0, suffix = 0;
@@ -969,7 +973,7 @@ reportChartBlockEditor = window.ReportChartBlocks.mount($('report-chart-block-ed
         if (Number.isInteger(start) && Number.isInteger(end)) editor.setSelectionRange(moveSelection(start), moveSelection(end));
         reportChartSourceMarkdown = next;
         reportChartSourceRevision++;
-        refreshReportEditorDirty();
+        if (next !== reportChartBaseline?.markdown) refreshReportEditorDirty();
         refreshReportChecklistSections();
         refreshReviewCommentAnchors();
       }
@@ -1996,6 +2000,7 @@ function renderJob(job) {
   $('save-report-template').disabled = !done;
   if (!reportEditorDirty && job.markdown !== undefined) {
     $('report-markdown-editor').value = job.markdown;
+    reportChartBaseline = null;
     reportChartBlocks = job.chart_blocks || [];
     reportSectionChecklists = Array.isArray(job.section_checklists) ? job.section_checklists : [];
     resetReportChartSources();
@@ -2507,7 +2512,8 @@ function renderReportTables() {
     create.onclick = () => {
       clearTimeout(reportChartSourceTimer);
       reportChartSourceTimer = null;
-      reportChartBlockEditor.createFromTable(index, table.source_table_id);
+      const saved = $('report-markdown-editor').value === activeJob.markdown;
+      reportChartBlockEditor.createFromTable(saved ? index : -1, table.source_table_id || reportChartBaseline?.tableIds[index]);
     };
     heading.append(create);
     const section = String(table.section || '未归属章节');

@@ -102,7 +102,24 @@
     }
     host.append(svg);
     if (rows.length > chartRows.length) host.append(element('p', 'chart-block-chart-note', `图形显示前 ${chartRows.length} 项，共 ${rows.length} 项，完整数据见底层汇总表。`));
-    if (rows.some(row => validValue(row) === null)) host.append(element('p', 'chart-block-chart-note', '汇总表中的缺失值以“—”显示；图表不补零，折线会在缺失处断开。'));
+    if (rows.some(row => validValue(row) === null)) {
+      const gap = type === 'line' && points.includes(null) ? '折线在缺失处断开。' : '';
+      host.append(element('p', 'chart-block-chart-note', `汇总表中的缺失值以“—”显示，不补零。${gap}`));
+    }
+  }
+
+  function valueColumnLabel(config, unit = config.unit || '') {
+    if (config.aggregation === 'count') return '有效记录数（条）';
+    const name = config.value_column || '数值';
+    return unit && !name.endsWith(`（${unit}）`) && !name.endsWith(`(${unit})`) ? `${name}（${unit}）` : name;
+  }
+
+  function tableSourceError(table, config) {
+    if (!table) return '来源表格不存在或已被移除，请重新选择报告表格。';
+    if (table.error) return table.error;
+    if (!table.columns.includes(config.category_column)) return '请选择存在的分类列';
+    if (!table.columns.includes(config.value_column)) return '请选择存在的数值列';
+    return Object.hasOwn(table.numeric_errors || {}, config.value_column) ? table.numeric_errors[config.value_column] : '';
   }
 
   function createCard(block, index, onEdit, onRemove) {
@@ -119,13 +136,14 @@
     (block.warnings || []).forEach(warning => card.append(element('p', 'chart-block-chart-note', warning)));
     if (block.description) card.append(element('p', 'chart-block-description', block.description));
     const chart = element('div', 'chart-block-chart');
-    renderChart(chart, block.source_error ? [] : (block.rows || []), block.chart_type || 'bar', block.unit || '', block.source_error || '暂无可绘制的有效数值，请检查数值列。'); card.append(chart);
+    const unit = block.aggregation === 'count' ? '条' : block.unit || '';
+    renderChart(chart, block.source_error ? [] : (block.rows || []), block.chart_type || 'bar', unit, block.source_error || '暂无可绘制的有效数值，请检查数值列。'); card.append(chart);
     const details = document.createElement('details');
     const summary = document.createElement('summary'); summary.textContent = '查看底层汇总表'; details.append(summary);
     const wrap = element('div', 'chart-block-table-wrap');
     const table = document.createElement('table');
     const thead = document.createElement('thead'), header = document.createElement('tr');
-    [block.category_column || '分类', `${block.aggregation === 'count' ? '记录数' : (block.value_column || '数值')}${block.unit ? `（${block.unit}）` : ''}`].forEach(value => {
+    [block.category_column || '分类', valueColumnLabel(block)].forEach(value => {
       const th = document.createElement('th'); th.textContent = value; header.append(th);
     });
     thead.append(header); table.append(thead);
@@ -190,11 +208,15 @@
       updatePreviewHeading();
     }
 
+    function previewUnit() {
+      return aggregate.value === 'count' ? '条' : unit.value.trim();
+    }
+
     function renderRowsTable(rows, config) {
       tableWrap.replaceChildren();
       if (!rows.length) return;
       const table = document.createElement('table'), head = document.createElement('thead'), headRow = document.createElement('tr');
-      [config.category_column || '分类', config.aggregation === 'count' ? '记录数' : (config.value_column || '数值')].forEach(text => {
+      [config.category_column || '分类', valueColumnLabel(config, previewUnit())].forEach(text => {
         const th = document.createElement('th'); th.textContent = text; headRow.append(th);
       });
       head.append(headRow); table.append(head);
@@ -286,13 +308,15 @@
 
     function showSourceError(message) {
       state.rows = []; state.rowCount = 0; state.warnings = []; state.sourceError = message;
-      renderChart(preview, [], chartType.value, unit.value, message); renderRowsTable([], currentConfig());
+      renderChart(preview, [], chartType.value, previewUnit(), message); renderRowsTable([], currentConfig());
       status.textContent = message; insert.disabled = true;
     }
 
     async function requestTablePreview() {
       if (typeof options.onTablePreview !== 'function' || !state.sourceTableId) return;
       const request = ++state.request, sourceId = state.sourceTableId, config = currentConfig();
+      const error = tableSourceError(state.tables.find(table => table.id === sourceId), config);
+      if (error) return showSourceError(error);
       insert.disabled = true; status.textContent = '正在根据报告表格计算汇总…';
       try {
         const result = await options.onTablePreview(sourceId, config);
@@ -304,7 +328,7 @@
         if (data.source_error) { showSourceError(data.source_error); return; }
         state.rows = rows; state.rowCount = data.row_count || 0; state.sourceError = ''; state.warnings = clone(data.warnings || []);
         state.sourceName = data.source_name || state.tables.find(table => table.id === sourceId)?.label || '报告表格';
-        renderChart(preview, rows, chartType.value, unit.value, '所选数值列没有可绘制的有效数值。');
+        renderChart(preview, rows, chartType.value, previewUnit(), '所选数值列没有可绘制的有效数值。');
         renderRowsTable(rows, currentConfig());
         const drawable = rows.some(row => validValue(row) !== null);
         insert.disabled = !drawable;
@@ -329,7 +353,7 @@
       state.request += 1;
       state.rows = []; insert.disabled = true;
       status.textContent = '来源表格已更改，正在更新预览…';
-      renderChart(preview, [], chartType.value, unit.value, status.textContent);
+      renderChart(preview, [], chartType.value, previewUnit(), status.textContent);
       renderRowsTable([], currentConfig());
     }
 
@@ -342,10 +366,11 @@
         if (result === null || request !== state.sourceRequest) return;
         const selected = state.sourceTableId || tableSelect.value;
         setTableChoices(result?.tables || [], selected);
-        const currentIds = new Set(state.tables.map(table => table.id));
+        const tablesById = new Map(state.tables.map(table => [table.id, table]));
         const updates = await Promise.all(state.blocks.filter(block => block.source_table_id).map(async raw => {
           const block = clone(raw);
-          if (!currentIds.has(block.source_table_id)) return {block, data: {}, error: '来源表格已从报告正文移除，请重新选择来源表格。'};
+          const error = tableSourceError(tablesById.get(block.source_table_id), block);
+          if (error) return {block, data: {}, error};
           if (typeof options.onTablePreview !== 'function') return null;
           try {
             const response = await options.onTablePreview(block.source_table_id, {
@@ -368,12 +393,9 @@
           if (JSON.stringify(next) !== JSON.stringify(block)) { state.blocks[index] = next; changed = true; }
         });
         if (changed) { renderSaved(); notify(); }
-        if (state.sourceTableId && !currentIds.has(state.sourceTableId)) {
-          populateColumns([], []);
-          showSourceError('当前来源表格已从报告正文移除，请重新选择。');
-        } else if (state.sourceTableId) {
-          const table = state.tables.find(item => item.id === state.sourceTableId);
-          populateColumns(table.columns || [], table.numeric_columns || []);
+        if (state.sourceTableId) {
+          const table = tablesById.get(state.sourceTableId);
+          populateColumns(table?.columns || [], table?.numeric_columns || []);
           await requestTablePreview();
         }
         if (request === state.sourceRequest) return state.tables;
@@ -401,7 +423,7 @@
       sort.value = block.sort_order || 'value_desc'; chartType.value = block.chart_type || 'bar';
       setTextFields(block);
       insert.textContent = '保存图表修改'; insert.disabled = !!block.source_error || !state.rows.some(row => validValue(row) !== null); cancel.hidden = false;
-      renderChart(preview, state.rows, chartType.value, unit.value, state.sourceError || '暂无可绘制的有效数值。');
+      renderChart(preview, state.rows, chartType.value, previewUnit(), state.sourceError || '暂无可绘制的有效数值。');
       renderRowsTable(state.rows, block);
       if (block.source_table_id) {
         setTableChoices(state.tables, block.source_table_id);
@@ -432,7 +454,7 @@
         if (block.source_error) { showSourceError(block.source_error); return; }
         state.sourceError = ''; state.warnings = clone(block.warnings || result.warnings || []);
         state.rows = clone(block.rows || result.rows || result.data || []);
-        renderChart(preview, state.rows, chartType.value, unit.value, '所选数值列没有可绘制的有效数值。');
+        renderChart(preview, state.rows, chartType.value, previewUnit(), '所选数值列没有可绘制的有效数值。');
         renderRowsTable(state.rows, currentConfig());
         const drawable = state.rows.some(row => validValue(row) !== null);
         status.textContent = drawable ? `已读取 ${state.rowCount} 行，汇总为 ${state.rows.length} 个分类。${state.warnings.join(' ')}` : `已读取 ${state.rowCount} 行，但所选数值列没有可绘制的有效数值。`;
@@ -444,16 +466,25 @@
     }
 
     async function selectTable(table) {
-      if (!table) { resetForm(); return; }
-      state.request += 1; state.file = null; fileInput.value = ''; state.editingId = null;
+      if (!table) {
+        if (state.editingId) tableSelect.value = state.sourceTableId;
+        else resetForm();
+        return;
+      }
+      state.request += 1; state.file = null; fileInput.value = '';
       tableSelect.value = table.id;
       state.sourceTableId = table.id; state.sourceError = ''; state.rows = []; state.rowCount = 0; state.warnings = [];
-      aggregate.disabled = false; sort.disabled = false; aggregate.value = 'sum'; sort.value = 'source';
-      setTextFields({title: table.label || '数据图表'});
+      aggregate.disabled = false; sort.disabled = false;
+      if (state.editingId) {
+        populateColumns(table.columns || [], table.numeric_columns || []);
+      } else {
+        aggregate.value = 'sum'; sort.value = 'source';
+        setTextFields({title: table.label || '数据图表'});
+        populateColumns(table.columns || [], table.numeric_columns || [], '', '');
+      }
       state.sourceName = table.label || '报告表格';
-      insert.textContent = '插入当前报告'; insert.disabled = true; cancel.hidden = true;
-      populateColumns(table.columns || [], table.numeric_columns || [], '', '');
-      renderChart(preview, [], chartType.value, unit.value, '正在根据报告表格计算汇总…'); renderRowsTable([], {});
+      insert.disabled = true;
+      renderChart(preview, [], chartType.value, previewUnit(), '正在根据报告表格计算汇总…'); renderRowsTable([], {});
       await requestTablePreview();
     }
 
@@ -468,7 +499,7 @@
       (tableSelect.disabled ? refresh : tableSelect).focus({ preventScroll: true });
       const table = sourceTableId ? tables.find(item => item.id === sourceTableId) : tables[index];
       if (!table) {
-        showSourceError('当前来源表格已从报告正文移除，请重新选择。');
+        showSourceError('报告表格已更改，请从下拉列表选择来源表格或先保存编辑。');
         return false;
       }
       await selectTable(table);
@@ -488,7 +519,7 @@
       aggregate.disabled = false; sort.disabled = false;
       populateColumns([], [], '', '');
       status.textContent = '正在读取 CSV…';
-      renderChart(preview, [], chartType.value, unit.value, '正在读取 CSV…'); renderRowsTable([], {});
+      renderChart(preview, [], chartType.value, previewUnit(), '正在读取 CSV…'); renderRowsTable([], {});
       try {
         const result = await options.onPreview(file, null);
         if (state.file !== file || request !== state.request) return;
@@ -502,16 +533,18 @@
       if (state.file || state.sourceTableId) requestPreview();
       else if (state.editingId) {
         state.rows = sortedRows(state.rows, sort.value);
-        renderChart(preview, state.rows, chartType.value, unit.value); renderRowsTable(state.rows, currentConfig());
+        renderChart(preview, state.rows, chartType.value, previewUnit()); renderRowsTable(state.rows, currentConfig());
       }
     }));
     chartType.addEventListener('change', () => {
       if (state.file || state.sourceTableId) requestPreview();
-      else renderChart(preview, state.rows, chartType.value, unit.value);
+      else renderChart(preview, state.rows, chartType.value, previewUnit());
     });
     title.addEventListener('input', updatePreviewHeading);
     unit.addEventListener('input', () => {
-      if (state.rows.length) renderChart(preview, state.rows, chartType.value, unit.value.trim(), '暂无可绘制的有效数值。');
+      if (!state.rows.length) return;
+      renderChart(preview, state.rows, chartType.value, previewUnit(), '暂无可绘制的有效数值。');
+      renderRowsTable(state.rows, currentConfig());
     });
     insert.addEventListener('click', () => {
       if (insert.disabled || !state.rows.some(row => validValue(row) !== null)) return;

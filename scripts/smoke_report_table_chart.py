@@ -82,6 +82,7 @@ def check_gap(svg: Locator) -> None:
 def check_editor_chart(container: Locator, chart: Chart) -> None:
     expect(container.locator("h4")).to_have_text(chart.title)
     table = container.locator("details table")
+    expect(table.locator("thead th")).to_have_text(["区域", chart.column])
     expect(table.locator("tbody tr")).to_have_count(len(chart.rows))
     expect(table.locator("tbody td")).to_have_text([
         cell for region, value in chart.rows.items() for cell in (region, value if value is not None else "—")
@@ -209,7 +210,17 @@ def exercise_report(page: Page, base_url: str, export_file: Path) -> None:
     page.goto(base_url)
     history = page.locator("#history .history-item")
     history.click()
+    editor = page.locator("#report-chart-block-editor")
+    source = editor.locator('select[aria-label="报告中的表格"]')
+    region_table = source.locator("option").filter(has_text="区域经营数据")
+    expect(region_table).to_have_count(1)
+    expect(page.locator("#report-editor-status")).not_to_contain_text("有未保存编辑")
+    page.locator("#report-editor > summary").click()
+    markdown = page.locator("#report-markdown-editor")
+    original = markdown.input_value()
+    markdown.fill("| 商品 | 件数 |\n| --- | --- |\n| 样品 | 2 |\n\n" + original)
     source_id = insert_chart(page, SALES)
+    markdown.fill(original)
     assert insert_chart(page, CUSTOMERS) == source_id
     check_cards(page, SALES, CUSTOMERS)
     save_report(page)
@@ -219,7 +230,6 @@ def exercise_report(page: Page, base_url: str, export_file: Path) -> None:
     history.click()
     page.locator("#report-editor > summary").click()
     check_cards(page, SALES, CUSTOMERS)
-    markdown = page.locator("#report-markdown-editor")
     original = markdown.input_value()
     assert f"<!-- report-table:{source_id} -->" in original
     old_row = "| 华东 | 182.4 | 964 | 2.1 | 81 |"
@@ -231,6 +241,28 @@ def exercise_report(page: Page, base_url: str, export_file: Path) -> None:
     save_report(page)
     check_report(page.frame_locator("#preview").locator("article"), sales, customers)
     print("已从历史重开并修改来源表，报告预览已更新为华东 192.4 万元、91 人。", flush=True)
+
+    cards = editor.locator(".chart-block-saved")
+    markdown.fill(markdown.input_value().replace(f"<!-- report-table:{source_id} -->", ""))
+    expect(cards.locator(".chart-block-source-error")).to_have_count(2)
+    expect(cards.locator("svg")).to_have_count(0)
+    new_id = region_table.get_attribute("value")
+    assert new_id and new_id != source_id
+    for index, chart in enumerate((sales, customers)):
+        card = cards.nth(index)
+        block_id = card.get_attribute("data-block-id")
+        card.get_by_role("button", name="编辑", exact=True).click()
+        source.select_option(new_id)
+        check_editor_chart(editor.locator(".chart-block-form"), chart)
+        editor.get_by_role("button", name="保存图表修改").click()
+        expect(cards).to_have_count(2)
+        expect(card).to_have_attribute("data-block-id", block_id)
+        expect(card.locator(".chart-block-source-error")).to_have_count(0)
+    save_report(page)
+    page.reload()
+    history.click()
+    check_report(page.frame_locator("#preview").locator("article"), sales, customers)
+    print("已验证：前插表格不会错选来源；重新关联后仍是原来的两张图，保存重开后配置和数据完整。", flush=True)
 
     images = check_presentation(page, export_file.with_suffix(".pptx"))
     page.locator("#export-html").click()

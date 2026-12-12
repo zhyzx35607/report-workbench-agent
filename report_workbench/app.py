@@ -2676,7 +2676,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             previous = None
             while True:
                 job = owned(job_id, owner)
-                job.pop("markdown", None)
+                if job["status"] != "completed":
+                    job.pop("markdown", None)
                 job.pop('evidence', None)
                 job.pop('faithfulness', None)
                 text = json.dumps(job, ensure_ascii=False)

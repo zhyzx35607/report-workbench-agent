@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from uuid import uuid4
 
 from markdown_it import MarkdownIt
@@ -33,14 +34,20 @@ def _inline_text(token) -> str:
     ).strip()
 
 
-def _extract(markdown: str) -> list[dict]:
+def _extract(markdown: str, *, marker_lines: set[int] | None = None) -> list[dict]:
     if not isinstance(markdown, str):
         raise ValueError("报告内容必须是文本")
     lines = markdown.splitlines()
     tokens = MarkdownIt("commonmark", {"html": True}).enable("table").parse(markdown)
+    markers = {
+        token.map[0]: match.group(1) for token in tokens
+        if token.type == "html_block" and token.map and (match := _MARKER.fullmatch(token.content))
+    }
+    if marker_lines is not None:
+        marker_lines.update(markers)
+    id_counts = Counter(markers.values())
     headings: list[tuple[int, str]] = []
     tables: list[dict] = []
-    used_ids: set[str] = set()
     index = 0
     while index < len(tokens):
         token = tokens[index]
@@ -65,15 +72,13 @@ def _extract(markdown: str) -> list[dict]:
             previous = start - 1
             while previous >= 0 and not lines[previous].strip():
                 previous -= 1
-            previous_text = _content(lines[previous]) if previous >= 0 else ""
-            previous_text = re.sub(r"^(?:[-+*]|\d+[.)])[ \t]+(?=<!-- report-table:)", "", previous_text)
-            marker = _MARKER.fullmatch(previous_text)
-            marker_line = previous if marker else None
-            marked_id = marker.group(1) if marker else None
-            stable = bool(marked_id and marked_id not in used_ids)
+            marked_id = markers.get(previous)
+            marker_line = previous if marked_id else None
+            stable = bool(marked_id and id_counts[marked_id] == 1)
             table_id = marked_id if stable else f"table-{len(tables) + 1}"
-            used_ids.add(table_id)
-            if marker:
+            while not stable and table_id in id_counts:
+                table_id += "-"
+            if marked_id:
                 previous -= 1
                 while previous >= 0 and not lines[previous].strip():
                     previous -= 1
@@ -143,12 +148,11 @@ def unpack_report_table_ids(markdown: str) -> tuple[str, list[str]]:
     marker_lines: set[int] = set()
     replacements: dict[int, str] = {}
     omitted: set[int] = set()
-    tables = _extract(markdown)
+    tables = _extract(markdown, marker_lines=marker_lines)
     for table in tables:
         marker_line = table["_marker_line"]
         if marker_line is None:
             continue
-        marker_lines.add(marker_line)
         match = _LIST_MARKER.fullmatch(lines[marker_line])
         if match is None or marker_line + 1 >= len(lines):
             continue
@@ -186,20 +190,26 @@ def inspect_report_tables(markdown: str) -> list[dict]:
     result = []
     for table in _extract(markdown):
         numeric_columns = []
+        numeric_errors = {}
         if not table["_error"]:
             for index, name in enumerate(table["columns"]):
-                values = [row[index] for row in table["_rows"]]
+                has_value = False
                 try:
-                    for row_number, value in enumerate(values, 2):
-                        if not _is_missing(value):
-                            _decimal(value, row_number, name)
-                except ValueError:
+                    for row_number, row in enumerate(table["_rows"], 2):
+                        if not _is_missing(row[index]):
+                            _decimal(row[index], row_number, name)
+                            has_value = True
+                except ValueError as exc:
+                    numeric_errors[name] = str(exc).replace("CSV", "表格", 1)
                     continue
-                if any(not _is_missing(value) for value in values):
+                if has_value:
                     numeric_columns.append(name)
+                else:
+                    numeric_errors[name] = "所选数值列没有可绘制的数值，请选择其他数值列或补充数据。"
         public = {key: table[key] for key in ("id", "label", "section", "caption", "columns")}
         public.update({
             "numeric_columns": numeric_columns,
+            "numeric_errors": numeric_errors,
             "row_count": len(table["_rows"]),
             "preview": [dict(zip(table["columns"], row)) for row in table["_rows"][:MAX_PREVIEW_ROWS]],
         })

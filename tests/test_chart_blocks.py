@@ -34,6 +34,9 @@ def test_inspect_and_aggregate_exact_sum_count_and_sorting():
     ]
     counted = aggregate_csv(CSV, "category", "revenue", "count", "category_asc")
     assert [row["value"] for row in counted["rows"]] == ["2", "1"]
+    html = chart_block_html({**counted, "id": "count", "title": "订单数", "chart_type": "line", "unit": "万元"})
+    assert "有效记录数（条）" in html and "North：2条" in html
+    assert "万元" not in html and "折线在缺失处断开" not in html
     reversed_categories = aggregate_csv(CSV, "category", "revenue", "sum", "category_desc")
     assert [row["category"] for row in reversed_categories["rows"]] == ["South", "North"]
 
@@ -158,6 +161,8 @@ def test_report_table_numeric_columns_consider_rows_beyond_the_preview():
     assert table["row_count"] == 9
     assert len(table["preview"]) == 8
     assert table["numeric_columns"] == ["收入"]
+    assert "表格 第 10 行的“成本”不是有效数值" in table["numeric_errors"]["成本"]
+    assert "没有可绘制的数值" in table["numeric_errors"]["备注"]
     income = aggregate_report_table(marked, table["id"], "区域", "收入")
     assert income["rows"] == [
         {"category": "华东", "value": None, "count": 0},
@@ -183,6 +188,22 @@ def test_refresh_follows_table_ids_and_column_names_after_reordering():
     assert csv_chart == snapshot
 
 
+def test_duplicated_table_id_invalidates_original_link_and_restamps_both_tables():
+    marked = ensure_report_table_ids(REPORT)
+    source, = inspect_report_tables(marked)
+    block = aggregate_report_table(marked, source["id"], "区域", "收入")
+    duplicated = marked.replace("华东 | 120", "华东 | 999") + "\n" + marked
+    restamped = ensure_report_table_ids(duplicated)
+
+    first, second = inspect_report_tables(restamped)
+    assert len({source["id"], first["id"], second["id"]}) == 3
+    assert ensure_report_table_ids(restamped) == restamped
+    for markdown in (duplicated, restamped):
+        invalid, = refresh_chart_blocks(markdown, [block])
+        assert invalid["rows"] == [] and invalid["row_count"] == 0
+        assert "重新选择" in invalid["source_error"]
+
+
 @pytest.mark.parametrize(("column", "error"), [("区域", "分类列"), ("收入", "数值列")])
 def test_refresh_clears_stale_rows_and_recovers_when_mapped_column_returns(column, error):
     marked = ensure_report_table_ids(REPORT)
@@ -204,6 +225,13 @@ def test_text_markdown_removes_table_metadata_without_touching_code_examples():
 
     assert "<!-- report-table:" in marked
     assert strip_report_table_ids(marked) == report
+
+
+def test_strip_orphaned_table_markers_preserves_fenced_and_inline_examples():
+    marker = "<!-- report-table:deleted -->"
+    examples = f"```markdown\n{marker}\n```\n\n示例：`{marker}`\n"
+    report = f"# 报告\n\n{marker}\n> - {marker}\n{examples}"
+    assert strip_report_table_ids(report) == f"# 报告\n\n{examples}"
 
 
 def test_strip_report_table_ids_skips_table_parsing_without_markers(monkeypatch):
