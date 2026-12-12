@@ -19,6 +19,10 @@ def _content(line: str) -> str:
 
 
 _LIST_TABLE = re.compile(r"^((?:[ \t]*>[ \t]*)*[ \t]*)([-+*]|\d+[.)])([ \t]+)(\|.*?)(\r?\n)?$")
+_LIST_MARKER = re.compile(
+    r"^((?:[ \t]*>[ \t]*)*[ \t]*)([-+*]|\d+[.)])([ \t]+)"
+    r"<!-- report-table:[A-Za-z0-9][A-Za-z0-9_-]{0,79} -->[ \t]*(?:\r?\n)?$"
+)
 
 
 def _inline_text(token) -> str:
@@ -126,6 +130,46 @@ def ensure_report_table_ids(markdown: str) -> str:
         else:
             lines.insert(table["_start"], marker)
     return "".join(lines)
+
+
+def strip_report_table_ids(markdown: str) -> str:
+    """Remove table metadata comments from Markdown intended for text output."""
+    if not isinstance(markdown, str):
+        raise ValueError("报告内容必须是文本")
+    if "<!-- report-table:" not in markdown:
+        return markdown
+
+    lines = markdown.splitlines(keepends=True)
+    marker_lines: set[int] = set()
+    replacements: dict[int, str] = {}
+    omitted: set[int] = set()
+    for table in _extract(markdown):
+        marker_line = table["_marker_line"]
+        if marker_line is None:
+            continue
+        marker_lines.add(marker_line)
+        match = _LIST_MARKER.fullmatch(lines[marker_line])
+        if match is None or marker_line + 1 >= len(lines):
+            continue
+        prefix, bullet, spacing = match.groups()
+        continuation = prefix + " " * (len(bullet) + len(spacing))
+        following = lines[marker_line + 1]
+        if not following.startswith(continuation):
+            continue
+        header = following[len(continuation):]
+        if not header.lstrip(" \t").startswith("|"):
+            continue
+        header = header.lstrip(" \t")
+        replacements[marker_line] = f"{prefix}{bullet}{spacing}{header}"
+        omitted.add(marker_line + 1)
+
+    output = []
+    for index, line in enumerate(lines):
+        if index in replacements:
+            output.append(replacements[index])
+        elif index not in marker_lines and index not in omitted:
+            output.append(line)
+    return "".join(output)
 
 
 def inspect_report_tables(markdown: str) -> list[dict]:

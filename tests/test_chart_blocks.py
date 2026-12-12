@@ -11,6 +11,7 @@ from report_workbench_agent.chart_blocks import (
     inspect_report_tables,
     ensure_report_table_ids,
     refresh_chart_blocks,
+    strip_report_table_ids,
     render_chart_block_svg,
     validate_chart_block,
 )
@@ -145,6 +146,28 @@ def test_report_table_ids_aggregation_and_refresh_survive_cell_edits():
     assert "source_error" not in refreshed
 
 
+def test_text_markdown_removes_table_metadata_without_touching_code_examples():
+    report = "```markdown\n<!-- report-table:example -->\n```\n\n" + REPORT
+    marked = ensure_report_table_ids(report)
+
+    assert "<!-- report-table:" in marked
+    assert strip_report_table_ids(marked) == report
+
+
+def test_strip_report_table_ids_skips_table_parsing_without_markers(monkeypatch):
+    from report_workbench_agent.chart_blocks import tables
+
+    monkeypatch.setattr(tables, "_extract", lambda _: pytest.fail("unexpected table parsing"))
+    markdown = "# 普通报告\n\n没有表格。\n"
+    assert strip_report_table_ids(markdown) == markdown
+
+
+@pytest.mark.parametrize("value", [None, 123, ["报告"]])
+def test_strip_report_table_ids_rejects_non_text_input(value):
+    with pytest.raises(ValueError, match="报告内容必须是文本"):
+        strip_report_table_ids(value)
+
+
 def test_report_chart_source_errors_clear_stale_rows_and_render_explicitly():
     marked = ensure_report_table_ids(REPORT)
     table = inspect_report_tables(marked)[0]
@@ -192,3 +215,24 @@ def test_stable_table_markers_preserve_list_structure_and_ignore_code_examples()
     stamped_lists = [token.type for token in parser.parse(stamped) if token.type.endswith("list_open")]
     assert stamped_lists == original_lists == ["bullet_list_open"]
     assert len(inspect_report_tables(stamped)) == 2
+    assert strip_report_table_ids(stamped) == consecutive
+
+    ordered = "1. | 类别 | 值 |\n   | --- | --- |\n   | 甲 | 1 |\n"
+    quoted = "> - | 类别 | 值 |\n>   | --- | --- |\n>   | 甲 | 1 |\n"
+    assert strip_report_table_ids(ensure_report_table_ids(ordered)) == ordered
+    assert strip_report_table_ids(ensure_report_table_ids(quoted)) == quoted
+
+
+@pytest.mark.parametrize("indent", [3, 4])
+def test_stripping_table_ids_preserves_indented_list_tables(indent):
+    from markdown_it import MarkdownIt
+
+    report = "- | 分类 | 值 |\n  | --- | --- |\n  | 甲 | 1 |\n"
+    marked = ensure_report_table_ids(report).replace("\n  |", f"\n{' ' * indent}|")
+    exported = strip_report_table_ids(marked)
+    tokens = MarkdownIt("commonmark", {"html": True}).enable("table").parse(exported)
+
+    assert "<!-- report-table:" not in exported
+    assert [token.type for token in tokens if token.type.endswith("list_open")] == ["bullet_list_open"]
+    assert [token.type for token in tokens if token.type == "table_open"] == ["table_open"]
+    assert not any(token.type == "code_block" for token in tokens)

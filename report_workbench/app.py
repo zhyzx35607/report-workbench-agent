@@ -51,6 +51,7 @@ from report_workbench_agent.chart_blocks.tables import (
     ensure_report_table_ids,
     inspect_report_tables,
     refresh_chart_blocks,
+    strip_report_table_ids,
 )
 from report_workbench_agent.docx_import import convert_docx
 from report_workbench_agent.version_compare.core import compare_sections
@@ -1501,6 +1502,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                         job['markdown'], chart_blocks_markdown(job.get('chart_blocks', [])),
                         checklist_markdown,
                     ) if part)
+                    markdown = strip_report_table_ids(markdown)
                     cover, footer = brand_kit_markdown(job.get('brand_kit'), job['title'])
                     markdown = "\n\n".join(part for part in (cover, markdown, footer) if part)
                     for suffix, content in [('md', markdown), ('html', export_html(
@@ -1688,10 +1690,13 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if not body.title.strip() or not body.markdown.strip():
             raise HTTPException(422, "报告标题和 Markdown 内容不能为空")
         try:
-            markdown = ensure_report_table_ids(body.markdown)
             chart_blocks = [validate_chart_block(block) for block in body.chart_blocks]
             for block in chart_blocks:
                 block.setdefault("id", str(uuid4()))
+            if any(block.get("source_table_id") for block in chart_blocks):
+                markdown = ensure_report_table_ids(body.markdown)
+            else:
+                markdown = strip_report_table_ids(body.markdown)
             chart_blocks = refresh_chart_blocks(markdown, chart_blocks)
         except (TypeError, ValueError, KeyError) as exc:
             raise HTTPException(422, f"图表数据无效：{exc}") from exc
@@ -2751,6 +2756,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             if appendix:
                 markdown = "\n\n".join(part for part in (markdown, appendix) if part)
         if format == "md":
+            markdown = strip_report_table_ids(markdown)
             markdown = markdown_with_toc(markdown, include_toc=include_toc)
             cover, footer = brand_kit_markdown(job.get('brand_kit'), job['title'])
             markdown = "\n\n".join(part for part in (cover, markdown, footer) if part)

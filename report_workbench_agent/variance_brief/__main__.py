@@ -7,7 +7,7 @@ from . import build_variance_brief
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="比较两个期间的 CSV 文件并解释 KPI 变化。")
+    parser = ChineseArgumentParser(description="比较两个期间的 CSV 文件并解释 KPI 变化。")
     subparsers = parser.add_subparsers(dest="command", required=True)
     compare = subparsers.add_parser("compare", help="对比基准期间和当前期间的 CSV 文件")
     compare.add_argument("baseline", type=Path, help="基准期间 CSV 文件")

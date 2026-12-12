@@ -8,7 +8,7 @@ from .core import build_client_packs, infer_column, inspect_csv, write_client_pa
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="按客户汇总项目状态并生成简报。")
+    parser = ChineseArgumentParser(description="按客户汇总项目状态并生成简报。")
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("build", "preview"):
         command = commands.add_parser(name, help="生成客户简报" if name == "build" else "预览单个客户简报")
