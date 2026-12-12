@@ -6,13 +6,18 @@ import json
 import math
 import re
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.text import MSO_ANCHOR
+from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+from pptx.oxml.ns import qn
+from pptx.oxml.xmlchemy import OxmlElement
 from pptx.util import Inches, Pt
 
 from report_workbench_agent.brand_kit import normalize_brand_kit
+from report_workbench_agent.source_footnotes import prepare_source_footnotes
 
 NAVY = RGBColor(28, 48, 58)
 TEAL = RGBColor(24, 106, 97)
@@ -21,6 +26,11 @@ INK = RGBColor(38, 57, 64)
 MUTED = RGBColor(100, 119, 115)
 WHITE = RGBColor(255, 255, 255)
 LINE = RGBColor(220, 231, 226)
+SOURCE_CITATION = re.compile(r"@@CITE:(\d+):(\d+)@@")
+SOURCE_FOOTNOTE_LINK = re.compile(
+    r'(?:<a id="source-(?P<anchor>\d+)-ref"></a>)?'
+    r'\[(?P<number>\d+)\]\(#source-(?P<source_id>\d+)\)'
+)
 
 
 @dataclass
@@ -146,13 +156,83 @@ def _parse(markdown: str) -> tuple[str, list[Section], str]:
     return title, sections, " ".join(introduction)
 
 
+def _source_entries(evidence: list[dict] | None) -> list[dict[str, str | int]]:
+    entries = []
+    for index, item in enumerate(evidence or [], 1):
+        if not isinstance(item, dict):
+            continue
+        nested = item.get("source")
+        nested = nested if isinstance(nested, dict) else {}
+        name = (
+            item.get("name") or item.get("title") or item.get("source_name")
+            or nested.get("name") or nested.get("title")
+        )
+        url = (
+            item.get("url") or item.get("href") or item.get("link")
+            or nested.get("url") or nested.get("href") or nested.get("link")
+        )
+        entries.append({
+            "index": index,
+            "name": str(name or url or f"Source {index}"),
+            "url": str(url) if url else "",
+        })
+    return entries
+
+
 def _source_names(evidence: list[dict] | None) -> list[str]:
-    names: list[str] = []
-    for item in evidence or []:
-        name = item.get("name") or (item.get("source") or {}).get("name")
-        if name and name not in names:
-            names.append(str(name))
+    names = []
+    for entry in _source_entries(evidence):
+        name = str(entry["name"])
+        if name not in names:
+            names.append(name)
     return names
+
+
+def _prepare_citations(
+    markdown: str, sources: list[dict] | None
+) -> tuple[str, list[dict[str, str | int]], dict[int, int]]:
+    prepared, footnotes = prepare_source_footnotes(markdown, sources or [])
+    citation_numbers = {
+        int(str(footnote["id"]).removeprefix("source-")): int(footnote["number"])
+        for footnote in footnotes
+    }
+
+    def replace_link(match: re.Match) -> str:
+        source_id = int(match.group("source_id"))
+        number = int(match.group("number"))
+        anchor = match.group("anchor")
+        if (
+            citation_numbers.get(source_id) != number
+            or (anchor is not None and int(anchor) != source_id)
+        ):
+            return match.group(0)
+        return f"@@CITE:{source_id}:{number}@@"
+
+    tokenized = SOURCE_FOOTNOTE_LINK.sub(replace_link, prepared)
+    source_entries = [
+        {
+            "index": int(str(footnote["id"]).removeprefix("source-")),
+            "number": int(footnote["number"]),
+            "name": str(footnote["name"]),
+            "url": str(footnote["url"]),
+        }
+        for footnote in footnotes
+    ]
+    return tokenized, source_entries, citation_numbers
+
+
+def _safe_source_url(value: object) -> str:
+    url = str(value or "").strip()
+    if not url or any(ord(character) < 32 or ord(character) == 127 for character in url):
+        return ""
+    try:
+        parsed = urlsplit(url)
+        if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+            return ""
+        parsed.port
+    except ValueError:
+        return ""
+    return url
 
 
 def _summary(sections: list[Section], introduction: str) -> str:
@@ -216,6 +296,9 @@ def _add_text(
     color=INK,
     bold: bool = False,
     bullet: bool = False,
+    citation_numbers: dict[int, int] | None = None,
+    citation_runs: list | None = None,
+    external_link: str | None = None,
 ):
     shape = slide.shapes.add_textbox(
         Inches(x), Inches(y), Inches(width), Inches(height)
@@ -228,15 +311,56 @@ def _add_text(
     frame.margin_top = Inches(0.01)
     frame.margin_bottom = Inches(0.01)
     paragraph = frame.paragraphs[0]
-    paragraph.text = text
     paragraph.font.name = "Aptos"
     paragraph.font.size = Pt(size)
     paragraph.font.bold = bold
     paragraph.font.color.rgb = color
     if bullet:
-        paragraph.level = 0
-        paragraph.text = "•  " + text
+        text = "•  " + text
+    _set_paragraph_text(paragraph, text, citation_numbers, citation_runs)
+    if external_link and paragraph.runs:
+        paragraph.runs[0].hyperlink.address = external_link
     return shape
+
+
+def _set_paragraph_text(
+    paragraph,
+    text: str,
+    citation_numbers: dict[int, int] | None,
+    citation_runs: list | None,
+):
+    matches = [
+        match for match in SOURCE_CITATION.finditer(text)
+        if citation_numbers
+        and citation_numbers.get(int(match.group(1))) == int(match.group(2))
+    ]
+    if not matches:
+        paragraph.text = text
+        return
+    paragraph.text = ""
+    position = 0
+    for match in matches:
+        if position < match.start():
+            paragraph.add_run().text = text[position : match.start()]
+        source_id = int(match.group(1))
+        display_number = int(match.group(2))
+        run = paragraph.add_run()
+        run.text = f"[{display_number}]"
+        run.font.color.rgb = TEAL
+        run.font.underline = True
+        if citation_runs is not None:
+            citation_runs.append((run, source_id))
+        position = match.end()
+    if position < len(text):
+        paragraph.add_run().text = text[position:]
+
+
+def _link_run_to_slide(run, source_slide, target_slide):
+    relationship_id = source_slide.part.relate_to(target_slide.part, RT.SLIDE)
+    hyperlink = OxmlElement("a:hlinkClick")
+    hyperlink.set(qn("r:id"), relationship_id)
+    hyperlink.set("action", "ppaction://hlinksldjump")
+    run._r.get_or_add_rPr().append(hyperlink)
 
 
 def _brand_color(brand_kit: dict | None, field: str, default):
@@ -339,7 +463,15 @@ def _block_height(text: str, size: int) -> float:
     return max(0.34, lines * (size / 72 * 1.45) + 0.1)
 
 
-def _add_table(slide, rows: list[list[str]], y: float, *, compact: bool = False) -> float:
+def _add_table(
+    slide,
+    rows: list[list[str]],
+    y: float,
+    *,
+    compact: bool = False,
+    citation_numbers: dict[int, int] | None = None,
+    citation_runs: list | None = None,
+) -> float:
     columns = max(len(row) for row in rows)
     normalized = [row + [""] * (columns - len(row)) for row in rows]
     row_count = len(normalized)
@@ -374,6 +506,7 @@ def _add_table(slide, rows: list[list[str]], y: float, *, compact: bool = False)
                 NAVY if row_index == 0 else (PALE if row_index % 2 == 0 else WHITE)
             )
             for paragraph in cell.text_frame.paragraphs:
+                _set_paragraph_text(paragraph, value, citation_numbers, citation_runs)
                 paragraph.font.name = "Aptos"
                 paragraph.font.size = Pt(font_size)
                 paragraph.font.bold = row_index == 0
@@ -391,6 +524,8 @@ def _render_section(
     layout: str,
     notes: str,
     brand_kit: dict | None = None,
+    citation_numbers: dict[int, int] | None = None,
+    citation_refs: list | None = None,
 ) -> int:
     compact = layout in {"compact", "table"}
     slide = _new_slide(prs, slide_title, sources, page, brand_kit)
@@ -413,7 +548,20 @@ def _render_section(
                     )
                     _add_notes(slide, notes)
                     y = 1.72 if compact else 1.78
-                y = _add_table(slide, rows, y, compact=compact)
+                citation_runs = []
+                y = _add_table(
+                    slide,
+                    rows,
+                    y,
+                    compact=compact,
+                    citation_numbers=citation_numbers,
+                    citation_runs=citation_runs,
+                )
+                if citation_refs is not None:
+                    citation_refs.extend(
+                        (slide, run, source_id)
+                        for run, source_id in citation_runs
+                    )
             continue
         size = (
             (16 if compact else 18)
@@ -430,6 +578,7 @@ def _render_section(
                 )
                 _add_notes(slide, notes)
                 y = 1.72 if compact else 1.78
+            citation_runs = []
             _add_text(
                 slide,
                 chunk,
@@ -441,7 +590,14 @@ def _render_section(
                 color=color,
                 bold=block.kind == "subheading",
                 bullet=block.kind == "bullet",
+                citation_numbers=citation_numbers,
+                citation_runs=citation_runs,
             )
+            if citation_refs is not None:
+                citation_refs.extend(
+                    (slide, run, source_id)
+                    for run, source_id in citation_runs
+                )
             y += height + 0.1
     return page
 
@@ -618,12 +774,31 @@ def _add_findings_slide(
     notes: str,
     slide_title: str,
     brand_kit: dict | None = None,
+    citation_numbers: dict[int, int] | None = None,
+    citation_refs: list | None = None,
 ):
     slide = _new_slide(prs, slide_title, sources, page, brand_kit)
     y = 1.92
     for finding in findings:
         height = min(0.95, _block_height(finding, 17))
-        _add_text(slide, finding, 1.0, y, 11.15, height, size=17, color=INK, bullet=True)
+        citation_runs = []
+        _add_text(
+            slide,
+            finding,
+            1.0,
+            y,
+            11.15,
+            height,
+            size=17,
+            color=INK,
+            bullet=True,
+            citation_numbers=citation_numbers,
+            citation_runs=citation_runs,
+        )
+        if citation_refs is not None:
+            citation_refs.extend(
+                (slide, run, source_id) for run, source_id in citation_runs
+            )
         y += height + 0.22
     _add_notes(slide, notes)
     return slide
@@ -785,6 +960,74 @@ def _add_title_slide(
     return cover
 
 
+def _add_source_slides(
+    prs: Presentation,
+    entries: list[dict[str, str | int]],
+    citation_refs: list,
+    page: int,
+    brand_kit: dict | None = None,
+) -> int:
+    citation_targets = {}
+    for slide, _, source_id in citation_refs:
+        citation_targets.setdefault(source_id, slide)
+
+    source_targets = {}
+    backlinks = []
+    slide = None
+    y = 1.78
+    content_bottom = 6.55
+    for entry in entries:
+        source_id = int(entry["index"])
+        display_number = int(entry["number"])
+        name = str(entry["name"])
+        url = _safe_source_url(entry["url"])
+        line = f"[{display_number}] {name}" + (f" — {url}" if url else "")
+        height = max(0.34, min(1.2, _block_height(line, 12)))
+        if slide is None or (y + height > content_bottom and y > 1.78):
+            slide = _new_slide(
+                prs,
+                "资料来源" if slide is None else "资料来源 · 续",
+                [],
+                page,
+                brand_kit,
+            )
+            page += 1
+            y = 1.78
+        source_targets.setdefault(source_id, slide)
+        source_name = _add_text(
+            slide,
+            line,
+            0.95,
+            y,
+            10.5,
+            height,
+            size=12,
+            color=INK,
+            external_link=url or None,
+        )
+        if source_id in citation_targets:
+            backlink = _add_text(
+                slide,
+                "↩",
+                11.65,
+                y,
+                0.5,
+                0.32,
+                size=15,
+                color=TEAL,
+            )
+            backlinks.append((backlink.text_frame.paragraphs[0].runs[0], slide, source_id))
+        y += height + 0.12
+
+    for source_slide, run, source_id in citation_refs:
+        target_slide = source_targets.get(source_id)
+        if target_slide is not None:
+            _link_run_to_slide(run, source_slide, target_slide)
+    for run, source_slide, source_id in backlinks:
+        _link_run_to_slide(run, source_slide, citation_targets[source_id])
+    return page
+
+
 def export_pptx(
     markdown: str,
     title: str,
@@ -796,14 +1039,22 @@ def export_pptx(
     layout: str = "standard",
     brand_kit: dict | None = None,
     include_toc: bool = False,
+    sources: list[dict] | None = None,
 ) -> bytes:
     """Build an editable deck from report sections and selected evidence charts."""
     if layout not in {"standard", "compact", "table"}:
         raise ValueError(f"Unknown slide layout: {layout}")
     if brand_kit is not None:
         brand_kit = normalize_brand_kit(brand_kit)
+    source_catalog = sources if sources is not None else evidence
+    markdown, source_entries, citation_numbers = _prepare_citations(
+        markdown, source_catalog
+    )
     _, parsed_sections, introduction = _parse(markdown)
-    sources = _source_names(evidence)
+    footer_sources = _source_names(
+        source_entries if source_entries else source_catalog or evidence
+    )
+    citation_refs = []
     findings = _findings(parsed_sections, introduction)
     section_slides = _section_selection(parsed_sections, sections, layout)
     chart_slides = list(charts or [])
@@ -819,7 +1070,7 @@ def export_pptx(
         f"chart:{chart_id}": chart
         for chart_id, chart in zip(chart_ids, chart_slides)
     }
-    speaker_notes = _notes_text(notes, sources)
+    speaker_notes = _notes_text(notes, footer_sources)
     slide_titles = (notes or {}).get("slide_titles", {})
     title_slide_title = str(slide_titles.get("title") or title)
     findings_slide_title = str(slide_titles.get("findings") or "Key findings")
@@ -861,7 +1112,7 @@ def export_pptx(
     for item in order:
         if item == "title":
             _add_title_slide(
-                prs, sources, speaker_notes, title_slide_title, brand_kit
+                prs, footer_sources, speaker_notes, title_slide_title, brand_kit
             )
         elif item == "toc":
             section_items = [
@@ -872,7 +1123,7 @@ def export_pptx(
             for start in range(0, len(section_items), 16):
                 entries = section_items[start:start + 16]
                 toc_slide, links = _add_table_of_contents_slide(
-                    prs, entries, sources, page, brand_kit
+                    prs, entries, footer_sources, page, brand_kit
                 )
                 toc_links.extend(zip(links, (key for _, key in entries)))
                 page += 1
@@ -880,11 +1131,13 @@ def export_pptx(
             _add_findings_slide(
                 prs,
                 findings,
-                sources,
+                footer_sources,
                 page,
                 speaker_notes,
                 findings_slide_title,
                 brand_kit,
+                citation_numbers,
+                citation_refs,
             )
             page += 1
         elif item in section_by_order:
@@ -893,18 +1146,25 @@ def export_pptx(
             page = _render_section(
                 prs,
                 section,
-                sources,
+                footer_sources,
                 page,
                 slide_title=slide_title,
                 layout=section_layout,
                 notes=speaker_notes,
                 brand_kit=brand_kit,
+                citation_numbers=citation_numbers,
+                citation_refs=citation_refs,
             ) + 1
         elif item in chart_by_order:
             _add_chart_slide(
-                prs, chart_by_order[item], page, sources, speaker_notes, brand_kit
+                prs, chart_by_order[item], page, footer_sources, speaker_notes, brand_kit
             )
             page += 1
+
+    if source_entries:
+        _add_source_slides(
+            prs, source_entries, citation_refs, page, brand_kit
+        )
 
     for link, section_key in toc_links:
         link.click_action.target_slide = prs.slides[section_targets[section_key]]

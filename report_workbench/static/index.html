@@ -313,6 +313,16 @@
       <summary>编辑报告 Markdown</summary>
       <div class="report-reusable-blocks-editor-tools"><span>编辑章节时可直接收藏选中文字，或打开片段库插入已有内容。</span><button id="reusable-block-editor-save-selection" class="button secondary" type="button">收藏选中文字</button><a href="#reusable-blocks">打开片段库</a></div>
       <label for="report-markdown-editor">报告内容</label>
+      <section class="report-source-citation-tools" aria-labelledby="report-source-citation-title">
+        <h3 id="report-source-citation-title">引用资料来源</h3>
+        <div class="report-source-citation-controls">
+          <label for="report-source-citation-select">选择来源</label>
+          <select id="report-source-citation-select" disabled></select>
+          <button id="insert-report-source-citation" class="button secondary" type="button" disabled>插入 / 替换选中内容</button>
+        </div>
+        <p id="report-source-citation-status" role="status" aria-live="polite">当前报告没有可引用来源。</p>
+        <ul id="report-cited-source-list" aria-label="正文已引用来源"></ul>
+      </section>
       <textarea id="report-markdown-editor" rows="18" spellcheck="false"></textarea>
       <section id="chapter-reorder-panel" class="chapter-reorder-panel" aria-labelledby="chapter-reorder-title">
         <div class="chapter-reorder-heading">

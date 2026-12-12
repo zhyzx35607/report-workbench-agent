@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from PIL import Image, ImageChops
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
+from pptx.opc.constants import RELATIONSHIP_TYPE as RT
 from pptx.util import Inches
 import pytest
 
@@ -17,6 +18,26 @@ from report_workbench.app import create_app
 from report_workbench_agent.chart_blocks import render_chart_block_svg
 from report_workbench_agent.slide_export import export_pptx
 from report_workbench_agent.weekly_brief import build_brief
+
+
+def _slide_text(slide):
+    return "\n".join(
+        shape.text for shape in slide.shapes if shape.has_text_frame
+    )
+
+
+def _internal_link_target(slide, run):
+    drawing_namespace = "http://schemas.openxmlformats.org/drawingml/2006/main"
+    relationships_namespace = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    run_xml = ET.fromstring(run._r.xml)
+    hyperlink = run_xml.find(f".//{{{drawing_namespace}}}hlinkClick")
+    if hyperlink is None:
+        return None
+    relationship_id = hyperlink.get(f"{{{relationships_namespace}}}id")
+    relationship = slide.part.rels[relationship_id]
+    if relationship.reltype != RT.SLIDE:
+        return None
+    return relationship.target_part
 
 
 def test_weekly_brief_exports_sections_figures_visual_and_source_note():
@@ -81,6 +102,88 @@ def test_weekly_brief_api_downloads_powerpoint(tmp_path):
     assert 'filename="weekly-business-brief.pptx"' in response.headers["content-disposition"]
     with ZipFile(BytesIO(response.content)) as archive:
         assert "ppt/presentation.xml" in archive.namelist()
+
+
+def test_pptx_citations_and_source_slides_follow_first_use_order():
+    markdown = """# Citation order
+## Evidence
+Beta appears first [^source-2], then Alpha [^source-1], then Beta again [^source-2].
+"""
+    sources = [
+        {"name": "Alpha", "url": "https://example.com/alpha"},
+        {"name": "Beta", "url": "https://example.com/beta"},
+        {"name": "Uncited", "url": "https://example.com/uncited"},
+    ]
+    deck = Presentation(BytesIO(export_pptx(
+        markdown,
+        "Citation order",
+        sources=sources,
+        notes={"include_title": False, "include_findings": False},
+    )))
+
+    section_slide = next(slide for slide in deck.slides if "Evidence" in _slide_text(slide))
+    source_slide = next(slide for slide in deck.slides if "资料来源" in _slide_text(slide))
+    source_rows = [
+        shape.text for shape in source_slide.shapes
+        if shape.has_text_frame and re.match(r"^\[\d+\] ", shape.text)
+    ]
+
+    assert "Beta appears first [1], then Alpha [2], then Beta again [1]." in _slide_text(section_slide)
+    assert source_rows == [
+        "[1] Beta — https://example.com/beta",
+        "[2] Alpha — https://example.com/alpha",
+    ]
+
+
+def test_pptx_source_slides_omit_uncited_sources():
+    deck = Presentation(BytesIO(export_pptx(
+        "# Report\n\n## Findings\n\nOnly Alpha is cited [^source-1].",
+        "Report",
+        sources=[
+            {"name": "Alpha"},
+            {"name": "Uncited Beta"},
+            {"name": "Also uncited"},
+        ],
+        notes={"include_title": False, "include_findings": False},
+    )))
+    source_slide = next(slide for slide in deck.slides if "资料来源" in _slide_text(slide))
+
+    assert "[1] Alpha" in _slide_text(source_slide)
+    assert "Uncited Beta" not in _slide_text(source_slide)
+    assert "Also uncited" not in _slide_text(source_slide)
+
+
+def test_pptx_citations_and_source_backlinks_navigate_between_slides():
+    markdown = """# Citation links
+## Evidence
+Beta appears first [^source-2], then Alpha [^source-1].
+"""
+    deck = Presentation(BytesIO(export_pptx(
+        markdown,
+        "Citation links",
+        sources=[{"name": "Alpha"}, {"name": "Beta"}],
+        notes={"include_title": False, "include_findings": False},
+    )))
+    section_slide = next(slide for slide in deck.slides if "Evidence" in _slide_text(slide))
+    source_slide = next(slide for slide in deck.slides if "资料来源" in _slide_text(slide))
+
+    citation_targets = [
+        _internal_link_target(section_slide, run)
+        for shape in section_slide.shapes if shape.has_text_frame
+        for paragraph in shape.text_frame.paragraphs
+        for run in paragraph.runs if run.text in {"[1]", "[2]"}
+    ]
+    backlink_targets = [
+        _internal_link_target(source_slide, run)
+        for shape in source_slide.shapes if shape.has_text_frame
+        for paragraph in shape.text_frame.paragraphs
+        for run in paragraph.runs if run.text == "↩"
+    ]
+
+    assert len(citation_targets) == 2
+    assert all(target.partname == source_slide.part.partname for target in citation_targets)
+    assert len(backlink_targets) == 2
+    assert all(target.partname == section_slide.part.partname for target in backlink_targets)
 
 
 def test_saved_report_export_preserves_escaped_table_pipes_and_duplicate_categories():

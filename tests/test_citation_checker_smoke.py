@@ -12,7 +12,7 @@ def test_citation_check_reports_reference_problems_by_section_without_saving(tmp
     edited = """# 季度报告
 
 ## 销售表现
-同比提升[1]。预算数字[99]。
+同比提升[1]。预算数字[99]。资料来源注脚[^source-1]。
 错误编号[0]，格式错误[1, nope]。
 
 ## 风险提示
