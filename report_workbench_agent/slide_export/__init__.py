@@ -541,7 +541,11 @@ def _add_chart_slide(
     title = str(chart_spec.get("slide_title") or chart_spec.get("title") or "Chart")
     slide = _new_slide(prs, title, sources, page, brand_kit)
     _add_notes(slide, notes)
-    native_kind = _native_chart_kind(kind)
+    svg = chart_spec.get("svg")
+    native_kind = (
+        _native_chart_kind(kind)
+        if not svg and chart_spec.get("native") is not False else None
+    )
     if native_kind is not None:
         chart_data = CategoryChartData()
         series = chart_spec.get("series", [])
@@ -584,12 +588,12 @@ def _add_chart_slide(
             chart.legend.include_in_layout = False
         chart.category_axis.tick_labels.font.name = "Aptos"
         chart.value_axis.tick_labels.font.name = "Aptos"
-        label = "Editable native chart · " + CHART_NAMES[kind]
+        label = "可编辑原生图表 · " + CHART_NAMES[kind]
     else:
         import cairosvg
 
         image = cairosvg.svg2png(
-            bytestring=render_svg(chart_spec).encode("utf-8"), scale=2
+            bytestring=(svg or render_svg(chart_spec)).encode("utf-8"), scale=2
         )
         slide.shapes.add_picture(
             io.BytesIO(image),
@@ -597,7 +601,7 @@ def _add_chart_slide(
             Inches(1.72),
             width=Inches(11.3),
         )
-        label = "Chart exported as an image · " + CHART_NAMES.get(kind, kind)
+        label = "图表已导出为静态图像 · " + CHART_NAMES.get(kind, kind)
     _add_text(slide, label, 0.95, 6.28, 11.3, 0.25, size=10, color=MUTED)
     chart_note = str(chart_spec.get("note") or "")
     if chart_note:

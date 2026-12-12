@@ -67,11 +67,11 @@ def inspect_csv(content: str | bytes) -> dict:
     for index, name in enumerate(headers):
         try:
             for row_number, row in enumerate(rows, start=2):
-                if row[index]:
+                if not _is_missing(row[index]):
                     _decimal(row[index], row_number, name)
         except ValueError:
             continue
-        if any(row[index] for row in rows):
+        if any(not _is_missing(row[index]) for row in rows):
             numeric_columns.append(name)
     return {"columns": headers, "numeric_columns": numeric_columns,
             "row_count": len(rows), "preview": preview}
@@ -94,6 +94,71 @@ def _filename(value: str) -> str:
     return PurePosixPath(str(value).replace("\\", "/")).name or "数据.csv"
 
 
+def _is_missing(value: str) -> bool:
+    return value.strip().casefold() in {"", "—", "–", "-", "n/a", "null"}
+
+
+def _aggregate_rows(
+    headers: list[str], source_rows: list[list[str]], category_column: str,
+    value_column: str, aggregation: str, sort_order: str, source_label: str = "CSV",
+) -> dict:
+    if category_column not in headers:
+        raise ValueError("请选择存在的分类列")
+    if value_column not in headers:
+        raise ValueError("请选择存在的数值列")
+    if aggregation not in {"sum", "count"}:
+        raise ValueError("汇总方式必须是求和或计数")
+    if sort_order not in {"source", "value_desc", "value_asc", "category_asc", "category_desc"}:
+        raise ValueError("排序方式无效")
+
+    category_index = headers.index(category_column)
+    value_index = headers.index(value_column)
+    grouped: OrderedDict[str, list[object]] = OrderedDict()
+    missing_count = 0
+    with localcontext() as context:
+        context.prec = 220
+        for row_number, row in enumerate(source_rows, start=2):
+            category = row[category_index] or "（空白）"
+            group = grouped.setdefault(category, [Decimal(0), 0])
+            raw_value = row[value_index]
+            if _is_missing(raw_value):
+                missing_count += 1
+                continue
+            try:
+                number = _decimal(raw_value, row_number, value_column)
+            except ValueError as exc:
+                raise ValueError(str(exc).replace("CSV", source_label, 1)) from exc
+            group[0] = group[0] + number
+            group[1] = int(group[1]) + 1
+
+        values = [
+            (category, (Decimal(str(group[1])) if aggregation == "count" else group[0])
+             if group[1] else None, int(group[1]))
+            for category, group in grouped.items()
+        ]
+        if sort_order in {"category_asc", "category_desc"}:
+            values.sort(key=lambda row: (row[0].casefold(), row[0]), reverse=sort_order == "category_desc")
+        elif sort_order in {"value_asc", "value_desc"}:
+            values.sort(key=lambda row: (
+                row[1] is None,
+                (row[1] if sort_order == "value_asc" else -row[1]) if row[1] is not None else Decimal(0),
+                row[0].casefold(), row[0],
+            ))
+        summary_rows = [
+            {"category": category, "value": _number_text(value) if value is not None else None, "count": count}
+            for category, value, count in values
+        ]
+    return {
+        "category_column": category_column,
+        "value_column": value_column,
+        "aggregation": aggregation,
+        "sort_order": sort_order,
+        "row_count": len(source_rows),
+        "rows": summary_rows,
+        "warnings": [f"所选数值列有 {missing_count} 个缺失值；缺失值未补零，折线在缺失处断开。"] if missing_count else [],
+    }
+
+
 def aggregate_csv(
     content: str | bytes,
     category_column: str,
@@ -104,56 +169,13 @@ def aggregate_csv(
 ) -> dict:
     """Aggregate a selected numeric column by category using exact decimals.
 
-    ``count`` counts non-empty numeric values in the selected value column.
+    ``count`` counts non-missing numeric values in the selected value column.
     Categories with blank labels are retained as ``（空白）``.
     """
     headers, source_rows = _read_csv(content)
-    if category_column not in headers:
-        raise ValueError("请选择存在的分类列")
-    if value_column not in headers:
-        raise ValueError("请选择存在的数值列")
-    if aggregation not in {"sum", "count"}:
-        raise ValueError("汇总方式必须是求和或计数")
-    if sort_order not in {"value_desc", "value_asc", "category_asc", "category_desc"}:
-        raise ValueError("排序方式无效")
-
-    category_index = headers.index(category_column)
-    value_index = headers.index(value_column)
-    grouped: OrderedDict[str, list[object]] = OrderedDict()
-    with localcontext() as context:
-        context.prec = 220
-        for row_number, row in enumerate(source_rows, start=2):
-            category = row[category_index] or "（空白）"
-            group = grouped.setdefault(category, [Decimal(0), 0])
-            raw_value = row[value_index]
-            if raw_value:
-                number = _decimal(raw_value, row_number, value_column)
-                group[0] = group[0] + number
-                group[1] = int(group[1]) + 1
-
-        if aggregation == "count":
-            values = [(category, Decimal(str(group[1])), int(group[1]))
-                      for category, group in grouped.items()]
-        else:
-            values = [(category, group[0], int(group[1])) for category, group in grouped.items()]
-        if sort_order in {"category_asc", "category_desc"}:
-            values.sort(key=lambda row: (row[0].casefold(), row[0]), reverse=sort_order == "category_desc")
-        elif sort_order == "value_asc":
-            values.sort(key=lambda row: (row[1], row[0].casefold(), row[0]))
-        else:
-            values.sort(key=lambda row: (-row[1], row[0].casefold(), row[0]))
-        summary_rows = [
-            {"category": category, "value": _number_text(value), "count": count}
-            for category, value, count in values
-        ]
     return {
+        **_aggregate_rows(headers, source_rows, category_column, value_column, aggregation, sort_order),
         "source_name": _filename(source_name),
-        "category_column": category_column,
-        "value_column": value_column,
-        "aggregation": aggregation,
-        "sort_order": sort_order,
-        "row_count": len(source_rows),
-        "rows": summary_rows,
     }
 
 
@@ -177,7 +199,7 @@ def _text(value: object) -> str:
     return html.escape(safe, quote=True)
 
 
-def _chart_values(block: dict) -> tuple[str, str, str, list[tuple[str, Decimal]]]:
+def _chart_values(block: dict) -> tuple[str, str, str, list[tuple[str, Decimal | None]]]:
     block = validate_chart_block(block)
     chart_type = block.get("chart_type", "bar")
     if chart_type not in {"bar", "line"}:
@@ -187,9 +209,7 @@ def _chart_values(block: dict) -> tuple[str, str, str, list[tuple[str, Decimal]]
     rows = []
     for row in block.get("rows", []):
         category = str(row.get("category", ""))
-        value = Decimal(str(row.get("value", "0")))
-        if not value.is_finite():
-            raise ValueError("图表数值必须是有限数值")
+        value = Decimal(row["value"]) if row["value"] is not None else None
         rows.append((category, value))
     return chart_type, title, unit, rows
 
@@ -205,7 +225,7 @@ def validate_chart_block(block: dict) -> dict:
     if aggregation not in {"sum", "count"}:
         raise ValueError("汇总方式必须是求和或计数")
     sort_order = block.get("sort_order", "value_desc")
-    if sort_order not in {"value_desc", "value_asc", "category_asc", "category_desc"}:
+    if sort_order not in {"source", "value_desc", "value_asc", "category_asc", "category_desc"}:
         raise ValueError("排序方式无效")
 
     def text_field(key: str, default: str, limit: int, required: bool = False) -> str:
@@ -242,20 +262,22 @@ def validate_chart_block(block: dict) -> dict:
                 raise ValueError("汇总表分类不能重复")
             categories.add(category)
             raw_value = row.get("value")
-            try:
-                value = Decimal(str(raw_value))
-            except (InvalidOperation, ValueError) as exc:
-                raise ValueError("汇总表数值无效") from exc
-            if (not value.is_finite() or value.adjusted() > 44
-                    or value.as_tuple().exponent < -30 or len(value.as_tuple().digits) > 60):
-                raise ValueError("汇总表数值超出支持精度")
+            value = None
+            if raw_value is not None:
+                try:
+                    value = Decimal(str(raw_value))
+                except (InvalidOperation, ValueError) as exc:
+                    raise ValueError("汇总表数值无效") from exc
+                if (not value.is_finite() or value.adjusted() > 44
+                        or value.as_tuple().exponent < -30 or len(value.as_tuple().digits) > 60):
+                    raise ValueError("汇总表数值超出支持精度")
             count = row.get("count", 0)
             if isinstance(count, bool) or not isinstance(count, int) or count < 0 or count > MAX_ROWS:
                 raise ValueError("汇总表计数无效")
-            rows.append({"category": category, "value": _number_text(value), "count": count})
+            rows.append({"category": category, "value": _number_text(value) if value is not None else None, "count": count})
 
     result = {
-        "source_name": _filename(source_name),
+        "source_name": source_name if block.get("source_table_id") else _filename(source_name),
         "category_column": category_column,
         "value_column": value_column,
         "aggregation": aggregation,
@@ -274,11 +296,30 @@ def validate_chart_block(block: dict) -> dict:
         result["id"] = block_id
     if isinstance(result["row_count"], bool) or not isinstance(result["row_count"], int) or not 0 <= result["row_count"] <= MAX_ROWS:
         raise ValueError("原始数据行数无效")
+    if "source_table_id" in block:
+        source_table_id = text_field("source_table_id", "", 80)
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", source_table_id):
+            raise ValueError("来源表格标识无效")
+        result["source_table_id"] = source_table_id
+        result["source_name"] = source_name
+    if "source_error" in block:
+        source_error = text_field("source_error", "", 500)
+        if source_error:
+            result.update(source_error=source_error, rows=[], row_count=0)
+    warnings = block.get("warnings", [])
+    if (not isinstance(warnings, list) or len(warnings) > 10
+            or any(not isinstance(value, str) or len(value) > 300
+                   or any(ord(char) < 32 for char in value) for value in warnings)):
+        raise ValueError("图表提示无效")
+    result["warnings"] = warnings
+    if result.get("source_error"):
+        result["warnings"] = []
     return result
 
 
 def render_chart_block_svg(block: dict) -> str:
     """Render a standalone, escaped SVG for one stored chart block."""
+    block = validate_chart_block(block)
     chart_type, title, unit, rows = _chart_values(block)
     visible = rows[:MAX_CHART_ROWS]
     width = 760
@@ -286,7 +327,7 @@ def render_chart_block_svg(block: dict) -> str:
     left, right, top, bottom = 204, 22, 48, 56
     plot_width = width - left - right
     plot_height = height - top - bottom
-    numbers = [value for _, value in visible]
+    numbers = [value for _, value in visible if value is not None]
     low = min([Decimal(0), *numbers]) if numbers else Decimal(0)
     high = max([Decimal(0), *numbers]) if numbers else Decimal(1)
     if low == high:
@@ -299,25 +340,33 @@ def render_chart_block_svg(block: dict) -> str:
         return _text(value)
 
     parts = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" role="img" aria-label="{label(title)}" style="width:100%;height:auto;font:12px system-ui,sans-serif">',
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" role="img" aria-label="{label(title)}" style="width:100%;height:auto;font-family:Noto Sans CJK SC,Microsoft YaHei,sans-serif;font-size:12px">',
         '<rect width="100%" height="100%" fill="#ffffff"/>',
         f'<text x="{left}" y="25" fill="#203b41" font-size="16" font-weight="600">{label(title)}</text>',
     ]
     baseline = y(Decimal(0))
     parts.append(f'<line x1="{left}" y1="{baseline:.2f}" x2="{width-right}" y2="{baseline:.2f}" stroke="#8ba09b"/>')
-    if not visible:
-        parts.append(f'<text x="{width/2:.1f}" y="{height/2:.1f}" text-anchor="middle" fill="#617579">暂无汇总数据</text>')
+    if not numbers:
+        reason = block.get("source_error") or (
+            f"前 {len(visible)} 项没有可绘制的数值，请查看完整汇总数据。"
+            if any(value is not None for _, value in rows)
+            else "所选数据没有可绘制的数值，请选择其他数值列或补充数据。"
+        )
+        parts.append(f'<text x="{width/2:.1f}" y="{height/2:.1f}" text-anchor="middle" fill="#a74732">无法绘制图表：{label(reason)}</text>')
     elif chart_type == "bar":
         row_height = min(27, plot_height / len(visible))
         bar_height = max(8, row_height * .58)
         zero_x = left + plot_width * float((Decimal(0) - low) / (high - low))
         for index, (category, value) in enumerate(visible):
             center_y = top + row_height * (index + .5)
+            parts.append(f'<text x="{left-10}" y="{center_y+4:.2f}" text-anchor="end" fill="#405b5d">{label(category[:38])}</text>')
+            if value is None:
+                parts.append(f'<text x="{left+5}" y="{center_y+4:.2f}" fill="#617579">缺失</text>')
+                continue
             value_x = left + plot_width * float((value - low) / (high - low))
             bar_x = min(zero_x, value_x)
             bar_width = max(1, abs(value_x - zero_x))
             color = "#176a61" if value >= 0 else "#b45d46"
-            parts.append(f'<text x="{left-10}" y="{center_y+4:.2f}" text-anchor="end" fill="#405b5d">{label(category[:38])}</text>')
             parts.append(f'<rect x="{bar_x:.2f}" y="{center_y-bar_height/2:.2f}" width="{bar_width:.2f}" height="{bar_height:.2f}" rx="3" fill="{color}"><title>{label(category)}：{label(_number_text(value))}{label(unit)}</title></rect>')
             if value >= 0:
                 label_x = min(width - right, value_x + 5)
@@ -333,25 +382,47 @@ def render_chart_block_svg(block: dict) -> str:
             values_min -= 1
             values_max += 1
         x_step = plot_width / max(1, len(visible)-1)
+        segments = []
         points = []
+        segment = []
         for index, (category, value) in enumerate(visible):
             x = left + index * x_step if len(visible) > 1 else left + plot_width / 2
+            if value is None:
+                if segment:
+                    segments.append(segment)
+                    segment = []
+                points.append((x, None, category, None))
+                continue
             chart_y = top + plot_height * float((values_max-value)/(values_max-values_min))
             points.append((x, chart_y, category, value))
-        parts.append('<polyline fill="none" stroke="#176a61" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" points="' + " ".join(f"{x:.2f},{chart_y:.2f}" for x, chart_y, _, _ in points) + '"/>')
+            segment.append((x, chart_y))
+        if segment:
+            segments.append(segment)
+        for segment in segments:
+            if len(segment) > 1:
+                parts.append('<polyline fill="none" stroke="#176a61" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" points="' + " ".join(f"{x:.2f},{chart_y:.2f}" for x, chart_y in segment) + '"/>')
         label_stride = max(1, (len(points) + 6) // 7)
         for index, (x, chart_y, category, value) in enumerate(points):
-            parts.append(f'<circle cx="{x:.2f}" cy="{chart_y:.2f}" r="4" fill="#176a61"><title>{label(category)}：{label(_number_text(value))}{label(unit)}</title></circle>')
+            if value is not None:
+                parts.append(f'<circle cx="{x:.2f}" cy="{chart_y:.2f}" r="4" fill="#176a61"><title>{label(category)}：{label(_number_text(value))}{label(unit)}</title></circle>')
+            else:
+                parts.append(f'<text x="{x:.2f}" y="{height-39}" text-anchor="middle" fill="#617579">缺失</text>')
             if index % label_stride == 0 or index == len(points)-1:
                 parts.append(f'<text x="{x:.2f}" y="{height-23}" text-anchor="middle" fill="#405b5d">{label(category[:18])}</text>')
+    notes = []
+    if block.get("warnings") or any(value is None for _, value in rows):
+        notes.append("缺失值未补零；折线在缺失处断开")
     if len(rows) > len(visible):
-        parts.append(f'<text x="{width-right}" y="{height-5}" text-anchor="end" fill="#617579">图中显示前 {len(visible)} 项，共 {len(rows)} 项</text>')
+        notes.append(f"图中显示前 {len(visible)} 项，共 {len(rows)} 项")
+    if notes:
+        parts.append(f'<text x="{width-right}" y="{height-5}" text-anchor="end" fill="#617579">{label("；".join(notes))}</text>')
     parts.append("</svg>")
     return "".join(parts)
 
 
 def chart_block_markdown(block: dict) -> str:
     """Return a readable Markdown representation, including every summary row."""
+    block = validate_chart_block(block)
     chart_type, title, unit, rows = _chart_values(block)
     chart_name = "柱状图" if chart_type == "bar" else "折线图"
     description = str(block.get("description") or "")
@@ -359,35 +430,41 @@ def chart_block_markdown(block: dict) -> str:
     operation = "求和" if block.get("aggregation") == "sum" else "计数"
     category_column = str(block.get("category_column") or "分类")
     value_column = str(block.get("value_column") or "数值")
-    max_value = max((abs(value) for _, value in rows), default=Decimal(0)) or Decimal(1)
+    max_value = max((abs(value) for _, value in rows if value is not None), default=Decimal(0)) or Decimal(1)
     group_counts = {row["category"]: row["count"] for row in block.get("rows", [])}
     lines = [f"### {_markdown_text(title)}", "", f"{chart_name} · {operation} · {_markdown_text(category_column)} / {_markdown_text(value_column)}" + (f" · 单位：{_markdown_text(unit)}" if unit else "")]
     if source:
         lines.append(f"来源：{_markdown_text(source)}")
     if description:
         lines.extend(["", _markdown_text(description)])
-    lines.extend(["", f"| {_markdown_text(category_column)} | 汇总值{f'（{_markdown_text(unit)}）' if unit else ''} | 有效值数 | 数值预览 |", "| --- | ---: | --- | --- |"])
+    if block.get("source_error") or not any(value is not None for _, value in rows):
+        reason = block.get("source_error") or "所选数据没有可绘制的数值，请选择其他数值列或补充数据。"
+        lines.extend(["", f"无法绘制图表：{_markdown_text(reason)}"])
+        return "\n".join(lines)
+    for warning in block.get("warnings", []):
+        lines.extend(["", _markdown_text(warning)])
     if len(rows) > MAX_CHART_ROWS:
         lines.extend(["", f"图形预览显示前 {MAX_CHART_ROWS} 项；下表保留全部 {len(rows)} 项汇总数据。", ""])
-    group_counts = {row["category"]: row["count"] for row in block.get("rows", [])}
+    lines.extend(["", f"| {_markdown_text(category_column)} | 汇总值{f'（{_markdown_text(unit)}）' if unit else ''} | 有效值数 | 数值预览 |", "| --- | ---: | --- | --- |"])
     for index, (category, value) in enumerate(rows):
         count = min(20, int(abs(value) * 20 / max_value)) if value else 0
         safe_category = _markdown_text(category)
         row_count = group_counts[category]
-        preview = "▇" * count if index < MAX_CHART_ROWS else "—"
-        lines.append(f"| {safe_category} | {_number_text(value)} | {row_count} | {preview} |")
+        preview = "缺失" if value is None else ("▇" * count if index < MAX_CHART_ROWS else "—")
+        lines.append(f"| {safe_category} | {_number_text(value) if value is not None else '缺失'} | {row_count} | {preview} |")
     return "\n".join(lines)
 
 
 def chart_block_html(block: dict) -> str:
     """Return an escaped HTML figure and expandable complete summary table."""
+    block = validate_chart_block(block)
     _, title, unit, rows = _chart_values(block)
     description = str(block.get("description") or "")
     source = str(block.get("source_name") or "")
     category_column = str(block.get("category_column") or "分类")
     value_column = str(block.get("value_column") or "数值")
     table_rows = "".join(
-        f"<tr><td>{_text(row['category'])}</td><td>{_text(row['value'])}{_text(unit)}</td><td>{row['count']}</td></tr>"
+        f"<tr><td>{_text(row['category'])}</td><td>{_text(row['value']) + _text(unit) if row['value'] is not None else '缺失'}</td><td>{row['count']}</td></tr>"
         for row in block.get("rows", [])
     )
     sample_note = (
@@ -395,8 +472,11 @@ def chart_block_html(block: dict) -> str:
         if len(rows) > MAX_CHART_ROWS else ""
     )
     caption = "<br>".join(value for value in (
-        _text(description), _text(sample_note), f"来源：{_text(source)}" if source else ""
+        _text(description), _text(sample_note), *(_text(warning) for warning in block.get("warnings", [])),
+        f"来源：{_text(source)}" if source else ""
     ) if value)
+    if block.get("source_error") or not any(value is not None for _, value in rows):
+        return f'<figure class="report-chart-block">{render_chart_block_svg(block)}<figcaption>{caption}</figcaption></figure>'
     return (
         '<figure class="report-chart-block">'
         f"{render_chart_block_svg(block)}"

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from io import BytesIO
 from pathlib import Path
+import re
 from zipfile import ZipFile
 import xml.etree.ElementTree as ET
 
@@ -129,6 +130,34 @@ def test_saved_report_export_preserves_escaped_table_pipes_and_duplicate_categor
         ]
         assert categories == ["North", "North"]
         assert values == expected_values
+
+
+def test_saved_table_chart_exports_the_provided_svg_as_a_static_png():
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320">'
+        '<rect width="640" height="320" fill="white"/>'
+        '<text x="20" y="40" font-family="Noto Sans CJK SC">华东新增客户</text>'
+        '<path d="M20 200L120 80 M320 140L420 100" fill="none" stroke="#176a61"/>'
+        '</svg>'
+    )
+    chart = {
+        "id": "table-chart", "kind": "line", "title": "区域新增客户",
+        "svg": svg, "native": False,
+        "note": "东北缺少数值，保留为空，不补零。",
+    }
+    deck = export_pptx("# 区域月报", "区域月报", charts=[chart])
+
+    with ZipFile(BytesIO(deck)) as archive:
+        names = archive.namelist()
+        images = [name for name in names if name.startswith("ppt/media/")]
+        assert images and all(name.endswith(".png") for name in images)
+        assert archive.read(images[0]).startswith(b"\x89PNG\r\n\x1a\n")
+        assert not any(name.startswith("ppt/charts/") for name in names)
+        notes = "".join(
+            archive.read(name).decode("utf-8")
+            for name in names if re.fullmatch(r"ppt/notesSlides/notesSlide\d+\.xml", name)
+        )
+        assert "东北缺少数值" in notes
 
 
 def test_saved_report_pptx_uses_team_cover_and_footer_style():

@@ -4,9 +4,13 @@ import pytest
 
 from report_workbench_agent.chart_blocks import (
     aggregate_csv,
+    aggregate_report_table,
     chart_block_html,
     chart_block_markdown,
     inspect_csv,
+    inspect_report_tables,
+    ensure_report_table_ids,
+    refresh_chart_blocks,
     render_chart_block_svg,
     validate_chart_block,
 )
@@ -87,3 +91,104 @@ def test_large_chart_draws_a_readable_sample_and_keeps_the_full_table():
     report_html = chart_block_html(block)
     assert "下表保留完整汇总数据" in report_html
     assert report_html.count("<tr><td>") == 35
+
+
+REPORT = """# 区域经营月报
+
+## 销售
+
+表格一：经营数据
+
+| 区域 | 收入 | 成本 |
+| --- | ---: | ---: |
+| 华东 | 120 | 80 |
+| 华南 | — | 60 |
+| 华北 | 0 | |
+| 西南 | 90 | 50 |
+"""
+
+
+def test_report_table_ids_aggregation_and_refresh_survive_cell_edits():
+    marked = ensure_report_table_ids(REPORT)
+    assert ensure_report_table_ids(marked) == marked
+    inspected = inspect_report_tables(marked)
+    assert len(inspected) == 1
+    table = inspected[0]
+    assert table["label"] == "经营数据"
+    assert table["columns"] == ["区域", "收入", "成本"]
+    assert table["numeric_columns"] == ["收入", "成本"]
+    assert table["row_count"] == 4
+    assert table["preview"][1]["收入"] == "—"
+
+    income = aggregate_report_table(marked, table["id"], "区域", "收入")
+    assert [row["value"] for row in income["rows"]] == ["120", None, "0", "90"]
+    assert income["sort_order"] == "source"
+    assert "未补零" in income["warnings"][0]
+    costs = aggregate_report_table(marked, table["id"], "区域", "成本")
+    assert [row["value"] for row in costs["rows"]] == ["80", "60", None, "50"]
+
+    block = validate_chart_block({
+        **income, "id": "table-chart", "chart_type": "line", "title": "各区域收入",
+        "category_column": "区域", "source_table_id": table["id"],
+    })
+    svg = render_chart_block_svg(block)
+    assert svg.count("<polyline") == 1
+    assert svg.count("<circle") == 3
+    assert "缺失值未补零" in svg and "华南" in svg
+    assert len(svg.split('points="', 1)[1].split('"', 1)[0].split()) == 2
+    assert "Noto Sans CJK SC" in svg
+
+    edited = marked.replace("华东 | 120", "华东 | 160")
+    assert inspect_report_tables(edited)[0]["id"] == table["id"]
+    refreshed = refresh_chart_blocks(edited, [block])[0]
+    assert refreshed["rows"][0]["value"] == "160"
+    assert "source_error" not in refreshed
+
+
+def test_report_chart_source_errors_clear_stale_rows_and_render_explicitly():
+    marked = ensure_report_table_ids(REPORT)
+    table = inspect_report_tables(marked)[0]
+    block = {
+        **aggregate_report_table(marked, table["id"], "区域", "收入"),
+        "source_table_id": table["id"], "title": "收入",
+    }
+    removed = refresh_chart_blocks("# 已修改\n\n没有表格。", [block])[0]
+    assert removed["rows"] == []
+    assert removed["source_error"]
+    assert "不存在" in removed["source_error"]
+    assert "120" not in chart_block_markdown(removed)
+    assert "无法绘制图表" in chart_block_html(removed)
+    assert "没有可绘制的数值" not in render_chart_block_svg(removed)
+
+    empty = marked.replace("华东 | 120", "华东 | —").replace("华北 | 0", "华北 | N/A").replace("西南 | 90", "西南 | –")
+    invalid = refresh_chart_blocks(empty, [block])[0]
+    assert invalid["rows"] == []
+    assert "没有可绘制的数值" in invalid["source_error"]
+
+
+def test_missing_csv_values_are_not_zero_and_source_order_is_supported():
+    aggregated = aggregate_csv(
+        "类别,数值\n甲,N/A\n乙,0\n丙,null\n", "类别", "数值", sort_order="source",
+    )
+    assert [row["value"] for row in aggregated["rows"]] == [None, "0", None]
+    assert "未补零" in aggregated["warnings"][0]
+
+
+def test_stable_table_markers_preserve_list_structure_and_ignore_code_examples():
+    from markdown_it import MarkdownIt
+
+    report = "- 项目\n\n  | 分类 | 值 |\n  | --- | --- |\n  | 甲 | 1 |\n\n```markdown\n| 不是真实 | 表格 |\n| --- | --- |\n| 甲 | 2 |\n```\n"
+    stamped = ensure_report_table_ids(report)
+    parser = MarkdownIt("commonmark", {"html": True}).enable("table")
+    before = [token.type for token in parser.parse(report)]
+    after = [token.type for token in parser.parse(stamped) if token.type != "html_block"]
+    assert after == before
+    assert len(inspect_report_tables(stamped)) == 1
+    assert ensure_report_table_ids(stamped) == stamped
+
+    consecutive = "- | 类别 | 值 |\n  | --- | --- |\n  | 甲 | 1 |\n\n- | 类别 | 值 |\n  | --- | --- |\n  | 乙 | 2 |\n"
+    stamped = ensure_report_table_ids(consecutive)
+    original_lists = [token.type for token in parser.parse(consecutive) if token.type.endswith("list_open")]
+    stamped_lists = [token.type for token in parser.parse(stamped) if token.type.endswith("list_open")]
+    assert stamped_lists == original_lists == ["bullet_list_open"]
+    assert len(inspect_report_tables(stamped)) == 2

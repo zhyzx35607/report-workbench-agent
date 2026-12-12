@@ -46,6 +46,12 @@ from report_workbench_agent.chart_blocks import (
     render_chart_block_svg,
     validate_chart_block,
 )
+from report_workbench_agent.chart_blocks.tables import (
+    aggregate_report_table,
+    ensure_report_table_ids,
+    inspect_report_tables,
+    refresh_chart_blocks,
+)
 from report_workbench_agent.docx_import import convert_docx
 from report_workbench_agent.version_compare.core import compare_sections
 from report_workbench_agent.section_version_compare import compare_section_versions
@@ -183,6 +189,22 @@ class EditSavedReport(BaseModel):
     chart_blocks: list[dict] = Field(default_factory=list, max_length=12)
     version_name: str | None = Field(default=None, max_length=80)
     section_checklists: list[SectionChecklistGroup] | None = Field(default=None, max_length=80)
+
+
+class ReportChartTablesRequest(BaseModel):
+    markdown: str = Field(min_length=1, max_length=30000)
+
+
+class ReportTableChartPreviewRequest(ReportChartTablesRequest):
+    source_table_id: str = Field(min_length=1, max_length=80)
+    category_column: str = Field(min_length=1, max_length=160)
+    value_column: str = Field(min_length=1, max_length=160)
+    aggregation: Literal["sum", "count"] = "sum"
+    sort_order: Literal["source", "value_desc", "value_asc", "category_asc", "category_desc"] = "source"
+    chart_type: Literal["bar", "line"] = "bar"
+    title: str = Field(default="", max_length=200)
+    unit: str = Field(default="", max_length=80)
+    description: str = Field(default="", max_length=4000)
 
 
 class ChapterReorderOperation(BaseModel):
@@ -1666,9 +1688,11 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if not body.title.strip() or not body.markdown.strip():
             raise HTTPException(422, "报告标题和 Markdown 内容不能为空")
         try:
+            markdown = ensure_report_table_ids(body.markdown)
             chart_blocks = [validate_chart_block(block) for block in body.chart_blocks]
             for block in chart_blocks:
                 block.setdefault("id", str(uuid4()))
+            chart_blocks = refresh_chart_blocks(markdown, chart_blocks)
         except (TypeError, ValueError, KeyError) as exc:
             raise HTTPException(422, f"图表数据无效：{exc}") from exc
         block_ids = [block["id"] for block in chart_blocks]
@@ -1679,7 +1703,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             section_checklists = normalize_section_checklists(
                 [group.model_dump() for group in body.section_checklists]
             )
-        if not app.state.store.update_completed_report(job_id, workspace, body.title.strip(), body.markdown,
+        if not app.state.store.update_completed_report(job_id, workspace, body.title.strip(), markdown,
                                                        chart_blocks, body.version_name, section_checklists):
             raise HTTPException(409, "报告状态已变化，请重新打开后再保存")
         return owned(job_id, workspace)
@@ -2216,6 +2240,61 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 }
                 for table in tables
             ],
+        }
+
+    @app.post("/api/jobs/{job_id}/chart-tables")
+    def mark_report_chart_tables(
+        job_id: str,
+        body: ReportChartTablesRequest,
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        workspace = normalize_workspace(x_workspace_id)
+        job = owned(job_id, workspace)
+        if job["status"] != "completed":
+            raise HTTPException(409, "只有已完成的报告可以创建表格图表")
+        try:
+            markdown = ensure_report_table_ids(body.markdown)
+            tables = inspect_report_tables(markdown)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(422, f"无法读取报告表格：{exc}") from exc
+        return {"markdown": markdown, "tables": tables}
+
+    @app.post("/api/jobs/{job_id}/chart-tables/preview")
+    def preview_report_table_chart(
+        job_id: str,
+        body: ReportTableChartPreviewRequest,
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        workspace = normalize_workspace(x_workspace_id)
+        job = owned(job_id, workspace)
+        if job["status"] != "completed":
+            raise HTTPException(409, "只有已完成的报告可以预览表格图表")
+        try:
+            markdown = ensure_report_table_ids(body.markdown)
+            tables = inspect_report_tables(markdown)
+            table = next((item for item in tables if item["id"] == body.source_table_id), None)
+            if table is None:
+                raise ValueError("来源表格不存在或已被移除，请重新选择报告表格。")
+            data = aggregate_report_table(
+                markdown, body.source_table_id, body.category_column, body.value_column,
+                body.aggregation, body.sort_order,
+            )
+            block = validate_chart_block({
+                **data,
+                "id": str(uuid4()),
+                "chart_type": body.chart_type,
+                "title": body.title.strip() or f"{body.category_column}汇总",
+                "unit": body.unit,
+                "description": body.description,
+            })
+            svg = render_chart_block_svg(block)
+        except (TypeError, ValueError, KeyError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {
+            "block": block,
+            "columns": table["columns"],
+            "numeric_columns": table["numeric_columns"],
+            "svg": svg,
         }
 
     @app.post("/api/jobs/{job_id}/tables/export")

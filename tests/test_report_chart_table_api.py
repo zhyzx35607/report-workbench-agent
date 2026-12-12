@@ -1,0 +1,150 @@
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+from report_workbench.app import create_app
+
+
+REPORT = """# 北区月度经营报告
+
+## 区域表现
+
+表格一：经营指标
+
+| 区域 | 收入（万元） | 成本（万元） |
+| --- | ---: | ---: |
+| 华东 | 120 | 80 |
+| 华南 | — | 60 |
+| 华北 | 0 | |
+| 西南 | 90 | 50 |
+"""
+
+
+def test_real_report_table_chart_preview_links_persist_and_refresh_for_export(tmp_path):
+    workspace, report_id = str(uuid4()), str(uuid4())
+    headers = {"X-Workspace-Id": workspace}
+
+    with TestClient(create_app(tmp_path)) as client:
+        client.app.state.store.create_template_report(
+            report_id, workspace, "北区月度经营报告", REPORT, "table-chart-api-smoke"
+        )
+        marked_response = client.post(
+            f"/api/jobs/{report_id}/chart-tables", headers=headers, json={"markdown": REPORT}
+        )
+        assert marked_response.status_code == 200, marked_response.text
+        marked = marked_response.json()
+        table = marked["tables"][0]
+        assert table["label"] == "经营指标"
+        assert table["columns"] == ["区域", "收入（万元）", "成本（万元）"]
+        assert table["numeric_columns"] == ["收入（万元）", "成本（万元）"]
+        assert "华南" not in table["numeric_columns"]
+
+        config = {
+            "markdown": marked["markdown"],
+            "source_table_id": table["id"],
+            "category_column": "区域",
+            "value_column": "收入（万元）",
+            "aggregation": "sum",
+            "sort_order": "source",
+            "chart_type": "line",
+            "title": "各区域收入",
+            "unit": "万元",
+        }
+        preview_response = client.post(
+            f"/api/jobs/{report_id}/chart-tables/preview", headers=headers, json=config
+        )
+        assert preview_response.status_code == 200, preview_response.text
+        preview = preview_response.json()
+        block = preview["block"]
+        assert [row["value"] for row in block["rows"]] == ["120", None, "0", "90"]
+        assert "未补零" in block["warnings"][0]
+        assert preview["svg"].count("<circle") == 3
+        assert "华南" in preview["svg"]
+        assert "无法绘制图表" not in preview["svg"]
+
+        bar = client.post(
+            f"/api/jobs/{report_id}/chart-tables/preview", headers=headers,
+            json={**config, "chart_type": "bar"},
+        )
+        assert bar.status_code == 200 and "<rect" in bar.json()["svg"]
+
+        saved = client.patch(
+            f"/api/jobs/{report_id}", headers=headers,
+            json={"title": "北区月度经营报告", "markdown": marked["markdown"], "chart_blocks": [block]},
+        )
+        assert saved.status_code == 200, saved.text
+        source_id = saved.json()["chart_blocks"][0]["source_table_id"]
+        assert source_id == table["id"]
+        assert f"<!-- report-table:{source_id} -->" in saved.json()["markdown"]
+        reopened = client.get(f"/api/jobs/{report_id}", headers=headers).json()
+        assert reopened["chart_blocks"][0]["source_table_id"] == source_id
+
+        edited_markdown = reopened["markdown"].replace("华东 | 120", "华东 | 160")
+        updated = client.patch(
+            f"/api/jobs/{report_id}", headers=headers,
+            json={"title": "北区月度经营报告", "markdown": edited_markdown,
+                  "chart_blocks": reopened["chart_blocks"]},
+        )
+        assert updated.status_code == 200, updated.text
+        refreshed = updated.json()["chart_blocks"][0]
+        assert refreshed["rows"][0]["value"] == "160"
+        assert refreshed["source_table_id"] == source_id
+        html_export = client.get(f"/api/jobs/{report_id}/export/html", headers=headers)
+        assert html_export.status_code == 200
+        assert "<svg" in html_export.text and "160" in html_export.text
+        assert "<tr><td>华东</td><td>160万元</td><td>1</td></tr>" in html_export.text
+
+    with TestClient(create_app(tmp_path)) as client:
+        persisted = client.get(f"/api/jobs/{report_id}", headers=headers).json()
+        assert persisted["chart_blocks"][0]["source_table_id"] == source_id
+        assert persisted["chart_blocks"][0]["rows"][0]["value"] == "160"
+
+
+def test_report_table_chart_preview_rejects_empty_or_removed_sources_in_chinese(tmp_path):
+    workspace, report_id = str(uuid4()), str(uuid4())
+    headers = {"X-Workspace-Id": workspace}
+    with TestClient(create_app(tmp_path)) as client:
+        client.app.state.store.create_template_report(
+            report_id, workspace, "北区月度经营报告", REPORT, "table-chart-empty-smoke"
+        )
+        marked = client.post(
+            f"/api/jobs/{report_id}/chart-tables", headers=headers,
+            json={"markdown": REPORT.replace("120", "—").replace("90", "–").replace("0 |", "N/A |")},
+        ).json()
+        table = marked["tables"][0]
+        request = {
+            "markdown": marked["markdown"], "source_table_id": table["id"],
+            "category_column": "区域", "value_column": "收入（万元）",
+            "chart_type": "bar",
+        }
+        assert table["numeric_columns"] == ["成本（万元）"]
+        empty = client.post(
+            f"/api/jobs/{report_id}/chart-tables/preview", headers=headers, json=request
+        )
+        assert empty.status_code == 422
+        assert "没有可绘制的数值" in empty.json()["detail"]
+
+        removed = client.post(
+            f"/api/jobs/{report_id}/chart-tables/preview", headers=headers,
+            json={**request, "source_table_id": "removed-table"},
+        )
+        assert removed.status_code == 422
+        assert "来源表格不存在" in removed.json()["detail"]
+
+        valid_markdown = marked["markdown"].replace("华东 | —", "华东 | 120")
+        valid = client.post(
+            f"/api/jobs/{report_id}/chart-tables/preview", headers=headers,
+            json={**request, "markdown": valid_markdown},
+        ).json()["block"]
+        saved = client.patch(
+            f"/api/jobs/{report_id}", headers=headers,
+            json={"title": "来源已删除", "markdown": "# 来源已删除\n\n请补充经营指标。",
+                  "chart_blocks": [valid]},
+        )
+        assert saved.status_code == 200, saved.text
+        invalid_block = saved.json()["chart_blocks"][0]
+        assert invalid_block["rows"] == [] and invalid_block["row_count"] == 0
+        assert "来源表格不存在" in invalid_block["source_error"]
+        html_export = client.get(f"/api/jobs/{report_id}/export/html", headers=headers)
+        assert "无法绘制图表：来源表格不存在" in html_export.text
+        assert "120" not in html_export.text

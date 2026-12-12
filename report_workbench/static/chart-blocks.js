@@ -18,17 +18,25 @@
     select.append(item);
   }
 
-  function renderChart(host, rows, type, unit) {
+  function validValue(row) {
+    if (row?.value === null || row?.value === undefined || row?.value === '') return null;
+    const value = Number(row.value);
+    return Number.isFinite(value) ? value : null;
+  }
+
+  function renderChart(host, rows, type, unit, emptyMessage = '请选择报告中的表格或上传 CSV 文件。') {
     host.replaceChildren();
     const chartRows = rows.slice(0, 30);
+    const points = chartRows.map(row => validValue(row));
+    const values = points.filter(value => value !== null);
     const svg = document.createElementNS(SVG, 'svg');
     svg.setAttribute('viewBox', '0 0 720 300');
     svg.setAttribute('role', 'img');
     svg.setAttribute('aria-label', type === 'line' ? '折线图预览' : '柱状图预览');
     const left = 56, right = 18, top = 20, bottom = 76;
     const width = 720 - left - right, height = 300 - top - bottom;
-    const values = chartRows.map(row => Number(row.value));
-    const maximum = Math.max(0, ...values), minimum = Math.min(0, ...values);
+    const maximum = values.length ? Math.max(0, ...values) : 1;
+    const minimum = values.length ? Math.min(0, ...values) : 0;
     const spread = maximum - minimum || 1;
     const y = value => top + (maximum - value) / spread * height;
     const zero = y(0);
@@ -36,20 +44,36 @@
     axis.setAttribute('x1', left); axis.setAttribute('x2', 702);
     axis.setAttribute('y1', zero); axis.setAttribute('y2', zero);
     axis.setAttribute('class', 'chart-block-axis'); svg.append(axis);
-    if (type === 'line' && chartRows.length > 0) {
-      const line = document.createElementNS(SVG, 'polyline');
+    const slot = chartRows.length ? width / chartRows.length : width;
+    if (values.length && type === 'line') {
       const gap = chartRows.length > 1 ? width / (chartRows.length - 1) : 0;
-      line.setAttribute('points', chartRows.map((row, index) => `${left + gap * index},${y(Number(row.value))}`).join(' '));
-      line.setAttribute('class', 'chart-block-line'); svg.append(line);
+      let segment = [];
+      const drawSegment = () => {
+        if (!segment.length) return;
+        if (segment.length > 1) {
+          const line = document.createElementNS(SVG, 'polyline');
+          line.setAttribute('points', segment.map(point => `${point.x},${point.y}`).join(' '));
+          line.setAttribute('class', 'chart-block-line'); svg.append(line);
+        }
+        segment.forEach(point => {
+          const circle = document.createElementNS(SVG, 'circle');
+          circle.setAttribute('cx', point.x); circle.setAttribute('cy', point.y);
+          circle.setAttribute('r', 4); circle.setAttribute('class', 'chart-block-point'); svg.append(circle);
+        });
+        segment = [];
+      };
       chartRows.forEach((row, index) => {
-        const point = document.createElementNS(SVG, 'circle');
-        point.setAttribute('cx', left + gap * index); point.setAttribute('cy', y(Number(row.value)));
-        point.setAttribute('r', 4); point.setAttribute('class', 'chart-block-point'); svg.append(point);
+        const value = points[index];
+        if (value === null) { drawSegment(); return; }
+        segment.push({x: chartRows.length > 1 ? left + gap * index : left + width / 2, y: y(value)});
       });
-    } else if (chartRows.length > 0) {
-      const slot = width / chartRows.length, barWidth = Math.min(42, slot * .58);
+      drawSegment();
+    } else if (values.length) {
+      const barWidth = Math.min(42, slot * .58);
       chartRows.forEach((row, index) => {
-        const value = Number(row.value), bar = document.createElementNS(SVG, 'rect');
+        const value = points[index];
+        if (value === null) return;
+        const bar = document.createElementNS(SVG, 'rect');
         const end = y(value), start = y(0);
         bar.setAttribute('x', left + slot * index + (slot - barWidth) / 2);
         bar.setAttribute('y', Math.min(start, end)); bar.setAttribute('width', barWidth);
@@ -57,7 +81,6 @@
         bar.setAttribute('class', 'chart-block-bar'); svg.append(bar);
       });
     }
-    const slot = chartRows.length ? width / chartRows.length : width;
     chartRows.forEach((row, index) => {
       const label = document.createElementNS(SVG, 'text');
       const x = type === 'line' && chartRows.length > 1 ? left + width * index / (chartRows.length - 1) : left + slot * (index + .5);
@@ -70,13 +93,14 @@
       label.setAttribute('x', left); label.setAttribute('y', 14);
       label.setAttribute('class', 'chart-block-unit'); label.textContent = unit; svg.append(label);
     }
-    if (!chartRows.length) {
+    if (!values.length) {
       const label = document.createElementNS(SVG, 'text');
       label.setAttribute('x', 360); label.setAttribute('y', 150); label.setAttribute('text-anchor', 'middle');
-      label.setAttribute('class', 'chart-block-label'); label.textContent = '选择 CSV 并设置字段以预览图表'; svg.append(label);
+      label.setAttribute('class', 'chart-block-label'); label.textContent = emptyMessage; svg.append(label);
     }
     host.append(svg);
     if (rows.length > 30) host.append(element('p', 'chart-block-chart-note', '图形显示前 30 项，完整数据见底层汇总表。'));
+    if (values.length && rows.some(row => validValue(row) === null)) host.append(element('p', 'chart-block-chart-note', '缺失值以“—”显示，图表不会补零；折线在缺失处断开。'));
   }
 
   function createCard(block, index, onEdit, onRemove) {
@@ -88,9 +112,12 @@
     const edit = element('button', 'button secondary', '编辑'); edit.type = 'button'; edit.onclick = onEdit;
     const remove = element('button', 'button secondary', '移除'); remove.type = 'button'; remove.onclick = onRemove;
     controls.append(edit, remove); heading.append(title, controls); card.append(heading);
+    if (block.source_name) card.append(element('p', 'chart-block-source', `来源：${block.source_name}${block.source_table_id ? `（报告表格）` : ''}`));
+    if (block.source_error) card.append(element('p', 'chart-block-source-error', block.source_error));
+    (block.warnings || []).forEach(warning => card.append(element('p', 'chart-block-chart-note', warning)));
     if (block.description) card.append(element('p', 'chart-block-description', block.description));
     const chart = element('div', 'chart-block-chart');
-    renderChart(chart, block.rows || [], block.chart_type || 'bar', block.unit || ''); card.append(chart);
+    renderChart(chart, block.source_error ? [] : (block.rows || []), block.chart_type || 'bar', block.unit || '', block.source_error || '暂无可绘制的有效数值，请检查数值列。'); card.append(chart);
     const details = document.createElement('details');
     const summary = document.createElement('summary'); summary.textContent = '查看底层汇总表'; details.append(summary);
     const wrap = element('div', 'chart-block-table-wrap');
@@ -103,7 +130,7 @@
     const body = document.createElement('tbody');
     (block.rows || []).forEach(row => {
       const tr = document.createElement('tr');
-      [row.category, row.value].forEach(value => { const td = document.createElement('td'); td.textContent = String(value); tr.append(td); });
+      [row.category, row.value == null ? '—' : row.value].forEach(value => { const td = document.createElement('td'); td.textContent = String(value); tr.append(td); });
       body.append(tr);
     });
     table.append(body); wrap.append(table); details.append(wrap); card.append(details);
@@ -113,17 +140,20 @@
   function mount(root, options) {
     if (!(root instanceof Element)) throw new TypeError('图表编辑器需要一个容器元素');
     if (typeof options?.onPreview !== 'function') throw new TypeError('图表编辑器需要 onPreview 回调');
-    const state = { blocks: clone(options.blocks), file: null, sourceName: '', rows: [], columns: [], numericColumns: [], editingId: null, request: 0, rowCount: 0 };
+    const state = { blocks: clone(options.blocks), file: null, sourceName: '', sourceTableId: '', rows: [], columns: [], numericColumns: [], editingId: null, request: 0, rowCount: 0, tables: [], sourceRequest: 0, sourceError: '', warnings: [] };
     const form = element('div', 'chart-block-form');
-    const uploadLabel = element('label', 'chart-block-upload', '上传 CSV 文件');
+    const sourceTools = element('div', 'chart-block-source-tools');
+    const tableSelect = document.createElement('select'); tableSelect.setAttribute('aria-label', '报告中的表格');
+    const refresh = element('button', 'button secondary', '刷新表格'); refresh.type = 'button';
+    sourceTools.append(field('报告中的表格', tableSelect), refresh);
+    const uploadLabel = element('label', 'chart-block-upload', '上传 CSV 文件（也可从报告正文表格创建图表）');
     const fileInput = document.createElement('input'); fileInput.type = 'file'; fileInput.accept = '.csv,text/csv'; uploadLabel.append(fileInput);
     const controls = element('div', 'chart-block-controls');
     const category = document.createElement('select'), value = document.createElement('select');
     const aggregate = document.createElement('select'); option(aggregate, 'sum', '求和'); option(aggregate, 'count', '计数');
     const sort = document.createElement('select');
-    [['value_desc', '数值从高到低'], ['value_asc', '数值从低到高'], ['category_asc', '分类升序'], ['category_desc', '分类降序']].forEach(([key, label]) => option(sort, key, label));
+    [['source', '原始顺序（适合折线图）'], ['value_desc', '数值从高到低'], ['value_asc', '数值从低到高'], ['category_asc', '分类升序'], ['category_desc', '分类降序']].forEach(([key, label]) => option(sort, key, label));
     const chartType = document.createElement('select'); option(chartType, 'bar', '柱状图'); option(chartType, 'line', '折线图');
-    const field = (label, input) => { const wrapper = element('label', '', label); wrapper.append(input); return wrapper; };
     controls.append(field('分类列', category), field('数值列', value), field('汇总方式', aggregate), field('排序', sort), field('图表类型', chartType));
     const title = document.createElement('input'); title.maxLength = 200; title.placeholder = '例如：各分类销售额';
     const unit = document.createElement('input'); unit.maxLength = 40; unit.placeholder = '例如：元';
@@ -138,20 +168,22 @@
     const insert = element('button', 'button primary', '插入当前报告'); insert.type = 'button'; insert.disabled = true;
     const cancel = element('button', 'button secondary', '取消编辑'); cancel.type = 'button'; cancel.hidden = true;
     const actions = element('div', 'chart-block-actions'); actions.append(insert, cancel);
-    form.append(uploadLabel, controls, textFields, preview, tableDetails, status, actions);
+    form.append(sourceTools, uploadLabel, controls, textFields, preview, tableDetails, status, actions);
     const list = element('div', 'chart-block-list');
     root.replaceChildren(form, list);
 
+    function field(label, input) { const wrapper = element('label', '', label); wrapper.append(input); return wrapper; }
+
     function renderRowsTable(rows, config) {
       tableWrap.replaceChildren();
-      if (!rows?.length) { tableWrap.append(element('p', 'chart-block-empty', '暂无汇总数据。')); return; }
+      if (!rows.length) return;
       const table = document.createElement('table'), head = document.createElement('thead'), headRow = document.createElement('tr');
       [config.category_column || '分类', config.aggregation === 'count' ? '记录数' : (config.value_column || '数值')].forEach(text => {
         const th = document.createElement('th'); th.textContent = text; headRow.append(th);
       });
       head.append(headRow); table.append(head);
       const body = document.createElement('tbody');
-      rows.forEach(row => { const tr = document.createElement('tr'); [row.category, row.value].forEach(text => { const td = document.createElement('td'); td.textContent = String(text); tr.append(td); }); body.append(tr); });
+      rows.forEach(row => { const tr = document.createElement('tr'); [row.category, row.value == null ? '—' : row.value].forEach(text => { const td = document.createElement('td'); td.textContent = String(text); tr.append(td); }); body.append(tr); });
       table.append(body); tableWrap.append(table);
     }
 
@@ -160,20 +192,25 @@
     }
 
     function sortedRows(rows, order) {
+      if (order === 'source') return rows.slice();
       return rows.slice().sort((left, right) => {
         if (order === 'category_asc' || order === 'category_desc') {
           const result = String(left.category).localeCompare(String(right.category), 'zh-CN');
           return order === 'category_desc' ? -result : result;
         }
-        const result = Number(left.value) - Number(right.value);
+        const leftValue = validValue(left), rightValue = validValue(right);
+        if (leftValue === null || rightValue === null) return leftValue === rightValue ? 0 : (leftValue === null ? 1 : -1);
+        const result = leftValue - rightValue;
         return order === 'value_asc' ? result : -result;
       });
     }
 
     function blockPayload(rows) {
-      return { id: state.editingId || (global.crypto?.randomUUID ? global.crypto.randomUUID() : `chart-${Date.now()}-${Math.random().toString(36).slice(2)}`), row_count: state.rowCount,
+      const result = { id: state.editingId || (global.crypto?.randomUUID ? global.crypto.randomUUID() : `chart-${Date.now()}-${Math.random().toString(36).slice(2)}`), row_count: state.rowCount,
         ...currentConfig(), source_name: state.sourceName, title: title.value.trim() || '数据图表', unit: unit.value.trim(),
-        description: description.value.trim(), rows: clone(rows) };
+        description: description.value.trim(), rows: clone(rows), warnings: clone(state.warnings) };
+      if (state.sourceTableId) result.source_table_id = state.sourceTableId;
+      return result;
     }
 
     function renderSaved() {
@@ -190,40 +227,180 @@
 
     function notify() { options.onChange?.(clone(state.blocks)); }
 
-    function resetForm() {
-      state.editingId = null; state.file = null; state.sourceName = ''; state.rows = [];
-      state.rowCount = 0;
-      fileInput.value = ''; title.value = ''; unit.value = ''; description.value = '';
+    function setTableChoices(tables, selectedId = tableSelect.value) {
+      state.tables = tables;
+      tableSelect.replaceChildren(); option(tableSelect, '', tables.length ? '选择报告表格…' : '正文中未发现 Markdown 表格');
+      tables.forEach(table => option(tableSelect, table.id, `${table.label || '报告表格'}（${table.row_count} 行）`));
+      if (selectedId && !tables.some(table => table.id === selectedId)) option(tableSelect, selectedId, '当前来源表格已移除，请重新选择');
+      tableSelect.value = selectedId;
+      tableSelect.disabled = tables.length === 0;
+    }
+
+    function populateColumns(columns, numericColumns, selectedCategory = category.value, selectedValue = value.value) {
+      state.columns = columns.slice(); state.numericColumns = numericColumns.slice();
       category.replaceChildren(); value.replaceChildren();
-      category.disabled = true; value.disabled = true; aggregate.disabled = false; sort.disabled = false;
-      chartType.value = 'bar'; aggregate.value = 'sum'; sort.value = 'value_desc';
+      columns.forEach(column => option(category, column, column));
+      const candidates = numericColumns.length ? numericColumns : columns;
+      candidates.forEach(column => option(value, column, column));
+      if (selectedCategory && !columns.includes(selectedCategory)) option(category, selectedCategory, `${selectedCategory}（列已移除）`);
+      if (selectedValue && !candidates.includes(selectedValue)) option(value, selectedValue, `${selectedValue}（无有效数值或列已移除）`);
+      category.disabled = !columns.length; value.disabled = !columns.length;
+      category.value = selectedCategory || columns[0] || '';
+      value.value = selectedValue || candidates.find(column => column !== category.value) || candidates[0] || '';
+    }
+
+    function numericColumnsFromSample(sample, columns) {
+      if (!Array.isArray(sample) || !sample.length) return [];
+      return columns.filter(column => {
+        const values = sample.map(row => row?.[column]).filter(value => value !== '' && value != null);
+        return values.length > 0 && values.every(value => Number.isFinite(Number(value)));
+      });
+    }
+
+    function resetForm() {
+      state.sourceRequest += 1; state.request += 1; state.editingId = null; state.file = null; state.sourceName = ''; state.sourceTableId = ''; state.rows = []; state.sourceError = ''; state.warnings = []; state.rowCount = 0;
+      fileInput.value = ''; tableSelect.value = ''; title.value = ''; unit.value = ''; description.value = '';
+      category.replaceChildren(); value.replaceChildren(); category.disabled = true; value.disabled = true; aggregate.disabled = false; sort.disabled = false;
+      chartType.value = 'bar'; aggregate.value = 'sum'; sort.value = 'source';
       insert.textContent = '插入当前报告'; insert.disabled = true; cancel.hidden = true; status.textContent = '';
       renderChart(preview, [], 'bar', ''); renderRowsTable([], {});
     }
 
-    function loadBlock(block) {
-      state.editingId = block.id; state.file = null; state.sourceName = block.source_name || '';
-      state.rows = clone(block.rows || []); state.columns = []; state.rowCount = block.row_count || 0;
-      category.replaceChildren(); option(category, block.category_column || '', block.category_column || '分类');
-      value.replaceChildren(); option(value, block.value_column || '', block.value_column || '数值');
-      category.disabled = true; value.disabled = true; aggregate.disabled = true; sort.disabled = false; aggregate.value = block.aggregation || 'sum';
+    function showSourceError(message) {
+      state.rows = []; state.rowCount = 0; state.warnings = []; state.sourceError = message;
+      renderChart(preview, [], chartType.value, unit.value, message); renderRowsTable([], currentConfig());
+      status.textContent = message; insert.disabled = true;
+    }
+
+    async function requestTablePreview() {
+      if (typeof options.onTablePreview !== 'function' || !state.sourceTableId) return;
+      const request = ++state.request, sourceId = state.sourceTableId, config = currentConfig();
+      insert.disabled = true; status.textContent = '正在根据报告表格计算汇总…';
+      try {
+        const result = await options.onTablePreview(sourceId, config);
+        if (result === null || request !== state.request || sourceId !== state.sourceTableId) return;
+        const data = result?.block || result || {};
+        const columns = result?.columns || data.columns;
+        if (columns) populateColumns(columns, result.numeric_columns || data.numeric_columns || [], config.category_column, config.value_column);
+        const rows = Array.isArray(data.rows) ? clone(data.rows) : [];
+        if (data.source_error) { showSourceError(data.source_error); return; }
+        state.rows = rows; state.rowCount = data.row_count || 0; state.sourceError = ''; state.warnings = clone(data.warnings || []);
+        state.sourceName = data.source_name || state.tables.find(table => table.id === sourceId)?.label || '报告表格';
+        renderChart(preview, rows, chartType.value, unit.value, '所选数值列没有可绘制的有效数值。');
+        renderRowsTable(rows, currentConfig());
+        const drawable = rows.some(row => validValue(row) !== null);
+        insert.disabled = !drawable;
+        status.textContent = drawable ? `已读取 ${state.rowCount} 行，汇总为 ${rows.length} 个分类。${state.warnings.join(' ')}` : '所选数值列没有可绘制的有效数值，请选择其他数值列。';
+      } catch (error) {
+        if (request === state.request && sourceId === state.sourceTableId) showSourceError(error.message || '无法读取来源表格。');
+      }
+    }
+
+    function linkedBlockData(block, data, error = '') {
+      const rows = Array.isArray(data.rows) ? clone(data.rows) : [];
+      const message = error || data.source_error || (!rows.some(row => validValue(row) !== null) ? '所选数值列没有可绘制的有效数值，请选择其他数值列或补充数据。' : '');
+      const result = {...block, rows: message ? [] : rows, row_count: data.row_count || 0,
+        source_name: data.source_name || block.source_name, warnings: message ? [] : clone(data.warnings || [])};
+      if (message) result.source_error = message; else delete result.source_error;
+      return result;
+    }
+
+    function invalidateSources() {
+      state.sourceRequest += 1; state.request += 1;
+      if (!state.sourceTableId) return;
+      state.rows = []; insert.disabled = true;
+      status.textContent = '来源表格已更改，正在更新预览…';
+      renderChart(preview, [], chartType.value, unit.value, status.textContent);
+      renderRowsTable([], currentConfig());
+    }
+
+    async function refreshSources() {
+      if (typeof options.onTables !== 'function') return;
+      const request = ++state.sourceRequest;
+      if (state.sourceTableId) { state.request += 1; insert.disabled = true; }
+      try {
+        const result = await options.onTables();
+        if (result === null || request !== state.sourceRequest) return;
+        const selected = state.sourceTableId || tableSelect.value;
+        setTableChoices(result?.tables || [], selected);
+        const currentIds = new Set(state.tables.map(table => table.id));
+        const updates = await Promise.all(state.blocks.filter(block => block.source_table_id).map(async raw => {
+          const block = clone(raw);
+          if (!currentIds.has(block.source_table_id)) return {block, data: {}, error: '来源表格已从报告正文移除，请重新选择来源表格。'};
+          if (typeof options.onTablePreview !== 'function') return null;
+          try {
+            const response = await options.onTablePreview(block.source_table_id, {
+              category_column: block.category_column, value_column: block.value_column,
+              aggregation: block.aggregation, sort_order: block.sort_order, chart_type: block.chart_type,
+            });
+            return response === null ? null : {block, data: response?.block || response || {}};
+          } catch (error) {
+            return {block, data: {}, error: error.message || '无法读取来源表格。'};
+          }
+        }));
+        if (request !== state.sourceRequest) return;
+        let changed = false;
+        updates.forEach(update => {
+          if (!update) return;
+          const {block, data, error} = update;
+          const index = state.blocks.findIndex(item => item.id === block.id);
+          if (index < 0 || JSON.stringify(state.blocks[index]) !== JSON.stringify(block)) return;
+          const next = linkedBlockData(block, data, error);
+          if (JSON.stringify(next) !== JSON.stringify(block)) { state.blocks[index] = next; changed = true; }
+        });
+        if (changed) { renderSaved(); notify(); }
+        if (state.sourceTableId && !currentIds.has(state.sourceTableId)) {
+          showSourceError('当前来源表格已从报告正文移除，请重新选择。');
+        } else if (state.sourceTableId) {
+          const table = state.tables.find(item => item.id === state.sourceTableId);
+          populateColumns(table.columns || [], table.numeric_columns || []);
+          await requestTablePreview();
+        }
+      } catch (error) {
+        if (request !== state.sourceRequest) return;
+        const message = error.message || '无法读取报告中的表格。';
+        let changed = false;
+        state.blocks = state.blocks.map(block => {
+          if (!block.source_table_id) return block;
+          const next = linkedBlockData(block, {}, message);
+          if (JSON.stringify(next) !== JSON.stringify(block)) changed = true;
+          return next;
+        });
+        if (changed) { renderSaved(); notify(); }
+        if (state.sourceTableId) showSourceError(message); else status.textContent = message;
+      }
+    }
+
+    async function loadBlock(block) {
+      state.request += 1; state.editingId = block.id; state.file = null; state.sourceName = block.source_name || '';
+      state.sourceTableId = block.source_table_id || ''; state.rows = block.source_error ? [] : clone(block.rows || []); state.columns = []; state.rowCount = block.row_count || 0; state.sourceError = block.source_error || ''; state.warnings = clone(block.warnings || []);
+      fileInput.value = '';
+      category.replaceChildren(); value.replaceChildren();
+      aggregate.disabled = !state.sourceTableId; sort.disabled = false; aggregate.value = block.aggregation || 'sum';
       sort.value = block.sort_order || 'value_desc'; chartType.value = block.chart_type || 'bar';
       title.value = block.title || ''; unit.value = block.unit || ''; description.value = block.description || '';
-      insert.textContent = '保存图表修改'; insert.disabled = false; cancel.hidden = false; status.textContent = '正在编辑已保存图表。';
-      renderChart(preview, block.rows || [], chartType.value, unit.value); renderRowsTable(block.rows || [], block);
+      insert.textContent = '保存图表修改'; insert.disabled = !!block.source_error || !state.rows.some(row => validValue(row) !== null); cancel.hidden = false;
+      renderChart(preview, state.rows, chartType.value, unit.value, state.sourceError || '暂无可绘制的有效数值。');
+      renderRowsTable(state.rows, block);
+      if (block.source_table_id) {
+        setTableChoices(state.tables, block.source_table_id);
+        const table = state.tables.find(item => item.id === block.source_table_id);
+        populateColumns(table?.columns || [], table?.numeric_columns || [], block.category_column, block.value_column);
+        await requestTablePreview();
+      } else {
+        tableSelect.value = '';
+        option(category, block.category_column || '', block.category_column || '分类');
+        option(value, block.value_column || '', block.value_column || '数值');
+        category.disabled = true; value.disabled = true;
+        status.textContent = block.source_error || '正在编辑已保存图表。';
+      }
       form.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
 
     async function requestPreview() {
-      if (!state.file) {
-        if (state.editingId) {
-          renderChart(preview, state.rows, chartType.value, unit.value);
-          renderRowsTable(state.rows, currentConfig());
-        }
-        return;
-      }
-      const file = state.file;
-      const request = ++state.request;
+      if (state.sourceTableId) { await requestTablePreview(); return; }
+      if (!state.file) return;
+      const file = state.file, request = ++state.request;
       insert.disabled = true; status.textContent = '正在计算汇总…';
       try {
         const result = await options.onPreview(file, currentConfig());
@@ -231,77 +408,77 @@
         if (result.columns) populateColumns(result.columns, result.numeric_columns || result.numericColumns || numericColumnsFromSample(result.preview, result.columns));
         state.rowCount = result.row_count || 0;
         const block = result.block || {};
+        if (block.source_error) { showSourceError(block.source_error); return; }
+        state.sourceError = ''; state.warnings = clone(block.warnings || result.warnings || []);
         state.rows = clone(block.rows || result.rows || result.data || []);
-        renderChart(preview, state.rows, chartType.value, unit.value);
+        renderChart(preview, state.rows, chartType.value, unit.value, '所选数值列没有可绘制的有效数值。');
         renderRowsTable(state.rows, currentConfig());
-        status.textContent = state.rows.length ? `已读取 ${state.rowCount} 行，汇总为 ${state.rows.length} 个分类。` : `已读取 ${state.rowCount} 行，请检查所选列。`;
-        insert.disabled = state.rows.length === 0;
+        const drawable = state.rows.some(row => validValue(row) !== null);
+        status.textContent = drawable ? `已读取 ${state.rowCount} 行，汇总为 ${state.rows.length} 个分类。${state.warnings.join(' ')}` : `已读取 ${state.rowCount} 行，但所选数值列没有可绘制的有效数值。`;
+        insert.disabled = !drawable;
       } catch (error) {
         if (request !== state.request) return;
-        status.textContent = error.message || '无法读取 CSV。'; insert.disabled = true;
+        showSourceError(error.message || '无法读取 CSV。');
       }
     }
 
-    function populateColumns(columns, numericColumns) {
-      const currentCategory = category.value, currentValue = value.value;
-      state.columns = columns.slice(); state.numericColumns = numericColumns.slice();
-      category.replaceChildren(); value.replaceChildren();
-      columns.forEach(column => option(category, column, column));
-      const candidates = numericColumns.length ? numericColumns : columns;
-      candidates.forEach(column => option(value, column, column));
-      category.disabled = false; value.disabled = false;
-      if (columns.includes(currentCategory)) category.value = currentCategory;
-      else category.value = columns[0] || '';
-      if (candidates.includes(currentValue)) value.value = currentValue;
-      else value.value = candidates.find(column => column !== category.value) || candidates[0] || '';
-    }
-
-    function numericColumnsFromSample(sample, columns) {
-      if (!Array.isArray(sample) || !sample.length) return [];
-      return columns.filter(column => sample.some(row => row?.[column] !== '' && row?.[column] != null) &&
-        sample.filter(row => row?.[column] !== '' && row?.[column] != null).every(row => Number.isFinite(Number(row[column]))));
-    }
+    tableSelect.addEventListener('change', () => {
+      state.request += 1; state.file = null; fileInput.value = ''; state.editingId = null;
+      state.sourceTableId = tableSelect.value; state.sourceError = ''; state.rows = []; state.rowCount = 0; state.warnings = [];
+      const table = state.tables.find(item => item.id === state.sourceTableId);
+      aggregate.disabled = false; sort.disabled = false; aggregate.value = 'sum'; sort.value = 'source';
+      title.value = table?.label || '数据图表'; unit.value = ''; description.value = '';
+      if (!table) { resetForm(); return; }
+      state.sourceName = table.label || '报告表格';
+      insert.textContent = '插入当前报告'; insert.disabled = true; cancel.hidden = true;
+      populateColumns(table.columns || [], table.numeric_columns || [], '', '');
+      renderChart(preview, [], chartType.value, unit.value, '请选择分类列和数值列。'); renderRowsTable([], {});
+      requestPreview();
+    });
+    refresh.addEventListener('click', () => refreshSources());
 
     fileInput.addEventListener('change', async () => {
       const file = fileInput.files?.[0]; if (!file) return;
-      state.request += 1; state.rows = [];
+      const request = ++state.request;
+      state.sourceTableId = ''; tableSelect.value = ''; state.rows = []; state.rowCount = 0; state.sourceError = ''; state.warnings = [];
       state.file = file; state.sourceName = file.name; state.editingId = null;
       title.value = file.name.replace(/\.csv$/i, ''); unit.value = ''; description.value = '';
       insert.textContent = '插入当前报告'; insert.disabled = true; cancel.hidden = true;
       aggregate.disabled = false; sort.disabled = false;
       category.disabled = true; value.disabled = true; category.replaceChildren(); value.replaceChildren();
+      renderChart(preview, [], chartType.value, unit.value, '正在读取 CSV…'); renderRowsTable([], {});
       try {
         const result = await options.onPreview(file, null);
-        if (state.file !== file) return;
+        if (state.file !== file || request !== state.request) return;
         state.rowCount = result.row_count || 0;
-        populateColumns(result.columns || [], result.numeric_columns || result.numericColumns || numericColumnsFromSample(result.preview, result.columns || []));
+        populateColumns(result.columns || [], result.numeric_columns || result.numericColumns || numericColumnsFromSample(result.preview, result.columns || []), '', '');
         status.textContent = `已读取 ${state.rowCount} 行、${result.columns?.length || 0} 列，请设置分类和数值。`;
         await requestPreview();
-      } catch (error) { status.textContent = error.message || '无法读取 CSV。'; }
+      } catch (error) { if (state.file === file && request === state.request) showSourceError(error.message || '无法读取 CSV。'); }
     });
     [category, value, aggregate, sort].forEach(control => control.addEventListener('change', () => {
-      if (state.file) requestPreview();
+      if (state.file || state.sourceTableId) requestPreview();
       else if (state.editingId) {
         state.rows = sortedRows(state.rows, sort.value);
         renderChart(preview, state.rows, chartType.value, unit.value); renderRowsTable(state.rows, currentConfig());
       }
     }));
     chartType.addEventListener('change', () => {
-      if (state.file) requestPreview();
-      else { renderChart(preview, state.rows, chartType.value, unit.value); }
+      if (state.file || state.sourceTableId) requestPreview();
+      else renderChart(preview, state.rows, chartType.value, unit.value);
     });
-    [title, unit, description].forEach(control => control.addEventListener('input', () => renderChart(preview, state.rows, chartType.value, unit.value)));
+    [title, unit, description].forEach(control => control.addEventListener('input', () => renderChart(preview, state.rows, chartType.value, unit.value, state.sourceError || '暂无可绘制的有效数值。')));
     insert.addEventListener('click', () => {
-      if (!state.rows.length) return;
-      const block = blockPayload(state.rows);
-      const index = state.blocks.findIndex(item => item.id === state.editingId);
+      if (insert.disabled || !state.rows.some(row => validValue(row) !== null)) return;
+      const block = blockPayload(state.rows), index = state.blocks.findIndex(item => item.id === state.editingId);
       if (index >= 0) state.blocks[index] = block; else state.blocks.push(block);
       const message = index >= 0 ? '图表修改已更新，保存报告后生效。' : '图表已插入当前报告，请保存报告以保留修改。';
       notify(); renderSaved(); resetForm(); status.textContent = message;
     });
     cancel.addEventListener('click', resetForm);
-    renderChart(preview, [], 'bar', ''); renderRowsTable([], {}); renderSaved();
-    return { getBlocks: () => clone(state.blocks), setBlocks: blocks => { state.blocks = clone(blocks); renderSaved(); }, reset: resetForm };
+    resetForm(); renderSaved();
+    refreshSources();
+    return { getBlocks: () => clone(state.blocks), setBlocks: blocks => { state.sourceRequest += 1; state.request += 1; state.blocks = clone(blocks); renderSaved(); refreshSources(); }, reset: resetForm, refreshSources, invalidateSources };
   }
 
   global.ReportChartBlocks = { mount };

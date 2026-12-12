@@ -18,7 +18,8 @@ const citationsClear = {
 };
 
 async function harness({ missingElements = [] } = {}) {
-  const elements = new Map(), pending = [], requests = [], downloads = [], prints = [], streams = [], timers = [];
+  const elements = new Map(), pending = [], requests = [], downloads = [], prints = [], streams = [], timers = [], chartTimers = [];
+  let chartOptions, chartInvalidations = 0, chartRefreshes = 0;
   const missing = new Set(missingElements);
   const checkedTemplates = ['study', 'comparison', 'overview'];
   let automaticHistory = true, uuid = 0, confirmResult = true;
@@ -64,7 +65,20 @@ async function harness({ missingElements = [] } = {}) {
   }
   const response = body => ({ ok: true, json: async () => body, blob: async () => body });
   const context = {
-    TextEncoder, URLSearchParams, Date, setTimeout: (callback, delay) => delay === 700 ? timers.push(callback) : callback(),
+    TextEncoder, URLSearchParams, Date,
+    setTimeout: (callback, delay) => {
+      if (delay === 700 || delay === 350) {
+        (delay === 700 ? timers : chartTimers).push(callback);
+        return callback;
+      }
+      callback();
+    },
+    clearTimeout: callback => {
+      for (const queue of [timers, chartTimers]) {
+        const index = queue.indexOf(callback);
+        if (index >= 0) queue.splice(index, 1);
+      }
+    },
     URL: class extends URL {
       static createObjectURL() { return 'blob:test-report'; }
       static revokeObjectURL() {}
@@ -80,7 +94,10 @@ async function harness({ missingElements = [] } = {}) {
       location: { href: 'http://localhost/' },
       open: (...args) => prints.push(args),
       confirm: () => confirmResult,
-      ReportChartBlocks: { mount: () => ({ reset() {}, setBlocks() {} }) },
+      ReportChartBlocks: { mount: (_root, options) => {
+        chartOptions = options;
+        return { reset() {}, setBlocks() {}, invalidateSources() { chartInvalidations++; }, refreshSources() { chartRefreshes++; } };
+      } },
     },
     EventSource: class {
       constructor(url) { this.url = url; this.listeners = {}; streams.push(this); }
@@ -104,7 +121,8 @@ async function harness({ missingElements = [] } = {}) {
     assert.notEqual(index, -1, `Expected an outstanding request for ${url}`);
     return pending.splice(index, 1)[0];
   }
-  return { el, requests, downloads, prints, streams, pending, timers, checkedTemplates,
+  return { el, requests, downloads, prints, streams, pending, timers, chartTimers, checkedTemplates,
+    chartOptions, chartInvalidations: () => chartInvalidations, chartRefreshes: () => chartRefreshes,
     run: code => vm.runInContext(code, context),
     historyManual: () => { automaticHistory = false; },
     setConfirm: value => { confirmResult = value; },
@@ -114,6 +132,56 @@ async function harness({ missingElements = [] } = {}) {
     response,
   };
 }
+
+test('报告表格检查只为当前正文应用最新来源 ID', async () => {
+  const h = await harness(), selecting = h.run("selectJob('A')");
+  const markdown = '# 经营月报\n\n| 区域 | 销售额 |\n| --- | --- |\n| 华东 | 12 |';
+  h.respond('/api/jobs/A', {...report('A'), markdown}); await selecting;
+  const editor = h.el('report-markdown-editor');
+  editor.setSelectionRange(markdown.length, markdown.length);
+  const older = h.chartOptions.onTables(), olderRequest = h.take('/api/jobs/A/chart-tables');
+  const latest = h.chartOptions.onTables(), latestRequest = h.take('/api/jobs/A/chart-tables');
+  assert.deepEqual(JSON.parse(latestRequest.options.body), {markdown});
+  const stamped = markdown.replace('| 区域', '<!-- report-table:stable -->\n| 区域');
+  latestRequest.resolve(h.response({markdown: stamped, tables: [{id: 'stable'}]}));
+  assert.equal((await latest).tables[0].id, 'stable');
+  assert.equal(editor.value, stamped);
+  assert.equal(editor.selectionStart, stamped.length);
+  assert.equal(h.el('report-editor-status').textContent, '有未保存编辑');
+  olderRequest.resolve(h.response({markdown: '过期正文', tables: []}));
+  assert.equal(await older, null);
+  assert.equal(editor.value, stamped);
+});
+
+test('正文变化和报告切换会作废表格预览及旧错误', async () => {
+  const h = await harness(), selecting = h.run("selectJob('A')");
+  h.respond('/api/jobs/A', {...report('A'), markdown: '原始表格'}); await selecting;
+  const preview = h.chartOptions.onTablePreview('table-a', {value_column: '订单量', chart_type: 'line'});
+  const request = h.take('/api/jobs/A/chart-tables/preview');
+  assert.equal(JSON.parse(request.options.body).source_table_id, 'table-a');
+  const staleTables = h.chartOptions.onTables(), staleRequest = h.take('/api/jobs/A/chart-tables');
+  const invalidations = h.chartInvalidations();
+  h.el('report-markdown-editor').value = '更新后的表格';
+  h.el('report-markdown-editor').oninput();
+  assert.equal(h.chartInvalidations(), invalidations + 1);
+  request.resolve(h.response({block: {rows: [{category: '华东', value: 0}]}}));
+  staleRequest.reject(new Error('过期检查错误'));
+  assert.equal(await preview, null);
+  assert.equal(await staleTables, null);
+  h.chartTimers.shift()();
+  assert.equal(h.chartRefreshes(), 1);
+
+  const lateError = h.chartOptions.onTablePreview('table-a', {});
+  const lateRequest = h.take('/api/jobs/A/chart-tables/preview');
+  const switching = h.run("selectJob('B')");
+  h.respond('/api/jobs/B', {...report('B'), markdown: '另一份报告'}); await switching;
+  lateRequest.reject(new Error('过期预览错误'));
+  assert.equal(await lateError, null);
+  assert.equal(h.el('report-markdown-editor').value, '另一份报告');
+  const currentError = h.chartOptions.onTablePreview('table-b', {});
+  h.reject('/api/jobs/B/chart-tables/preview', new Error('当前来源不存在'));
+  await assert.rejects(currentError, /当前来源不存在/);
+});
 
 test('report cover and footer edits enable a report-specific save', async () => {
   const h = await harness(), selecting = h.run("selectJob('A')");

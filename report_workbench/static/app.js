@@ -8,6 +8,7 @@ let chapterReorderReportId = null, chapterReorderSections = [], chapterReorderUn
 let chapterReorderRequest = 0, chapterReorderTimer = null, chapterReorderLoadedMarkdown = null;
 let chapterReorderPendingSave = null, chapterReorderStructure = null, chapterReorderBusy = false;
 let reportChartBlocks = [], reportChartBlockEditor = null, reportSectionChecklists = [];
+let reportChartSourceRevision = 0, reportChartSourceRequest = 0, reportChartSourceMarkdown = null, reportChartSourceTimer = null;
 let reportVersionsReportId = null, reportVersions = [], reportVersionsRequest = 0, reportCompareRequest = 0;
 let reportVersionDetails = new Map(), reportVersionSectionsRequest = 0;
 let reviewCommentsReportId = null, reviewComments = [], reviewCommentsProgress = {}, reviewCommentRequest = 0;
@@ -422,9 +423,26 @@ async function saveReportBrandKit() {
     if (owner === workspace && activeId === id) $('report-brand-kit-status').textContent = error.message;
   }
 }
+function resetReportChartSources(markdown = $('report-markdown-editor').value) {
+  clearTimeout(reportChartSourceTimer);
+  reportChartSourceTimer = null;
+  reportChartSourceRevision++;
+  reportChartSourceRequest++;
+  reportChartSourceMarkdown = markdown;
+  reportChartBlockEditor?.invalidateSources();
+}
 function refreshReportEditorDirty() {
   if (!activeJob || activeJob.id !== activeId) return;
-  reportEditorDirty = $('report-markdown-editor').value !== (activeJob.markdown || '') ||
+  const markdown = $('report-markdown-editor').value;
+  if (markdown !== reportChartSourceMarkdown) {
+    resetReportChartSources(markdown);
+    const revision = reportChartSourceRevision;
+    reportChartSourceTimer = setTimeout(() => {
+      reportChartSourceTimer = null;
+      if (revision === reportChartSourceRevision) reportChartBlockEditor?.refreshSources();
+    }, 350);
+  }
+  reportEditorDirty = markdown !== (activeJob.markdown || '') ||
     JSON.stringify(reportChartBlocks) !== JSON.stringify(activeJob.chart_blocks || []) ||
     JSON.stringify(reportSectionChecklists) !== JSON.stringify(activeJob.section_checklists || []);
   $('report-editor-status').textContent = reportEditorDirty ? '有未保存编辑' : '';
@@ -929,6 +947,55 @@ function addReportChecklistItem() {
 }
 reportChartBlockEditor = window.ReportChartBlocks.mount($('report-chart-block-editor'), {
   blocks: [],
+  onTables: async () => {
+    const reportId = activeId, owner = workspace, editor = $('report-markdown-editor');
+    if (!reportId || activeJob?.id !== reportId || activeJob.status !== 'completed') return null;
+    const markdown = editor.value, revision = reportChartSourceRevision, request = ++reportChartSourceRequest;
+    const current = () => owner === workspace && activeId === reportId && activeJob?.id === reportId &&
+      revision === reportChartSourceRevision && request === reportChartSourceRequest && editor.value === markdown;
+    try {
+      const result = await (await api(`/api/jobs/${encodeURIComponent(reportId)}/chart-tables`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({markdown}),
+      })).json();
+      if (!current()) return null;
+      if (typeof result.markdown === 'string' && result.markdown !== markdown) {
+        const next = result.markdown, start = editor.selectionStart, end = editor.selectionEnd;
+        let prefix = 0, suffix = 0;
+        while (prefix < markdown.length && prefix < next.length && markdown[prefix] === next[prefix]) prefix++;
+        while (suffix < markdown.length - prefix && suffix < next.length - prefix && markdown[markdown.length - suffix - 1] === next[next.length - suffix - 1]) suffix++;
+        const moveSelection = position => position <= prefix ? position :
+          position >= markdown.length - suffix ? position + next.length - markdown.length : Math.min(position, next.length);
+        editor.value = next;
+        if (Number.isInteger(start) && Number.isInteger(end)) editor.setSelectionRange(moveSelection(start), moveSelection(end));
+        reportChartSourceMarkdown = next;
+        reportChartSourceRevision++;
+        refreshReportEditorDirty();
+        refreshReportChecklistSections();
+        refreshReviewCommentAnchors();
+      }
+      return result;
+    } catch (error) {
+      if (!current()) return null;
+      throw error;
+    }
+  },
+  onTablePreview: async (sourceTableId, config) => {
+    const reportId = activeId, owner = workspace, markdown = $('report-markdown-editor').value;
+    if (!reportId || activeJob?.id !== reportId || activeJob.status !== 'completed') return null;
+    const revision = reportChartSourceRevision;
+    const current = () => owner === workspace && activeId === reportId && activeJob?.id === reportId &&
+      revision === reportChartSourceRevision && $('report-markdown-editor').value === markdown;
+    try {
+      const result = await (await api(`/api/jobs/${encodeURIComponent(reportId)}/chart-tables/preview`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({...config, markdown, source_table_id: sourceTableId}),
+      })).json();
+      return current() ? result : null;
+    } catch (error) {
+      if (!current()) return null;
+      throw error;
+    }
+  },
   onPreview: async (file, config) => {
     const form = new FormData();
     form.append('file', file);
@@ -1801,6 +1868,7 @@ async function editNewerReportVersion() {
     $('report-markdown-editor').value = version.markdown || '';
     reportChartBlocks = Array.isArray(version.chart_blocks) ? version.chart_blocks : [];
     reportSectionChecklists = Array.isArray(version.section_checklists) ? version.section_checklists : [];
+    resetReportChartSources();
     reportChartBlockEditor.setBlocks(reportChartBlocks);
     refreshReportChecklistSections();
     renderReportChecklists();
@@ -1930,6 +1998,7 @@ function renderJob(job) {
     $('report-markdown-editor').value = job.markdown;
     reportChartBlocks = job.chart_blocks || [];
     reportSectionChecklists = Array.isArray(job.section_checklists) ? job.section_checklists : [];
+    resetReportChartSources();
     reportChartBlockEditor.setBlocks(reportChartBlocks);
   }
   refreshReportChecklistSections();
@@ -2554,6 +2623,7 @@ function watchJob(id) {
 }
 async function selectJob(id) {
   if (activeJob?.id === activeId && (reportEditorDirty || reportBrandDirty || reportBrandSelectionDirty) && !window.confirm('报告有未保存的内容或封面页脚编辑，切换报告将丢弃这些更改。仍要切换吗？')) return;
+  resetReportChartSources();
   printLayoutRequestVersion++;
   if ($('print-layout-dialog').open) $('print-layout-dialog').close();
   reportEditorDirty = false;
@@ -3007,6 +3077,7 @@ $('include-toc').onchange = () => {
   $('preview').src = `/api/jobs/${encodeURIComponent(activeId)}/preview?workspace=${encodeURIComponent(workspace)}${includeTocQuery('&')}&revision=${Date.now()}`;
 };
 function resetEditor() {
+  resetReportChartSources();
   printLayoutRequestVersion++;
   if ($('print-layout-dialog').open) $('print-layout-dialog').close();
   clearCitationCheck();

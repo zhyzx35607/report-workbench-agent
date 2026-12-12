@@ -2,7 +2,6 @@
 """通过已启动的本地应用验证 CSV 图表从上传、保存到导出的完整流程。"""
 from __future__ import annotations
 
-import argparse
 from io import BytesIO
 import os
 import socket
@@ -17,8 +16,12 @@ from uuid import uuid4
 import httpx
 from pptx import Presentation
 
-
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from report_workbench_agent.cli_i18n import ChineseArgumentParser
+
+
 CSV_PATH = ROOT / "examples" / "report-chart-blocks" / "synthetic-sales.csv"
 
 
@@ -70,7 +73,10 @@ def free_port() -> int:
 
 
 def start_server(data_dir: Path, port: int) -> subprocess.Popen:
-    environment = os.environ.copy()
+    environment = {
+        key: value for key, value in os.environ.items()
+        if not key.startswith("REPORT_MODEL_")
+    }
     environment["REPORT_DATA_DIR"] = str(data_dir)
     return subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "report_workbench.app:app", "--host", "127.0.0.1",
@@ -118,7 +124,7 @@ def upload_chart(client: httpx.Client, content: bytes, **settings) -> dict:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="启动本地报告应用，验证 CSV 图表上传、保存、重开与导出。")
+    parser = ChineseArgumentParser(description="启动本地报告应用，验证 CSV 图表上传、保存、重开与导出。")
     parser.parse_args()
     csv_content = CSV_PATH.read_bytes()
     port = free_port()
