@@ -10,7 +10,6 @@ from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 
 from report_workbench.app import create_app
-from report_workbench_agent.chart_blocks import strip_report_table_ids
 
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "weekly-sales.csv"
@@ -175,7 +174,7 @@ def test_team_brand_kit_can_be_saved_applied_edited_and_exported(tmp_path):
         assert "团队补充的报告结论。" in slide_text
 
         reopened = client.get(f"/api/jobs/{report_id}", headers=workspace).json()
-        assert strip_report_table_ids(reopened["markdown"]) == edited_markdown
+        assert reopened["markdown"] == edited_markdown
         assert reopened["brand_kit"]["footer_text"] == report_style["footer_text"]
 
         batch_response = client.post("/api/batches", headers=workspace, json={

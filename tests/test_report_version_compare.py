@@ -8,7 +8,6 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from report_workbench.app import create_app
-from report_workbench_agent.chart_blocks import strip_report_table_ids
 
 
 def png(color):
@@ -96,7 +95,7 @@ def test_three_saved_report_versions_compare_and_export_offline(tmp_path):
         assert "<table>" in exported.text and "changed-cell" in exported.text
         current_after = client.get(f"/api/jobs/{report_id}", headers=workspace).json()
         assert current_after == current_before
-        assert strip_report_table_ids(current_after["markdown"]) == third
+        assert current_after["markdown"] == third
         assert client.get(f"/api/jobs/{report_id}/versions", headers=workspace).json()["versions"] == versions
         for endpoint in ("versions", "compare", "versions/export.html"):
             response = client.get(f"/api/jobs/{report_id}/{endpoint}",

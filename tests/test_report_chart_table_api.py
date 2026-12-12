@@ -98,6 +98,28 @@ def test_real_report_table_chart_preview_links_persist_and_refresh_for_export(tm
         persisted = client.get(f"/api/jobs/{report_id}", headers=headers).json()
         assert persisted["chart_blocks"][0]["source_table_id"] == source_id
         assert persisted["chart_blocks"][0]["rows"][0]["value"] == "160"
+        table_marker = f"<!-- report-table:{source_id} -->"
+        assert table_marker in persisted["markdown"]
+
+        markdown_export = client.get(f"/api/jobs/{report_id}/export/md", headers=headers)
+        assert markdown_export.status_code == 200, markdown_export.text
+        assert table_marker not in markdown_export.text
+        assert "| 华东 | 160 | 80 |" in markdown_export.text
+
+        after_export = client.get(f"/api/jobs/{report_id}", headers=headers).json()
+        assert after_export["chart_blocks"][0]["source_table_id"] == source_id
+        assert table_marker in after_export["markdown"]
+
+        removed = client.patch(
+            f"/api/jobs/{report_id}", headers=headers,
+            json={"title": "北区月度经营报告", "markdown": persisted["markdown"],
+                  "chart_blocks": []},
+        )
+        assert removed.status_code == 200, removed.text
+        expected_markdown = REPORT.replace("华东 | 120", "华东 | 160")
+        assert removed.json()["markdown"] == expected_markdown
+        assert table_marker not in removed.json()["markdown"]
+        assert removed.json()["chart_blocks"] == []
 
 
 def test_report_table_chart_preview_rejects_empty_or_removed_sources_in_chinese(tmp_path):
