@@ -93,11 +93,26 @@ def test_three_saved_report_versions_compare_and_export_offline(tmp_path):
             assert "data:image/png;base64," + base64.b64encode(png(color)).decode("ascii") in exported.text
         assert "15" in exported.text and "12" in exported.text
         assert "<table>" in exported.text and "changed-cell" in exported.text
+        markdown_export = client.get(f"/api/jobs/{report_id}/versions/export.md", headers=workspace, params={
+            "left": by_name["数据修订"], "right": by_name["复核完成"], "changes_only": "true",
+        })
+        assert markdown_export.status_code == 200
+        assert markdown_export.headers["content-type"] == "text/markdown; charset=utf-8"
+        summary = markdown_export.content.decode("utf-8")
+        assert summary == markdown_export.text
+        assert "较早版本：`数据修订`" in summary
+        assert "较新版本：`复核完成`" in summary
+        assert "保存时间：" in summary
+        assert "持续" in summary and "快速" in summary
+        assert "旧值：`12`" in summary and "新值：`15`" in summary
+        assert markdown_export.headers["content-disposition"] == (
+            f'attachment; filename="report-change-summary-{report_id[:8]}.md"'
+        )
         current_after = client.get(f"/api/jobs/{report_id}", headers=workspace).json()
         assert current_after == current_before
         assert current_after["markdown"] == third
         assert client.get(f"/api/jobs/{report_id}/versions", headers=workspace).json()["versions"] == versions
-        for endpoint in ("versions", "compare", "versions/export.html"):
+        for endpoint in ("versions", "compare", "versions/export.html", "versions/export.md"):
             response = client.get(f"/api/jobs/{report_id}/{endpoint}",
                                   headers={"X-Workspace-Id": str(uuid4())},
                                   params={"left": by_name["数据修订"], "right": by_name["复核完成"]})

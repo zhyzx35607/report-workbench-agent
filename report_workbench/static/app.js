@@ -1614,8 +1614,10 @@ function updateReportVersionControls() {
   const ready = reportVersions.length >= 2 && left && right && left !== right;
   $('report-version-compare-button').disabled = !ready;
   $('report-version-compare-section-button').disabled = !ready || !$('report-version-section').value;
+  $('report-version-editor').disabled = !ready;
   $('report-version-edit-newer').disabled = !ready;
   $('report-version-export').disabled = !ready;
+  $('report-version-export-md').disabled = !ready;
 }
 function setReportVersionOptions(versions) {
   reportVersions = versions;
@@ -1664,6 +1666,7 @@ async function loadReportVersions(reportId, force = false) {
   $('report-version-right').disabled = true;
   $('report-version-compare-button').disabled = true;
   $('report-version-export').disabled = true;
+  $('report-version-export-md').disabled = true;
   try {
     const data = await (await api(`/api/jobs/${encodeURIComponent(reportId)}/versions`)).json();
     if (request !== reportVersionsRequest || owner !== workspace || activeId !== reportId) return;
@@ -1963,6 +1966,24 @@ async function downloadReportVersionChanges() {
     if (owner === workspace && activeId === reportId) $('report-version-status').textContent = error.message;
   }
 }
+async function downloadReportVersionSummary() {
+  if (!activeJob || activeJob.id !== activeId || activeJob.status !== 'completed') return;
+  const reportId = activeId, owner = workspace;
+  const pair = normalizeReportVersionPair();
+  if (!pair) return;
+  const query = new URLSearchParams({left: pair.left, right: pair.right, changes_only: String($('report-version-changes-only').checked)});
+  try {
+    const blob = await (await api(`/api/jobs/${encodeURIComponent(reportId)}/versions/export.md?${query}`)).blob();
+    if (owner !== workspace || activeId !== reportId) return;
+    const url = URL.createObjectURL(blob), link = document.createElement('a');
+    link.href = url;
+    link.download = `报告改动摘要-${reportId.slice(0, 8)}.md`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) {
+    if (owner === workspace && activeId === reportId) $('report-version-status').textContent = error.message;
+  }
+}
 async function compareSelectedReportSection() {
   if (!activeJob || activeJob.id !== activeId || activeJob.status !== 'completed') return;
   const pair = normalizeReportVersionPair();
@@ -1991,6 +2012,14 @@ async function compareSelectedReportSection() {
   } finally {
     if (request === reportCompareRequest && owner === workspace && activeId === reportId) updateReportVersionControls();
   }
+}
+function returnToReportEditor() {
+  if (!activeJob || activeJob.id !== activeId || activeJob.status !== 'completed') return;
+  const editor = $('report-editor');
+  editor.hidden = false;
+  editor.open = true;
+  editor.scrollIntoView({behavior: 'smooth', block: 'start'});
+  $('report-markdown-editor').focus({preventScroll: true});
 }
 async function editNewerReportVersion() {
   if (!activeJob || activeJob.id !== activeId || activeJob.status !== 'completed') return;
@@ -5261,8 +5290,10 @@ $('report-version-changes-only').onchange = () => {
 };
 $('report-version-compare-button').onclick = compareReportVersions;
 $('report-version-compare-section-button').onclick = compareSelectedReportSection;
+$('report-version-editor').onclick = returnToReportEditor;
 $('report-version-edit-newer').onclick = editNewerReportVersion;
 $('report-version-export').onclick = downloadReportVersionChanges;
+$('report-version-export-md').onclick = downloadReportVersionSummary;
 $('report-image-file').onchange = async event => {
   const file = event.target.files?.[0];
   if (!file || !activeJob || activeJob.id !== activeId || activeJob.status !== 'completed') return;
