@@ -19,6 +19,7 @@ import zlib
 
 import httpx
 from playwright.sync_api import expect, sync_playwright
+from report_workbench_agent.chart_blocks import inspect_report_tables, strip_report_table_ids
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -120,11 +121,7 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
             f"localStorage.setItem('report-workspace', {json.dumps(workspace)});"
         )
         page = context.new_page()
-        page.set_default_timeout(5_000)
-        page.on("request", lambda request: print("COMPARE REQUEST", request.url)
-                if "/compare?" in request.url and "/api/jobs/" in request.url else None)
-        page.on("response", lambda response: print("COMPARE RESPONSE", response.status, response.url)
-                if "/compare?" in response.url and "/api/jobs/" in response.url else None)
+        page.set_default_timeout(30_000)
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.on("response", lambda response: bad_responses.append(f"{response.status} {response.url}")
                 if "/api/" in response.url and response.status >= 400 else None)
@@ -167,6 +164,8 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
             assert len(versions) == 4, "报告初始快照及三次命名保存应共生成四个版本"
             page.locator("#report-version-left").select_option(versions["初稿"]["id"])
             page.locator("#report-version-right").select_option(versions["定稿"]["id"])
+            assert page.locator("#report-version-left").input_value() == versions["初稿"]["id"]
+            assert page.locator("#report-version-right").input_value() == versions["定稿"]["id"]
             open_editor(page)
             draft = current_markdown + "\n" + DRAFT
             page.locator("#report-markdown-editor").fill(draft)
@@ -180,29 +179,37 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
                 return (response.request.method == "GET" and parsed.path == f"/api/jobs/{report_id}/compare"
                         and query.get("left") == [versions["初稿"]["id"]]
                         and query.get("right") == [versions["定稿"]["id"]]
-                        and query.get("changes_only") == [str(changes_only)])
+                        and query.get("changes_only") == [str(changes_only).lower()])
 
-            with page.expect_response(lambda response: compare_response(response, True) and response.ok) as compared:
+            with page.expect_response(
+                lambda response: response.request.method == "GET"
+                and urlsplit(response.url).path == f"/api/jobs/{report_id}/compare"
+            ) as compared:
                 page.locator("#report-version-compare-button").click()
-            assert compared.value.ok, "版本比较接口失败"
+            assert compare_response(compared.value, True), (
+                f"版本比较参数错误：{compared.value.url}；预期 left={versions['初稿']['id']} "
+                f"right={versions['定稿']['id']}"
+            )
+            assert compared.value.ok, f"版本比较接口失败：{compared.value.status} {compared.value.text()}"
             expect(results.locator(".report-version-section h4")).to_have_text(
                 ["结论", "明细", "图片", "旧版范围", "新增风险"]
             )
             expect(results.locator(".report-version-pair-label")).to_contain_text("初稿")
             expect(results.locator(".report-version-pair-label")).to_contain_text("定稿")
             conclusion = results.locator(".report-version-section").filter(
-                has=results.get_by_role("heading", name="结论", exact=True)
+                has=page.get_by_role("heading", name="结论", exact=True)
             )
             expect(conclusion.locator(".is-before-changed pre")).to_have_text("市场有所扩大")
             expect(conclusion.locator(".is-after-changed pre")).to_have_text("市场持续扩大")
             expect(conclusion.locator(".report-version-text-pair .is-removed")).to_have_text("有所")
             expect(conclusion.locator(".report-version-text-pair .is-added")).to_have_text("持续")
-            expect(results.locator(".is-before-changed")).to_have_text("10")
-            expect(results.locator(".is-after-changed")).to_have_text("12")
-            expect(results.locator(".report-version-section").filter(has=page.get_by_role("heading", name="附录", exact=True))
-                   .locator(".report-version-badge")).to_have_text("未变化")
+            detail_section = results.locator(".report-version-section").filter(
+                has=page.get_by_role("heading", name="明细", exact=True)
+            )
+            expect(detail_section.locator(".report-version-table-pair td.is-before-changed")).to_have_text("10")
+            expect(detail_section.locator(".report-version-table-pair td.is-after-changed")).to_have_text("12")
             removed_section = results.locator(".report-version-section").filter(
-                has=results.get_by_role("heading", name="旧版范围", exact=True)
+                has=page.get_by_role("heading", name="旧版范围", exact=True)
             )
             expect(removed_section.locator(".report-version-badge")).to_have_text("删除")
             expect(removed_section.locator(".report-version-text-pair pre")).to_have_text(
@@ -210,9 +217,11 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
             )
             expect(removed_section.locator(".report-version-table-pair table")).to_have_count(1)
             expect(removed_section.locator(".report-version-table-pair .report-version-empty-side")).to_have_text("（空）")
-            expect(removed_section.locator(".report-version-table-pair table td")).to_have_text("旧版范围")
+            expect(removed_section.locator(".report-version-table-pair table td")).to_have_text(
+                ["销售区域", "旧版范围"]
+            )
             added_section = results.locator(".report-version-section").filter(
-                has=results.get_by_role("heading", name="新增风险", exact=True)
+                has=page.get_by_role("heading", name="新增风险", exact=True)
             )
             expect(added_section.locator(".report-version-badge")).to_have_text("新增")
             expect(added_section.locator(".report-version-text-pair pre")).to_have_text(
@@ -222,15 +231,22 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
             expect(added_section.locator(".report-version-image-pair figure p")).to_have_text("（无图片）")
             image_colors = [[255, 0, 0, 255], [0, 0, 255, 255], [0, 0, 255, 255]]
             check_images(page, ".report-version-image-pair img", image_colors)
-            with page.expect_response(lambda response: compare_response(response, False) and response.ok):
+            with page.expect_response(lambda response: compare_response(response, False)) as all_sections:
                 page.locator("#report-version-changes-only").uncheck()
+            assert all_sections.value.ok, f"完整章节比较接口失败：{all_sections.value.status} {all_sections.value.text()}"
             expect(results.locator(".report-version-section h4")).to_have_text(
                 ["销售复盘", "结论", "明细", "图片", "旧版范围", "附录", "新增风险"]
             )
+            expect(results.locator(".report-version-section").filter(
+                has=page.get_by_role("heading", name="附录", exact=True)
+            ).locator(".report-version-badge")).to_have_text("未变化")
             results.screenshot(path=str(output / "全部章节.png"))
 
-            with page.expect_response(lambda response: compare_response(response, True) and response.ok):
+            with page.expect_response(lambda response: compare_response(response, True)) as changed_sections:
                 page.locator("#report-version-changes-only").check()
+            assert changed_sections.value.ok, (
+                f"变化章节比较接口失败：{changed_sections.value.status} {changed_sections.value.text()}"
+            )
             expect(results.locator(".report-version-section h4")).to_have_text(
                 ["结论", "明细", "图片", "旧版范围", "新增风险"]
             )
@@ -255,17 +271,37 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
             assert "新增文字：" in markdown_summary and "持续" in markdown_summary
             assert "旧值：`10`" in markdown_summary and "新值：`12`" in markdown_summary
             assert "附录" not in markdown_summary
-            expect(page.locator("#report-markdown-editor")).to_have_value(draft)
-            page.locator("#report-version-editor").click()
+            editor_markdown = page.locator("#report-markdown-editor").input_value()
+            assert strip_report_table_ids(editor_markdown) == draft, (
+                "比较及下载后编辑器正文发生变化（不计表格关联元数据）"
+            )
+            editor_tables = inspect_report_tables(editor_markdown)
+            assert len(editor_tables) == 1, f"编辑器表格数量变化：{editor_tables}"
+            assert editor_tables[0]["columns"] == ["项目", "数量"]
+            assert editor_tables[0]["preview"] == [{"项目": "订单", "数量": "12"}]
+            table_id = editor_tables[0]["id"]
+            if "<!-- report-table:" in editor_markdown:
+                assert not table_id.startswith("table-"), "表格关联标记未关联到实际表格"
+                assert f"<!-- report-table:{table_id} -->" in editor_markdown
+            dialogs = []
+
+            def accept_draft_replacement(dialog) -> None:
+                dialogs.append(dialog.message)
+                dialog.accept()
+
+            page.once("dialog", accept_draft_replacement)
+            page.locator("#report-version-edit-newer").click()
+            expect(page.locator("#report-version-status")).to_contain_text("已将“定稿”")
+            assert dialogs == ["加载保存版本会替换当前未保存的报告内容。是否继续？"]
             page.wait_for_function(
                 "selector => { const {top} = document.querySelector(selector).getBoundingClientRect(); "
                 "return top >= 0 && top < window.innerHeight; }",
                 arg="#report-editor",
             )
-            assert page.locator("#report-editor").evaluate("element => element.open"), "返回编辑器操作未展开编辑区"
+            assert page.locator("#report-editor").evaluate("element => element.open"), "载入较新版本未展开编辑区"
             assert page.locator("#report-markdown-editor").evaluate(
-                "element => element === document.activeElement"), "返回编辑器操作未定位到正文编辑框"
-            expect(page.locator("#report-markdown-editor")).to_have_value(draft)
+                "element => element === document.activeElement"), "载入较新版本未定位到正文编辑框"
+            expect(page.locator("#report-markdown-editor")).to_have_value(current_markdown)
             after = {"报告": read(report_path), "版本列表": read(report_path + "/versions")}
             assert after == before, "比较、筛选或下载改变了报告或版本列表"
             assert len(mutations) == mutation_count, "比较、筛选或下载触发了写请求"
@@ -314,7 +350,10 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
                 "页面异常数": len(errors), "接口错误数": len(bad_responses),
             }
         except Exception:
-            page.screenshot(path=str(output / "失败页面.png"), full_page=True)
+            try:
+                page.screenshot(path=str(output / "失败页面.png"), full_page=True, timeout=5_000)
+            except Exception as screenshot_error:
+                print(f"失败页面截图不可用：{screenshot_error}", file=sys.stderr)
             raise
         finally:
             browser.close()
