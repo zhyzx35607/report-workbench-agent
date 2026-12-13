@@ -413,6 +413,17 @@
       <p id="report-version-status" class="report-version-status" role="status"></p>
       <div id="report-version-results" class="report-version-results"></div>
     </section>
+    <dialog id="report-version-restore-dialog" class="template-dialog report-version-restore-dialog" aria-labelledby="report-version-restore-title">
+      <div class="presentation-heading"><div><h2 id="report-version-restore-title">恢复章节预览</h2><p>核对较早版本中的章节内容和放置位置；确认前不会修改当前草稿。</p></div></div>
+      <section class="report-version-restore-preview-panel" aria-labelledby="report-version-restore-preview-title">
+        <h3 id="report-version-restore-preview-title">将恢复的内容</h3>
+        <pre id="report-version-restore-preview"></pre>
+      </section>
+      <label class="report-version-restore-position-label" for="report-version-restore-position">放置位置
+        <select id="report-version-restore-position" disabled><option value="">正在准备恢复预览…</option></select>
+      </label>
+      <div class="template-dialog-actions"><button id="report-version-restore-cancel" class="button secondary" type="button">取消</button><button id="report-version-restore-confirm" class="button primary" type="button" disabled>确认恢复章节</button></div>
+    </dialog>
     <details id="claim-panel" hidden><summary>模型数值核验 <span id="claim-count"></span></summary><ul id="claim-list"></ul></details>
     <div class="chart-toolbar" id="chart-toolbar" hidden><label>图表主题<select id="chart-theme"><option value="light">浅色</option><option value="dark">深色</option></select></label><button id="load-charts" class="button secondary">列出可导出的 SVG</button><label>独立图表<select id="chart-choice" disabled><option value="">选择图表</option></select></label><button id="export-svg" class="button secondary" disabled>下载 SVG</button></div>
     <iframe id="preview" title="报告预览" sandbox="" hidden></iframe>

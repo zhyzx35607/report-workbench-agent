@@ -1678,34 +1678,126 @@ async function loadReportVersions(reportId, force = false) {
   }
 }
 function reportVersionSectionKeys(markdown) {
+  return reportVersionSections(markdown).map(section => ({
+    title: section.title,
+    occurrence: section.occurrence,
+  }));
+}
+function reportVersionSections(markdown) {
+  const source = String(markdown || '');
   const sections = [];
-  let current = {title: '正文', markdown: ''};
-  let fence = null, sawHeading = false;
-  String(markdown || '').split(/\r?\n/).forEach(line => {
+  let current = {title: '正文', start: 0, contentStart: 0, hasContent: false};
+  let fence = null, sawHeading = false, offset = 0;
+  while (offset < source.length) {
+    let lineEnd = offset;
+    while (lineEnd < source.length && source[lineEnd] !== '\n' && source[lineEnd] !== '\r') lineEnd++;
+    let nextOffset = lineEnd;
+    if (source[nextOffset] === '\r' && source[nextOffset + 1] === '\n') nextOffset += 2;
+    else if (nextOffset < source.length) nextOffset++;
+    const line = source.slice(offset, lineEnd);
     const fenceMatch = line.match(/^\s{0,3}(`{3,}|~{3,})/);
     if (fenceMatch) {
       const marker = fenceMatch[1];
       if (fence === null) fence = marker;
       else if (marker[0] === fence[0] && marker.length >= fence.length) fence = null;
-      current.markdown += `${line}\n`;
-      return;
+      current.hasContent ||= Boolean(line.trim());
+      offset = nextOffset;
+      continue;
     }
     const heading = fence === null ? line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/) : null;
     if (heading) {
-      if (current.markdown.trim() || sawHeading) sections.push(current);
-      current = {title: heading[2].trim(), markdown: ''};
+      if (current.hasContent || sawHeading) sections.push({...current, end: offset});
+      current = {title: heading[2].trim(), start: offset, contentStart: nextOffset, hasContent: false};
       sawHeading = true;
     } else {
-      current.markdown += `${line}\n`;
+      current.hasContent ||= Boolean(line.trim());
     }
-  });
-  if (current.markdown.trim() || sawHeading || !sections.length) sections.push(current);
+    offset = nextOffset;
+  }
+  if (current.hasContent || sawHeading || !sections.length) sections.push({...current, end: source.length});
   const occurrences = new Map();
   return sections.map(section => {
     const occurrence = (occurrences.get(section.title) || 0) + 1;
     occurrences.set(section.title, occurrence);
-    return {title: section.title, occurrence};
+    return {...section, occurrence};
   });
+}
+function reportVersionSectionIndex(sections, title, occurrence) {
+  return sections.findIndex(section => section.title === title && section.occurrence === occurrence);
+}
+function reportVersionSectionMatch(sections, title, occurrence) {
+  return sections[reportVersionSectionIndex(sections, title, occurrence)] || null;
+}
+function reportVersionSectionInsertionPoint(sourceSections, targetIndex, draftSections, draftMarkdown) {
+  for (let index = targetIndex + 1; index < sourceSections.length; index++) {
+    const neighbor = sourceSections[index];
+    const match = reportVersionSectionMatch(draftSections, neighbor.title, neighbor.occurrence);
+    if (match) return match.start;
+  }
+  for (let index = targetIndex - 1; index >= 0; index--) {
+    const neighbor = sourceSections[index];
+    const match = reportVersionSectionMatch(draftSections, neighbor.title, neighbor.occurrence);
+    if (match) return match.end;
+  }
+  return draftMarkdown.length;
+}
+async function restoreComparedReportSection(context, button) {
+  if (!activeJob || activeJob.id !== context.reportId || activeId !== context.reportId
+      || workspace !== context.owner || activeJob.status !== 'completed') return;
+  button.disabled = true;
+  $('report-version-status').textContent = '正在将较早版本章节恢复到草稿…';
+  try {
+    const version = await loadReportVersionDetails(context.reportId, context.leftVersionId);
+    if (workspace !== context.owner || activeId !== context.reportId || activeJob?.id !== context.reportId) return;
+    const sourceMarkdown = String(version.markdown || '');
+    const draftMarkdown = $('report-markdown-editor').value || '';
+    const sourceSections = reportVersionSections(sourceMarkdown);
+    const draftSections = reportVersionSections(draftMarkdown);
+    const sourceSection = reportVersionSectionMatch(sourceSections, context.title, context.occurrence);
+    const draftSection = reportVersionSectionMatch(draftSections, context.title, context.occurrence);
+    let updatedMarkdown = draftMarkdown;
+    if (sourceSection && draftSection) {
+      updatedMarkdown = draftMarkdown.slice(0, draftSection.start)
+        + sourceMarkdown.slice(sourceSection.start, sourceSection.end)
+        + draftMarkdown.slice(draftSection.end);
+    } else if (sourceSection) {
+      const insertionPoint = reportVersionSectionInsertionPoint(
+        sourceSections, reportVersionSectionIndex(sourceSections, context.title, context.occurrence),
+        draftSections, draftMarkdown,
+      );
+      const restored = sourceMarkdown.slice(sourceSection.start, sourceSection.end);
+      const before = draftMarkdown.slice(0, insertionPoint);
+      const after = draftMarkdown.slice(insertionPoint);
+      const prefix = before && !/[\r\n]$/.test(before) ? '\n' : '';
+      const suffix = after && !/[\r\n]$/.test(restored) ? '\n' : '';
+      updatedMarkdown = before + prefix + restored + suffix + after;
+    } else if (draftSection) {
+      updatedMarkdown = draftMarkdown.slice(0, draftSection.start) + draftMarkdown.slice(draftSection.end);
+    }
+    if (updatedMarkdown === draftMarkdown) {
+      $('report-version-status').textContent = sourceSection
+        ? `“${context.title}”已与较早版本一致，无需修改。`
+        : `草稿中没有“${context.title}”章节，无需移除。`;
+      return;
+    }
+    clearCitationCheck();
+    $('report-markdown-editor').value = updatedMarkdown;
+    $('report-markdown-editor').dispatchEvent(new Event('input', {bubbles: true}));
+    $('report-editor').hidden = false;
+    $('report-editor').open = true;
+    $('report-editor').scrollIntoView({behavior: 'smooth', block: 'start'});
+    $('report-markdown-editor').focus({preventScroll: true});
+    const action = sourceSection ? '已恢复' : '已按较早版本移除';
+    const status = `${action}“${context.title}”章节到编辑器草稿，尚未保存。`;
+    $('report-editor-status').textContent = status;
+    $('report-version-status').textContent = status;
+  } catch (error) {
+    if (workspace === context.owner && activeId === context.reportId) {
+      $('report-version-status').textContent = error.message;
+    }
+  } finally {
+    button.disabled = false;
+  }
 }
 function normalizeReportVersionPair() {
   const leftId = $('report-version-left').value, rightId = $('report-version-right').value;
@@ -1900,7 +1992,7 @@ function renderVersionChange(parent, change) {
     appendTextPair(parent, change.before, change.after);
   }
 }
-function renderVersionComparison(data) {
+function renderVersionComparison(data, restoreContext = null) {
   const results = $('report-version-results');
   results.replaceChildren();
   const heading = textNode('p', `${data.left.name}（${reportVersionDate(data.left.saved_at)}） → ${data.right.name}（${reportVersionDate(data.right.saved_at)}）`, 'report-version-pair-label');
@@ -1910,13 +2002,29 @@ function renderVersionComparison(data) {
     results.append(textNode('p', '所选版本之间没有变化。', 'report-version-empty'));
     return;
   }
+  const occurrences = new Map();
   sections.forEach(section => {
+    const sectionTitle = section.title || section.name || '报告内容';
+    const fallbackOccurrence = (occurrences.get(sectionTitle) || 0) + 1;
+    occurrences.set(sectionTitle, fallbackOccurrence);
+    const occurrence = section.occurrence ?? fallbackOccurrence;
     const article = document.createElement('article');
     article.className = 'report-version-section';
     const title = document.createElement('div');
     title.className = 'report-version-section-heading';
-    title.append(textNode('h4', section.title || section.name || '报告内容'));
+    title.append(textNode('h4', sectionTitle));
     title.append(textNode('span', versionStatusLabel(section.status), `report-version-badge is-${section.status || 'modified'}`));
+    if (restoreContext) {
+      const sectionRestoreContext = {...restoreContext, title: sectionTitle, occurrence};
+      const restore = textNode('button', section.status === 'added'
+        ? '按较早版本移除此节' : '恢复较早版本章节');
+      restore.type = 'button';
+      restore.className = 'button secondary report-version-restore';
+      restore.setAttribute('aria-label', section.status === 'added'
+        ? `按较早版本移除${sectionTitle}章节` : `恢复较早版本的${sectionTitle}章节`);
+      restore.onclick = () => restoreComparedReportSection(sectionRestoreContext, restore);
+      title.append(restore);
+    }
     article.append(title);
     if (section.status === 'added' || section.status === 'removed') {
       (section.changes || []).forEach(change => renderVersionChange(article, change));
@@ -1938,7 +2046,11 @@ async function compareReportVersions() {
   try {
     const data = await (await api(`/api/jobs/${encodeURIComponent(reportId)}/compare?${query}`)).json();
     if (request !== reportCompareRequest || owner !== workspace || activeId !== reportId) return;
-    renderVersionComparison(data);
+    renderVersionComparison(data, {
+      reportId,
+      owner,
+      leftVersionId: pair.left,
+    });
     $('report-version-status').textContent = '';
   } catch (error) {
     if (request === reportCompareRequest && owner === workspace && activeId === reportId) {

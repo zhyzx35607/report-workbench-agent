@@ -29,6 +29,17 @@ def test_exact_section_titles_survive_slug_collisions_and_case_changes(before, a
     assert changed == [section for section in sections if section["status"] != "unchanged"]
 
 
+def test_changes_only_preserves_duplicate_section_occurrence():
+    before = "## 重复标题\n未变内容\n## 重复标题\n旧内容\n"
+    after = "## 重复标题\n未变内容\n## 重复标题\n新内容\n"
+
+    changed = compare_sections(before, after, changes_only=True)
+
+    assert len(changed) == 1
+    assert changed[0]["title"] == "重复标题"
+    assert changed[0]["occurrence"] == 2
+
+
 def test_fenced_examples_and_adjacent_tables_keep_their_section_boundaries():
     before = (
         "# 报告\n\n## 结论\n稳定\n````md\n## 示例\n![示例](/fake.png)\n```\n````\n\n"
