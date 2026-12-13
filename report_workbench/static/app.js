@@ -2002,21 +2002,27 @@ function renderVersionComparison(data, restoreContext = null) {
     results.append(textNode('p', '所选版本之间没有变化。', 'report-version-empty'));
     return;
   }
+  const occurrences = new Map();
   sections.forEach(section => {
+    const sectionTitle = section.title || section.name || '报告内容';
+    const fallbackOccurrence = (occurrences.get(sectionTitle) || 0) + 1;
+    occurrences.set(sectionTitle, fallbackOccurrence);
+    const occurrence = section.occurrence ?? fallbackOccurrence;
     const article = document.createElement('article');
     article.className = 'report-version-section';
     const title = document.createElement('div');
     title.className = 'report-version-section-heading';
-    title.append(textNode('h4', section.title || section.name || '报告内容'));
+    title.append(textNode('h4', sectionTitle));
     title.append(textNode('span', versionStatusLabel(section.status), `report-version-badge is-${section.status || 'modified'}`));
     if (restoreContext) {
+      const sectionRestoreContext = {...restoreContext, title: sectionTitle, occurrence};
       const restore = textNode('button', section.status === 'added'
         ? '按较早版本移除此节' : '恢复较早版本章节');
       restore.type = 'button';
       restore.className = 'button secondary report-version-restore';
       restore.setAttribute('aria-label', section.status === 'added'
-        ? `按较早版本移除${section.title}章节` : `恢复较早版本的${section.title}章节`);
-      restore.onclick = () => restoreComparedReportSection(restoreContext, restore);
+        ? `按较早版本移除${sectionTitle}章节` : `恢复较早版本的${sectionTitle}章节`);
+      restore.onclick = () => restoreComparedReportSection(sectionRestoreContext, restore);
       title.append(restore);
     }
     article.append(title);
@@ -2044,8 +2050,6 @@ async function compareReportVersions() {
       reportId,
       owner,
       leftVersionId: pair.left,
-      title: section,
-      occurrence,
     });
     $('report-version-status').textContent = '';
   } catch (error) {

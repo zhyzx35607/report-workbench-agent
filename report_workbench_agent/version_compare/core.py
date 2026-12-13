@@ -231,7 +231,7 @@ def compare_sections(left_markdown: str, right_markdown: str, changes_only: bool
         changed_blocks = [change for change in changes if change['status'] != 'unchanged']
         status = 'added' if before_section is None else 'removed' if after_section is None else 'modified' if changed_blocks else 'unchanged'
         section = {
-            'id': section_id, 'title': title, 'status': status,
+            'id': section_id, 'title': title, 'occurrence': section_key[1], 'status': status,
             'before_markdown': before_section['markdown'] if before_section else '',
             'after_markdown': after_section['markdown'] if after_section else '',
             'changes': changed_blocks if changes_only else changes,
