@@ -1614,6 +1614,7 @@ function updateReportVersionControls() {
   const ready = reportVersions.length >= 2 && left && right && left !== right;
   $('report-version-compare-button').disabled = !ready;
   $('report-version-compare-section-button').disabled = !ready || !$('report-version-section').value;
+  $('report-version-editor').disabled = !ready;
   $('report-version-edit-newer').disabled = !ready;
   $('report-version-export').disabled = !ready;
   $('report-version-export-md').disabled = !ready;
@@ -2011,6 +2012,14 @@ async function compareSelectedReportSection() {
   } finally {
     if (request === reportCompareRequest && owner === workspace && activeId === reportId) updateReportVersionControls();
   }
+}
+function returnToReportEditor() {
+  if (!activeJob || activeJob.id !== activeId || activeJob.status !== 'completed') return;
+  const editor = $('report-editor');
+  editor.hidden = false;
+  editor.open = true;
+  editor.scrollIntoView({behavior: 'smooth', block: 'start'});
+  $('report-markdown-editor').focus({preventScroll: true});
 }
 async function editNewerReportVersion() {
   if (!activeJob || activeJob.id !== activeId || activeJob.status !== 'completed') return;
@@ -5281,6 +5290,7 @@ $('report-version-changes-only').onchange = () => {
 };
 $('report-version-compare-button').onclick = compareReportVersions;
 $('report-version-compare-section-button').onclick = compareSelectedReportSection;
+$('report-version-editor').onclick = returnToReportEditor;
 $('report-version-edit-newer').onclick = editNewerReportVersion;
 $('report-version-export').onclick = downloadReportVersionChanges;
 $('report-version-export-md').onclick = downloadReportVersionSummary;

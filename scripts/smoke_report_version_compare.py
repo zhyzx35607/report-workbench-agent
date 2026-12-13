@@ -19,7 +19,7 @@ import zlib
 
 import httpx
 from playwright.sync_api import expect, sync_playwright
-from report_workbench_agent.chart_blocks import inspect_report_tables, strip_report_table_ids
+from report_workbench_agent.chart_blocks import inspect_report_tables
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -148,9 +148,13 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
 
             save_version(page, report_id, "初稿", "市场有所扩大", 10, (255, 0, 0), legacy_section=True)
             save_version(page, report_id, "数据修订", "市场逐步扩大", 11, (0, 160, 0), legacy_section=True)
-            current_markdown = save_version(
+            save_version(
                 page, report_id, "定稿", "市场持续扩大", 12, (0, 0, 255), added_section=True,
             )
+            expect(page.locator("#report-tables-status")).to_have_text(
+                "共找到 1 张表格，可查看已勾选表格的表头和内容预览。"
+            )
+            current_markdown = page.locator("#report-markdown-editor").input_value()
 
             def read(path: str) -> dict:
                 response = context.request.get(base_url + path, headers={"X-Workspace-Id": workspace})
@@ -169,6 +173,10 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
             open_editor(page)
             draft = current_markdown + "\n" + DRAFT
             page.locator("#report-markdown-editor").fill(draft)
+            editor_markdown_before_compare = page.locator("#report-markdown-editor").input_value()
+            assert editor_markdown_before_compare == draft, "保存后编辑器正文与未保存草稿基线不符"
+            page.locator("#report-editor > summary").click()
+            assert not page.locator("#report-editor").evaluate("element => element.open"), "比较前编辑区应处于收起状态"
             mutation_count = len(mutations)
 
             results = page.locator("#report-version-results")
@@ -203,6 +211,9 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
             expect(conclusion.locator(".is-after-changed pre")).to_have_text("市场持续扩大")
             expect(conclusion.locator(".report-version-text-pair .is-removed")).to_have_text("有所")
             expect(conclusion.locator(".report-version-text-pair .is-added")).to_have_text("持续")
+            assert page.locator("#report-markdown-editor").input_value() == editor_markdown_before_compare, (
+                "比较后编辑器正文发生变化"
+            )
             detail_section = results.locator(".report-version-section").filter(
                 has=page.get_by_role("heading", name="明细", exact=True)
             )
@@ -272,8 +283,8 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
             assert "旧值：`10`" in markdown_summary and "新值：`12`" in markdown_summary
             assert "附录" not in markdown_summary
             editor_markdown = page.locator("#report-markdown-editor").input_value()
-            assert strip_report_table_ids(editor_markdown) == draft, (
-                "比较及下载后编辑器正文发生变化（不计表格关联元数据）"
+            assert editor_markdown == editor_markdown_before_compare, (
+                "比较及下载后编辑器正文发生变化"
             )
             editor_tables = inspect_report_tables(editor_markdown)
             assert len(editor_tables) == 1, f"编辑器表格数量变化：{editor_tables}"
@@ -283,6 +294,18 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
             if "<!-- report-table:" in editor_markdown:
                 assert not table_id.startswith("table-"), "表格关联标记未关联到实际表格"
                 assert f"<!-- report-table:{table_id} -->" in editor_markdown
+
+            page.locator("#report-version-editor").click()
+            page.wait_for_function(
+                "selector => { const {top} = document.querySelector(selector).getBoundingClientRect(); "
+                "return top >= 0 && top < window.innerHeight; }",
+                arg="#report-editor",
+            )
+            assert page.locator("#report-editor").evaluate("element => element.open"), "返回编辑器未展开编辑区"
+            assert page.locator("#report-markdown-editor").evaluate(
+                "element => element === document.activeElement"), "返回编辑器未聚焦正文编辑框"
+            expect(page.locator("#report-markdown-editor")).to_have_value(editor_markdown_before_compare)
+
             dialogs = []
 
             def accept_draft_replacement(dialog) -> None:
@@ -340,6 +363,8 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
                          "章节": "初稿中的旧版范围及表格已删除；定稿新增风险文字和图片，均显示并排内容",
                          "筛选": "全部 7 节；只看变化 5 节，附录未变化且被隐藏",
                          "草稿": "比较及下载后仍保留；重开后恢复已保存正文，草稿未落库"},
+                "编辑器往返": {"返回编辑器": "编辑区已展开、正文已聚焦，未保存正文逐字保留",
+                               "载入较新版本": "独立确认替换提示后载入定稿，编辑区已展开且正文已聚焦"},
                 "只读证明": {"比较前完整报告及版本列表摘要": digest(before), "比较后完整报告及版本列表摘要": digest(after),
                              "内容及版本列表完全相等": before == after, "比较筛选下载写请求数": len(mutations) - mutation_count},
                 "离线清单": {"文件": export_path.name, "断网浏览": True, "外部网络请求数": len(network_requests),
