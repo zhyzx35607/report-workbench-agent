@@ -26,7 +26,11 @@ async function harness({ missingElements = [] } = {}) {
   function element(tagName = 'div') {
     return { tagName: tagName.toUpperCase(), hidden: false, textContent: '', disabled: false, src: '', value: '', dataset: {}, children: [], listeners: {},
       addEventListener(name, callback) { (this.listeners[name] ||= []).push(callback); },
-      dispatchEvent(event) { for (const callback of this.listeners[event.type] || []) callback.call(this, event); },
+      dispatchEvent(event) {
+        event.target ||= this;
+        for (const callback of this.listeners[event.type] || []) callback.call(this, event);
+        this[`on${event.type}`]?.call(this, event);
+      },
       replaceChildren(...values) { this.children = values; },
       append(...values) { this.children.push(...values); },
       setAttribute(name, value) { this[name] = value; },
@@ -66,6 +70,7 @@ async function harness({ missingElements = [] } = {}) {
   const response = body => ({ ok: true, json: async () => body, blob: async () => body });
   const context = {
     TextEncoder, URLSearchParams, Date,
+    Event: class { constructor(type, options = {}) { this.type = type; Object.assign(this, options); } },
     setTimeout: (callback, delay) => {
       if (delay === 700 || delay === 350) {
         (delay === 700 ? timers : chartTimers).push(callback);

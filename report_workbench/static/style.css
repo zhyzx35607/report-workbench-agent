@@ -408,8 +408,9 @@
 .report-version-pair-label{margin:0 0 2px;color:var(--muted);font-size:10px}
 .report-version-empty{margin:0;padding:15px;text-align:center;color:var(--muted);font-size:11px}
 .report-version-section{min-width:0;padding:12px;border:1px solid #e4ece8;border-radius:7px;background:#fff}
-.report-version-section-heading{display:flex;align-items:center;gap:9px;margin-bottom:8px}
+.report-version-section-heading{display:flex;align-items:center;gap:9px;margin-bottom:8px;flex-wrap:wrap}
 .report-version-section-heading h4{margin:0;font-size:12px}
+.report-version-restore{margin-left:auto;padding:5px 8px;font-size:9px;white-space:nowrap}
 .report-version-section h5{margin:9px 0 5px;font-size:10px;color:#617579}
 .report-version-badge{border-radius:20px;padding:2px 7px;font-size:9px;white-space:nowrap}
 .report-version-badge.is-added{color:#13553e;background:#e1f4e8}
