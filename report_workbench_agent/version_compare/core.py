@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import difflib
 import re
+from collections.abc import Mapping, Sequence
 
 HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 IMAGE = re.compile(r"!\[([^\]]*)\]\(([^)]+)\)")
@@ -238,3 +239,188 @@ def compare_sections(left_markdown: str, right_markdown: str, changes_only: bool
         if not changes_only or status != 'unchanged':
             result.append(section)
     return result
+
+
+def _display_value(value: object) -> str:
+    return "" if value is None else str(value)
+
+
+def _inline_code(value: object) -> str:
+    text = _display_value(value)
+    if not text:
+        return "（空）"
+    backtick_runs = [len(match.group(0)) for match in re.finditer(r"`+", text)]
+    delimiter = "`" * (max(backtick_runs, default=0) + 1)
+    content = text
+    if content.startswith((" ", "`")) or content.endswith((" ", "`")):
+        content = f" {content} "
+    return f"{delimiter}{content}{delimiter}"
+
+
+def _code_block(value: object) -> list[str]:
+    text = _display_value(value)
+    longest_fence = max(
+        (len(match.group(0)) for match in re.finditer(r"`+", text)),
+        default=0,
+    )
+    fence = "`" * (longest_fence + 1)
+    return [f"{fence}text", *text.splitlines(), fence]
+
+
+def _append_block(lines: list[str], label: str, value: object) -> None:
+    lines.append(f"- {label}：")
+    lines.extend(_code_block(value))
+
+
+def _append_cell_value(lines: list[str], label: str, value: object) -> None:
+    text = _display_value(value)
+    if "\n" in text or "\r" in text:
+        lines.append(f"  - {label}：")
+        lines.extend(f"  {line}" for line in _code_block(text))
+    else:
+        lines.append(f"  - {label}：{_inline_code(text)}")
+
+
+def _append_text_change(lines: list[str], change: Mapping[str, object]) -> None:
+    status = _display_value(change.get("status"))
+    segments = change.get("segments")
+    removed: list[str] = []
+    added: list[str] = []
+    if isinstance(segments, Sequence) and not isinstance(segments, (str, bytes)):
+        for segment in segments:
+            if not isinstance(segment, Mapping):
+                continue
+            text = _display_value(segment.get("text"))
+            if segment.get("kind") == "removed" and text:
+                removed.append(text)
+            elif segment.get("kind") == "added" and text:
+                added.append(text)
+
+    if status == "added":
+        after = _display_value(change.get("after"))
+        added = [after] if after else added
+    elif status == "removed":
+        before = _display_value(change.get("before"))
+        removed = [before] if before else removed
+    elif not removed and not added:
+        before = _display_value(change.get("before"))
+        after = _display_value(change.get("after"))
+        if before != after:
+            removed = [before] if before else []
+            added = [after] if after else []
+
+    if removed:
+        _append_block(lines, "删除文字", "".join(removed))
+    if added:
+        _append_block(lines, "新增文字", "".join(added))
+
+
+def _append_table_change(lines: list[str], change: Mapping[str, object]) -> None:
+    status = _display_value(change.get("status"))
+    if status in {"added", "removed"}:
+        label = "新增表格" if status == "added" else "删除表格"
+        table_value = change.get("after") if status == "added" else change.get("before")
+        _append_block(lines, label, table_value)
+        return
+
+    cell_changes = change.get("cell_changes")
+    if isinstance(cell_changes, Sequence) and not isinstance(cell_changes, (str, bytes)) and cell_changes:
+        for cell in cell_changes:
+            if not isinstance(cell, Mapping):
+                continue
+            row = cell.get("row", 0)
+            column = cell.get("column", 0)
+            lines.append(f"- 表格单元格（第 {row + 1} 行，第 {column + 1} 列）：")
+            _append_cell_value(lines, "旧值", cell.get("before"))
+            _append_cell_value(lines, "新值", cell.get("after"))
+        return
+
+    before = _display_value(change.get("before"))
+    after = _display_value(change.get("after"))
+    if before != after:
+        _append_block(lines, "修改前表格", before)
+        _append_block(lines, "修改后表格", after)
+
+
+def _append_image_change(lines: list[str], change: Mapping[str, object]) -> None:
+    status = _display_value(change.get("status"))
+    action = {"added": "新增图片", "removed": "删除图片", "modified": "修改图片"}.get(status, "图片变化")
+    lines.append(f"- {action}：")
+    before_alt = _display_value(change.get("before_alt"))
+    after_alt = _display_value(change.get("after_alt"))
+    before_url = _display_value(change.get("before_url"))
+    after_url = _display_value(change.get("after_url"))
+    if status != "added":
+        lines.append(f"  - 旧替代文本：{_inline_code(before_alt)}")
+        lines.append(f"  - 旧图片地址：{_inline_code(before_url)}")
+    if status != "removed":
+        lines.append(f"  - 新替代文本：{_inline_code(after_alt)}")
+        lines.append(f"  - 新图片地址：{_inline_code(after_url)}")
+
+
+def _append_change(lines: list[str], change: Mapping[str, object]) -> None:
+    block_type = _display_value(change.get("type"))
+    if block_type == "text":
+        _append_text_change(lines, change)
+    elif block_type == "table":
+        _append_table_change(lines, change)
+    elif block_type == "image":
+        _append_image_change(lines, change)
+    else:
+        status = _display_value(change.get("status"))
+        if status == "added":
+            _append_block(lines, f"新增内容（{block_type or '其他'}）", change.get("after"))
+        elif status == "removed":
+            _append_block(lines, f"删除内容（{block_type or '其他'}）", change.get("before"))
+        else:
+            _append_block(lines, f"修改前内容（{block_type or '其他'}）", change.get("before"))
+            _append_block(lines, f"修改后内容（{block_type or '其他'}）", change.get("after"))
+
+
+def export_markdown_summary(
+    left: Mapping[str, object],
+    right: Mapping[str, object],
+    sections: Sequence[Mapping[str, object]],
+) -> str:
+    """Render a safe, readable Simplified Chinese summary of compared versions."""
+    left_name = _display_value(left.get("name") or left.get("title") or "较早版本")
+    right_name = _display_value(right.get("name") or right.get("title") or "较新版本")
+    left_saved_at = _display_value(left.get("saved_at") or "未知")
+    right_saved_at = _display_value(right.get("saved_at") or "未知")
+    changed_sections = [
+        section for section in sections
+        if _display_value(section.get("status")) != "unchanged"
+    ]
+    groups = (
+        ("新增章节", "added"),
+        ("删除章节", "removed"),
+        ("修改章节", "modified"),
+    )
+    lines = [
+        "# 版本差异摘要",
+        "",
+        f"- 较早版本：{_inline_code(left_name)}（保存时间：{_inline_code(left_saved_at)}）",
+        f"- 较新版本：{_inline_code(right_name)}（保存时间：{_inline_code(right_saved_at)}）",
+    ]
+
+    if not changed_sections:
+        lines.extend(["", "两个版本没有章节内容变化。"])
+        return "\n".join(lines) + "\n"
+
+    for group_title, status in groups:
+        group = [section for section in changed_sections if section.get("status") == status]
+        if not group:
+            continue
+        lines.extend(["", f"## {group_title}（{len(group)}）"])
+        for section in group:
+            title = _display_value(section.get("title") or "未命名章节")
+            lines.extend(["", f"### {_inline_code(title)}"])
+            changes = section.get("changes")
+            if isinstance(changes, Sequence) and not isinstance(changes, (str, bytes)):
+                for change in changes:
+                    if isinstance(change, Mapping) and change.get("status") != "unchanged":
+                        _append_change(lines, change)
+            if len(lines) == 0 or lines[-1].startswith("### "):
+                lines.append("- 章节结构有变化。")
+
+    return "\n".join(lines).rstrip() + "\n"

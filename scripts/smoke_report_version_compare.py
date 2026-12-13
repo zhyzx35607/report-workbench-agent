@@ -120,7 +120,11 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
             f"localStorage.setItem('report-workspace', {json.dumps(workspace)});"
         )
         page = context.new_page()
-        page.set_default_timeout(30_000)
+        page.set_default_timeout(5_000)
+        page.on("request", lambda request: print("COMPARE REQUEST", request.url)
+                if "/compare?" in request.url and "/api/jobs/" in request.url else None)
+        page.on("response", lambda response: print("COMPARE RESPONSE", response.status, response.url)
+                if "/compare?" in response.url and "/api/jobs/" in response.url else None)
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.on("response", lambda response: bad_responses.append(f"{response.status} {response.url}")
                 if "/api/" in response.url and response.status >= 400 else None)
@@ -237,6 +241,20 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
             export_path = output / "报告改动清单.html"
             downloaded.value.save_as(export_path)
             assert downloaded.value.failure() is None
+            with page.expect_download() as markdown_downloaded:
+                page.locator("#report-version-export-md").click()
+            markdown_filename = f"报告改动摘要-{report_id[:8]}.md"
+            assert markdown_downloaded.value.suggested_filename == markdown_filename
+            markdown_export_path = output / markdown_filename
+            markdown_downloaded.value.save_as(markdown_export_path)
+            assert markdown_downloaded.value.failure() is None
+            markdown_summary = markdown_export_path.read_bytes().decode("utf-8")
+            assert "较早版本：`初稿`" in markdown_summary
+            assert "较新版本：`定稿`" in markdown_summary
+            assert "删除文字：" in markdown_summary and "有所" in markdown_summary
+            assert "新增文字：" in markdown_summary and "持续" in markdown_summary
+            assert "旧值：`10`" in markdown_summary and "新值：`12`" in markdown_summary
+            assert "附录" not in markdown_summary
             expect(page.locator("#report-markdown-editor")).to_have_value(draft)
             page.locator("#report-version-editor").click()
             page.wait_for_function(
@@ -279,7 +297,7 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
             assert not bad_responses, bad_responses
             return {
                 "结果": "通过", "浏览器": browser.version,
-                "操作": "页面上传资料、规则生成同一报告、连续编辑并保存初稿、数据修订和定稿三个版本、选择版本、比较、往返切换只看变化、下载 HTML、跳回编辑器、离线浏览、重开当前报告",
+                "操作": "页面上传资料、规则生成同一报告、连续编辑并保存初稿、数据修订和定稿三个版本、选择版本、比较、往返切换只看变化、下载 HTML 与 Markdown、跳回编辑器、离线浏览、重开当前报告",
                 "版本": [{"名称": name, "保存时间": versions[name]["saved_at"]} for name in ("初稿", "数据修订", "定稿")],
                 "核对": {"文字": "有所 → 持续", "表格": "订单 10 → 12，前后单元格均高亮",
                          "图片": "120×72 红色 → 蓝色，新增风险章节含蓝色图片，页面与离线清单像素一致",
@@ -290,6 +308,9 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
                              "内容及版本列表完全相等": before == after, "比较筛选下载写请求数": len(mutations) - mutation_count},
                 "离线清单": {"文件": export_path.name, "断网浏览": True, "外部网络请求数": len(network_requests),
                              "摘要": hashlib.sha256(export_path.read_bytes()).hexdigest()},
+                "Markdown摘要": {"文件": markdown_export_path.name, "UTF-8": True,
+                                 "改动核验": "初稿 → 定稿；有所 → 持续；10 → 12；未包含未变化的附录",
+                                 "摘要": hashlib.sha256(markdown_export_path.read_bytes()).hexdigest()},
                 "页面异常数": len(errors), "接口错误数": len(bad_responses),
             }
         except Exception:
@@ -301,18 +322,21 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=ROOT / "artifacts" / "report-version-compare")
+    temporary_root = Path(tempfile.gettempdir()).resolve()
+    parser.add_argument("--output", type=Path, default=temporary_root / "report-version-compare")
     parser.add_argument("--browser", help="可选的 Chromium 可执行文件路径；默认使用 Playwright 安装的浏览器")
     args = parser.parse_args()
     output = args.output.resolve()
+    try:
+        output.relative_to(temporary_root)
+    except ValueError:
+        parser.error(f"--output 必须位于临时目录 {temporary_root} 下")
     output.mkdir(parents=True, exist_ok=True)
-    temporary_root = ROOT / ".tmp"
-    temporary_root.mkdir(exist_ok=True)
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
     base_url = f"http://127.0.0.1:{port}"
-    with tempfile.TemporaryDirectory(prefix="report-version-compare-", dir=temporary_root) as temporary:
+    with tempfile.TemporaryDirectory(prefix="report-version-compare-") as temporary:
         environment = {key: value for key, value in os.environ.items() if not key.startswith("REPORT_MODEL_")}
         environment["REPORT_DATA_DIR"] = temporary
         with (output / "应用日志.txt").open("w", encoding="utf-8") as log:

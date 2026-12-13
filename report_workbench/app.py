@@ -55,7 +55,7 @@ from report_workbench_agent.chart_blocks.tables import (
     unpack_report_table_ids,
 )
 from report_workbench_agent.docx_import import convert_docx
-from report_workbench_agent.version_compare.core import compare_sections
+from report_workbench_agent.version_compare.core import compare_sections, export_markdown_summary
 from report_workbench_agent.section_version_compare import compare_section_versions
 from report_workbench_agent.chapter_reorder import (
     apply_chapter_operations,
@@ -2037,6 +2037,24 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         headers = {'Content-Disposition': f'attachment; filename="report-changes-{job_id[:8]}.html"',
                    'X-Content-Type-Options': 'nosniff'}
         return HTMLResponse(document, headers=headers)
+
+    @app.get('/api/jobs/{job_id}/versions/export.md')
+    def export_saved_report_version_summary(
+        job_id: str, left: str = Query(...), right: str = Query(...),
+        changes_only: bool = Query(default=True),
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        workspace = normalize_workspace(x_workspace_id)
+        versions = version_pair(job_id, workspace, left, right)
+        comparison = version_comparison(*versions, changes_only)
+        summary = export_markdown_summary(
+            comparison['left'], comparison['right'], comparison['sections'],
+        )
+        headers = {
+            'Content-Disposition': f'attachment; filename="report-change-summary-{job_id[:8]}.md"',
+            'X-Content-Type-Options': 'nosniff',
+        }
+        return Response(summary, media_type='text/markdown', headers=headers)
 
     @app.get('/api/jobs/{job_id}/versions/{version_id}')
     def get_saved_report_version(
