@@ -134,7 +134,7 @@ def xml_text(element: ET.Element) -> str:
     return "".join(node.text or "" for node in element.findall(".//w:t", NS))
 
 
-def inspect_docx(path: Path) -> dict:
+def inspect_docx(path: Path, expected_version: dict) -> dict:
     with ZipFile(path) as archive:
         assert archive.testzip() is None, "DOCX ZIP 包损坏"
         required = {"word/document.xml", "word/styles.xml", "word/numbering.xml", "word/_rels/document.xml.rels"}
@@ -198,13 +198,24 @@ def inspect_docx(path: Path) -> dict:
         assert num_id_node is not None, f"列表段落未使用 Word 原生编号：{xml_text(paragraph)}"
         num_id = num_id_node.get(f"{{{W}}}val")
         list_entries.append((style_id, xml_text(paragraph), formats.get(nums.get(num_id))))
+    expected_metadata = [
+        ("ListBullet", f"名称：{expected_version['name']}", "bullet"),
+        ("ListBullet", f"保存时间：{expected_version['saved_at']}", "bullet"),
+        ("ListBullet", f"版本编号：{expected_version['id']}", "bullet"),
+    ]
+    assert all(item in list_entries for item in expected_metadata), (
+        f"保存版本名称、时间或编号未写入 DOCX：{list_entries}"
+    )
     expected_list_entries = [
         ("ListBullet", "两处社区馆的到访量均有增长。", "bullet"),
         ("ListBullet", "晚间开放时段仍有提升空间。", "bullet"),
         ("ListNumber", "优先补足热门时段的馆员排班。", "decimal"),
         ("ListNumber", "持续观察借阅服务的月度变化。", "decimal"),
     ]
-    assert list_entries == expected_list_entries, f"原生列表结构、顺序或内容错误：{list_entries}"
+    content_list_entries = [entry for entry in list_entries if entry in expected_list_entries]
+    assert content_list_entries == expected_list_entries, (
+        f"原生正文列表结构、顺序或内容错误：{content_list_entries}"
+    )
 
     tables = [child for child in children if child.tag == f"{{{W}}}tbl"]
     matching_tables = []
@@ -236,7 +247,9 @@ def inspect_docx(path: Path) -> dict:
         "标题": headings,
         "大纲级别": heading_outlines,
         "列表编号格式": list_formats,
+        "保存版本元数据列表": expected_metadata,
         "原生列表条目": list_entries,
+        "正文原生列表条目": content_list_entries,
         "表格": matching_tables[0],
         "超链接": hyperlink_targets,
         "未保存草稿已排除": True,
@@ -335,7 +348,9 @@ def run_browser(base_url: str, browser_path: str | None, output_dir: Path, evide
             assert download.suggested_filename.endswith(".docx"), "浏览器下载文件名不是 .docx"
             download.save_as(docx_path)
             assert docx_path.is_file() and docx_path.read_bytes().startswith(b"PK"), "浏览器未保存有效 DOCX"
-            docx_evidence = inspect_docx(docx_path)
+            assert headers.get("x-report-version-id") == selected_version["id"], "Word 响应版本编号不匹配"
+            assert headers.get("x-report-version-saved-at") == selected_version["saved_at"], "Word 响应保存时间不匹配"
+            docx_evidence = inspect_docx(docx_path, selected_version)
 
             after_report = read_json(context, base_url, workspace, report_path)
             after_versions = version_map(context, base_url, workspace, report_id)
@@ -353,6 +368,10 @@ def run_browser(base_url: str, browser_path: str | None, output_dir: Path, evide
             page.screenshot(path=str(output_dir / "成功页面.png"), full_page=True)
             evidence.update({
                 "结果": "通过", "导出文件": str(docx_path), "浏览器建议文件名": download.suggested_filename,
+                "下载响应版本标识": {
+                    "X-Report-Version-Id": headers.get("x-report-version-id"),
+                    "X-Report-Version-Saved-At": headers.get("x-report-version-saved-at"),
+                },
                 "API报告导出前后完全一致": True, "API版本列表导出前后完全一致": True,
                 "全部版本快照导出前后完全一致": True, "未保存编辑器草稿仍保留": True,
                 "版本数量": len(before_versions), "导出前后API报告": before_report,
