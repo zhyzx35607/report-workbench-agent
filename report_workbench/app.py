@@ -2199,6 +2199,22 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             for key in ('id', 'name', 'saved_at', 'title', 'markdown', 'chart_blocks', 'section_checklists')
         } | {'resources': resources}
 
+    @app.post('/api/jobs/{job_id}/versions/{version_id}/restore')
+    def restore_saved_report_version(
+        job_id: str, version_id: str,
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        workspace = normalize_workspace(x_workspace_id)
+        job = owned(job_id, workspace)
+        if job['status'] != 'completed':
+            raise HTTPException(409, '只有已完成的报告可以恢复保存版本')
+        restored = app.state.store.restore_completed_report_version(job_id, workspace, version_id)
+        if restored is None:
+            raise HTTPException(404, '找不到所选保存版本')
+        if restored is False:
+            raise HTTPException(409, '报告状态已变化，请重新打开后再恢复')
+        return restored
+
     @app.get("/api/email-digest/reports")
     def email_digest_reports(x_workspace_id: str | None = Header(default=None)):
         workspace = normalize_workspace(x_workspace_id)

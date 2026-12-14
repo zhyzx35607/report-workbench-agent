@@ -399,6 +399,25 @@
 .report-version-heading h3{margin:0;font-size:14px}
 .report-version-heading p{margin:3px 0 0;color:var(--muted);font-size:10px}
 .report-version-heading .button,.report-version-controls .button{padding:7px 11px;font-size:10px}
+.report-version-history{margin-top:15px;padding:13px;border:1px solid #dce9e2;border-radius:8px;background:#f5faf7}
+.report-version-history-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.report-version-history-heading h4{margin:0;font-size:12px}
+.report-version-history-heading p{margin:3px 0 0;color:var(--muted);font-size:10px}
+.report-version-history-heading .button{padding:7px 11px;font-size:10px;white-space:nowrap}
+.report-version-history-status{min-height:15px;margin:7px 0;color:var(--muted);font-size:10px}
+.report-version-history-layout{display:grid;grid-template-columns:minmax(210px,.7fr) minmax(0,1.7fr);gap:10px}
+.report-version-history-list-panel,.report-version-history-preview-panel{min-width:0;padding:10px;border:1px solid #e4ece8;border-radius:7px;background:#fff}
+.report-version-history-list-panel h5,.report-version-history-preview-panel h5{margin:0 0 7px;font-size:10px}
+.report-version-history-list{display:grid;gap:5px;max-height:330px;overflow:auto;margin:0;padding:0;list-style:none}
+.report-version-history-item{width:100%;padding:8px 9px;border:1px solid #e4ece8;border-radius:6px;background:#fff;color:var(--ink);text-align:left;cursor:pointer}
+.report-version-history-item:hover{border-color:#a8cabc;background:#f8fcf9}
+.report-version-history-item[aria-pressed="true"]{border-color:var(--teal);background:#eaf5ef;box-shadow:inset 3px 0 var(--teal)}
+.report-version-history-item strong,.report-version-history-item span{display:block;overflow-wrap:anywhere}
+.report-version-history-item strong{font-size:10px}
+.report-version-history-item span{margin-top:3px;color:var(--muted);font-size:9px}
+.report-version-history-empty{margin:0;padding:10px 4px;color:var(--muted);font-size:10px}
+.report-version-history-selected{min-height:14px;margin:0 0 5px;color:var(--muted);font-size:9px}
+#report-version-history-preview{max-height:330px;min-height:110px;overflow:auto;margin:0;padding:10px;border:1px solid #e8eeeb;border-radius:5px;background:#fbfdfc;color:var(--ink);font:10px/1.7 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 .report-version-controls{justify-content:flex-start;margin-top:13px}
 .report-version-controls>label:not(.report-version-changes){min-width:190px;flex:1}
 .report-version-controls select{display:block;width:100%;margin-top:4px;padding:7px 9px;font-size:10px}
@@ -448,7 +467,7 @@
 .report-version-image-pair figcaption{margin-bottom:5px;color:var(--muted);font-size:9px}
 .report-version-image-pair img{display:block;max-width:100%;max-height:220px;margin:auto;object-fit:contain}
 .report-version-image-pair p{margin:8px;color:var(--muted);font-size:10px}
-@media(max-width:620px){.report-version-heading{align-items:flex-start}.report-version-controls{align-items:stretch}.report-version-controls>label:not(.report-version-changes){min-width:100%;flex-basis:100%}.report-version-changes{padding-top:0}.report-version-text-pair,.report-version-table-pair,.report-version-image-pair{grid-template-columns:1fr}}
+@media(max-width:620px){.report-version-heading{align-items:flex-start}.report-version-controls{align-items:stretch}.report-version-controls>label:not(.report-version-changes){min-width:100%;flex-basis:100%}.report-version-changes{padding-top:0}.report-version-text-pair,.report-version-table-pair,.report-version-image-pair,.report-version-history-layout{grid-template-columns:1fr}.report-version-history-heading{align-items:flex-start;flex-direction:column}.report-version-history-heading .button{width:100%}}
 .editor-entry-actions{display:flex;align-items:center;gap:12px}
 .editor-entry-actions .button{padding:7px 11px;font-size:10px}
 .docx-import-summary{margin:12px 0;padding:12px 14px;border:1px solid #d5e5dc;border-radius:8px;background:#f4faf6;font-size:12px}
