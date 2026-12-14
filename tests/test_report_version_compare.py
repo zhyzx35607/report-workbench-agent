@@ -149,7 +149,10 @@ def test_three_saved_report_versions_compare_and_export_offline(tmp_path):
         assert saved_version["saved_at"] in exported_text
         assert saved_version["id"] in exported_text
         assert "持续扩大" in exported_text and "快速扩大" not in exported_text
-        assert "12" in exported_text and "15" not in exported_text
+        table_cell_text = [
+            cell.text for table in document.tables for row in table.rows for cell in row.cells
+        ]
+        assert "12" in table_cell_text and "15" not in table_cell_text
         assert "旧版趋势图" in exported_text and "新版趋势图" not in exported_text
         assert "旧版核对项" in exported_text and "新版核对项" not in exported_text
         assert document.tables[0].rows[1].cells[1].text == "12"
