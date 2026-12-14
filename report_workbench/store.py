@@ -492,7 +492,8 @@ class Store:
             ))
 
     def update_completed_report(self, report_id, workspace, title, markdown, chart_blocks,
-                                version_name=None, section_checklists=None):
+                                version_name=None, section_checklists=None, expected_markdown=None,
+                                expected_updated_at=None):
         timestamp = now()
         with self.connect() as conn:
             updates = ['title=?', 'markdown=?', 'chart_blocks=?', 'updated_at=?']
@@ -501,8 +502,15 @@ class Store:
                 updates.append('section_checklists=?')
                 values.append(json.dumps(section_checklists, ensure_ascii=False))
             values.extend((report_id, workspace))
+            expected = ""
+            if expected_markdown is not None:
+                expected = ' AND markdown=?'
+                values.append(expected_markdown)
+            if expected_updated_at is not None:
+                expected += ' AND updated_at=?'
+                values.append(expected_updated_at)
             cursor = conn.execute(f'''UPDATE jobs SET {','.join(updates)}
-                WHERE id=? AND workspace=? AND status='completed' ''', values)
+                WHERE id=? AND workspace=? AND status='completed'{expected}''', values)
             if cursor.rowcount == 1:
                 report = conn.execute('SELECT * FROM jobs WHERE id=? AND workspace=?', (report_id, workspace)).fetchone()
                 self._snapshot_report(conn, report, version_name, timestamp)

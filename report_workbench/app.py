@@ -54,6 +54,12 @@ from report_workbench_agent.chart_blocks.tables import (
     strip_report_table_ids,
     unpack_report_table_ids,
 )
+from report_workbench_agent.report_table_refresh.core import (
+    markdown_revision,
+    preview_table_refresh,
+    refresh_table_ids,
+)
+from report_workbench_agent.table_workbook import list_tables
 from report_workbench_agent.docx_import import convert_docx
 from report_workbench_agent.version_compare.core import compare_sections, export_markdown_summary
 from report_workbench_agent.section_version_compare import compare_section_versions
@@ -200,6 +206,43 @@ class EditSavedReport(BaseModel):
 
 class ReportChartTablesRequest(BaseModel):
     markdown: str = Field(min_length=1, max_length=30000)
+
+
+class TableRefreshPreviewRequest(BaseModel):
+    table_id: str = Field(min_length=1, max_length=80)
+    csv_text: str = Field(max_length=2_000_000)
+
+
+class TableRefreshRequest(TableRefreshPreviewRequest):
+    source_name: str = Field(min_length=1, max_length=240)
+    revision: str = Field(min_length=1, max_length=128)
+
+
+def _report_refresh_catalog(markdown: str) -> tuple[list[dict], list[str]]:
+    clean_markdown, _ = unpack_report_table_ids(markdown)
+    tables = list_tables(clean_markdown)
+    refresh_ids = refresh_table_ids(markdown)
+    if len(tables) != len(refresh_ids):
+        raise ValueError("无法安全匹配报告表格")
+    return tables, refresh_ids
+
+
+def _resolve_report_refresh_table(markdown: str, table_id: str) -> tuple[dict, str]:
+    tables, refresh_ids = _report_refresh_catalog(markdown)
+    _, source_ids = unpack_report_table_ids(markdown)
+    if not source_ids:
+        source_ids = [""] * len(tables)
+    if len(source_ids) != len(tables):
+        raise ValueError("无法安全匹配报告表格")
+    matches = {
+        index
+        for index, (table, refresh_id) in enumerate(zip(tables, refresh_ids))
+        if table_id in {table["id"], refresh_id, source_ids[index]}
+    }
+    if len(matches) != 1:
+        raise ValueError("所选表格不存在、已移除或无法唯一匹配")
+    index = matches.pop()
+    return tables[index], refresh_ids[index]
 
 
 class ReportTableChartPreviewRequest(ReportChartTablesRequest):
@@ -2279,15 +2322,17 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if job["status"] != "completed":
             raise HTTPException(409, "只有已完成的报告可以查看表格目录")
 
-        from report_workbench_agent.table_workbook import list_tables
-
         markdown, source_ids = unpack_report_table_ids(job["markdown"])
         tables = list_tables(markdown)
+        refresh_ids = refresh_table_ids(job["markdown"])
+        if len(tables) != len(refresh_ids):
+            raise HTTPException(422, "无法安全匹配报告表格")
         return {
             "title": job["title"],
             "tables": [
                 {
                     "id": table["id"],
+                    "refresh_id": refresh_ids[index],
                     **({"source_table_id": source_ids[index]} if index < len(source_ids) and source_ids[index] else {}),
                     "section": table["section"],
                     "caption": table.get("caption", ""),
@@ -2298,6 +2343,75 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 for index, table in enumerate(tables)
             ],
         }
+
+    @app.post("/api/jobs/{job_id}/tables/refresh-preview")
+    def preview_report_table_refresh(
+        job_id: str,
+        body: TableRefreshPreviewRequest,
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        workspace = normalize_workspace(x_workspace_id)
+        job = owned(job_id, workspace)
+        if job["status"] != "completed":
+            raise HTTPException(409, "只有已完成的报告可以预览 CSV 表格更新")
+        try:
+            table, refresh_id = _resolve_report_refresh_table(job["markdown"], body.table_id)
+            preview = preview_table_refresh(job["markdown"], refresh_id, body.csv_text)
+        except (TypeError, ValueError, KeyError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        preview["table"] = {
+            "id": table["id"],
+            "refresh_id": refresh_id,
+            "section": table["section"],
+            "caption": table.get("caption"),
+        }
+        return {
+            "table": preview["table"],
+            "headers": preview["headers"],
+            "rows": preview["rows"],
+            "row_count": preview["row_count"],
+            "revision": markdown_revision(job["markdown"]),
+        }
+
+    @app.post("/api/jobs/{job_id}/tables/refresh")
+    def refresh_report_table(
+        job_id: str,
+        body: TableRefreshRequest,
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        workspace = normalize_workspace(x_workspace_id)
+        job = owned(job_id, workspace)
+        if job["status"] != "completed":
+            raise HTTPException(409, "只有已完成的报告可以更新表格")
+
+        current_revision = markdown_revision(job["markdown"])
+        if body.revision != current_revision:
+            raise HTTPException(409, "报告内容已更新，请重新预览 CSV 后再保存")
+
+        try:
+            _, refresh_id = _resolve_report_refresh_table(job["markdown"], body.table_id)
+            refreshed = preview_table_refresh(job["markdown"], refresh_id, body.csv_text)
+            markdown = refreshed["updated_markdown"]
+            chart_blocks = refresh_chart_blocks(markdown, job.get("chart_blocks") or [])
+        except (TypeError, ValueError, KeyError) as exc:
+            raise HTTPException(422, f"CSV 表格更新失败：{exc}") from exc
+
+        source_name = body.source_name.strip() or "数据文件.csv"
+        version_name = f"CSV 更新：{source_name[:65]}"
+        if not app.state.store.update_completed_report(
+            job_id,
+            workspace,
+            job["title"],
+            markdown,
+            chart_blocks,
+            version_name,
+            expected_markdown=job["markdown"],
+            expected_updated_at=job["updated_at"],
+        ):
+            raise HTTPException(409, "报告内容已更新，请重新预览 CSV 后再保存")
+
+        updated_job = owned(job_id, workspace)
+        return {**updated_job, "revision": markdown_revision(updated_job["markdown"])}
 
     @app.post("/api/jobs/{job_id}/chart-tables")
     def mark_report_chart_tables(

@@ -264,6 +264,16 @@
       <p id="report-tables-status" class="report-tables-status" role="status" aria-live="polite"></p>
       <div id="report-tables-list" class="report-tables-list"></div>
       <div class="report-table-workbook-footer"><span id="report-tables-selection-status" role="status" aria-live="polite">已选择 0 张表</span><button id="report-tables-download" class="button primary" type="button" disabled>下载 Excel 工作簿</button></div>
+      <div class="report-table-refresh">
+        <div class="report-table-refresh-heading"><h4>用 CSV 更新报告表格</h4><p>预览不会修改报告；确认保存后，所选表格将替换为 CSV 内容。</p></div>
+        <div class="report-table-refresh-controls">
+          <label>CSV 文件<input id="report-table-refresh-file" type="file" accept=".csv,text/csv" aria-describedby="report-table-refresh-status"></label>
+          <label>目标表格<select id="report-table-refresh-target" aria-describedby="report-table-refresh-status"><option value="">请选择报告表格</option></select></label>
+          <div class="report-table-refresh-actions"><button id="report-table-refresh-preview-button" class="button secondary" type="button" disabled>预览更新</button><button id="report-table-refresh-cancel" class="button secondary" type="button" disabled>取消预览</button><button id="report-table-refresh-confirm" class="button primary" type="button" disabled>确认并保存更新</button></div>
+        </div>
+        <p id="report-table-refresh-status" class="report-table-refresh-status" role="status" aria-live="polite">选择 CSV 文件和目标表格后，可先预览更新内容。</p>
+        <div id="report-table-refresh-preview" class="report-table-refresh-preview" hidden></div>
+      </div>
     </section>
     <section id="executive-summary-panel" class="executive-summary-panel" hidden aria-labelledby="executive-summary-title">
       <div class="executive-summary-heading">
