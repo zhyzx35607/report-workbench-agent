@@ -415,11 +415,14 @@
       <div class="report-version-controls">
         <label>较早版本<select id="report-version-left" disabled><option value="">正在读取版本…</option></select></label>
         <label>较新版本<select id="report-version-right" disabled><option value="">正在读取版本…</option></select></label>
+        <label>导出 Word 版本<select id="report-version-docx-version" disabled><option value="">正在读取版本…</option></select></label>
+        <button id="report-version-export-docx" class="button secondary" type="button" disabled>下载 Word（.docx）</button>
         <label>比较章节<select id="report-version-section" disabled><option value="">比较版本后选择</option></select></label>
         <label class="report-version-changes"><input id="report-version-changes-only" type="checkbox" checked>只看变化</label>
         <button id="report-version-compare-button" class="button secondary" type="button" disabled>比较整份报告</button>
         <button id="report-version-compare-section-button" class="button secondary" type="button" disabled>比较所选章节</button>
       </div>
+      <p id="report-version-docx-status" class="report-version-status" role="status" aria-live="polite">请选择已完成的报告并保存版本后下载 Word。</p>
       <p id="report-version-status" class="report-version-status" role="status"></p>
       <div id="report-version-results" class="report-version-results"></div>
     </section>

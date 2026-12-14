@@ -51,3 +51,62 @@ Chromium 159 的真实界面实点预览、打印预览、Markdown（由项目 M
 ```
 
 `tests/test_citation_checker_smoke.py` 原有缺失编号、两个非法编号、未引用来源及 `citation_count == 3` 等断言仍在；修改输入不改变这些计数和问题列表。Python 3.11/3.12 均按工作流原顺序执行安装、完整 pytest、variance_brief pytest 和 Node UI 竞态测试；两组命令均通过。全工作区 gitleaks 脱敏扫描无泄漏。
+
+## Word 可编辑导出独立复核（2026-12-14）
+
+### 相对任务基线的完整差异
+
+任务基线为 `12e0202`。三次任务提交及相对基线的累计差异如下；本轮仅补充验证材料和冒烟断言修正，不改变产品工作流：
+
+| 提交 | 相对上一提交的内容 | 文件统计 |
+|---|---|---|
+| `1467135` | 新增 Markdown→可编辑 DOCX 转换器、报告版本 DOCX API、版本选择与未保存提示 UI、示例、单元测试和真实浏览器冒烟脚本 | 10 个文件，`1038 insertions(+), 11 deletions(-)` |
+| `3b4b52d` | 修正两个测试中的 Markdown 链接和图片部件读取，兼容 CI 依赖版本 | 2 个测试文件，`3 insertions(+), 2 deletions(-)` |
+| `a7393d4` | 将版本导出测试的数值断言改为读取 Word 表格单元格，避免正文文本误判 | 1 个测试文件，`4 insertions(+), 1 deletion(-)` |
+| **累计（`12e0202..a7393d4`）** | **完整实现差异** | **10 个文件，`1042 insertions(+), 11 deletions(-)`** |
+
+累计变更文件的完整清单：
+
+- `README.md`：补充 Word 导出能力、API 和验证说明。
+- `examples/docx-export/示例-海岚市社区服务简报.md`：新增包含标题、列表、表格和普通链接的示例报告。
+- `report_workbench/app.py`：增加保存版本 DOCX 导出路由、版本元数据响应头和版本范围校验。
+- `report_workbench/static/app.js`：增加保存版本选择、导出入口、未保存修改提示及下载状态处理。
+- `report_workbench/static/index.html`：增加版本选择与导出控件。
+- `report_workbench_agent/docx_export/__init__.py`：导出转换器公共入口。
+- `report_workbench_agent/docx_export/core.py`：实现标题层级、原生列表、表格、外部链接、图片和 Markdown 块转换为可继续编辑的 DOCX。
+- `scripts/smoke_export_docx.py`：真实 Uvicorn + Chromium 冒烟、下载文件解析、API 前后快照对比和页面异常收集。
+- `tests/test_docx_export.py`：新增 4 个高信号转换器测试，覆盖标题、表格、原生编号、链接和危险链接降级。
+- `tests/test_report_version_compare.py`：扩展保存版本 DOCX 导出测试，覆盖版本标识、保存时间、历史版本隔离、表格数值、图表元数据、图片和工作区权限。
+
+工作流检查：`git diff 12e0202..a7393d4 -- .github/workflows/*.yml` 无输出，`.github/workflows/test.yml` 未变化。工作流仍只执行 Python 3.11/3.12 矩阵、依赖安装、完整 pytest、`variance_brief` pytest 和 Node UI 竞态测试。
+
+### 真实浏览器冒烟
+
+使用真实 Chromium `159.0.8154.6`、临时 Uvicorn 服务和虚构数据执行：
+
+```bash
+. .venv/bin/activate
+python -m py_compile scripts/smoke_export_docx.py
+python scripts/smoke_export_docx.py \
+  --browser /root/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome \
+  --output-dir /data/factory-tmp/auto-20261214-report-word-handoff/report-docx-export-smoke
+```
+
+结果为通过，证据文件均为本次实际运行产生：
+
+- 实际下载的 Word：`/data/factory-tmp/auto-20261214-report-word-handoff/report-docx-export-smoke/所选保存版本.docx`（`37681` bytes，ZIP 校验通过）。
+- 成功页面截图：`/data/factory-tmp/auto-20261214-report-word-handoff/report-docx-export-smoke/成功页面.png`。
+- 失败路径截图：`/data/factory-tmp/auto-20261214-report-word-handoff/report-docx-export-smoke/失败页面.png`。
+- 结构化结果：`/data/factory-tmp/auto-20261214-report-word-handoff/report-docx-export-smoke/验证结果.json`。
+- 应用日志：`/data/factory-tmp/auto-20261214-report-word-handoff/report-docx-export-smoke/应用日志.txt`。
+
+验证结果 JSON 记录的保存版本为“结构化内容正式版”，版本 ID 为 `1cdf7d6f-5fe0-4062-971f-16619cca4dd0`，保存时间为 `2026-12-14T05:31:05.538897+00:00`；浏览器下载建议文件名为 `报告版本-e03b7e37-1cdf7d6f.docx`。响应头 `X-Report-Version-Id` 和 `X-Report-Version-Saved-At` 均与所选版本一致。
+
+独立复核通过以下内容：
+
+- 标题和二级标题保留为 Word `Heading1`/`Heading2`，大纲级别分别为 `0`/`1`。
+- 无序列表和有序列表保留为 Word 原生 `bullet`/`decimal` 编号，顺序和正文内容正确。
+- 3×3 表格保留为可编辑 Word 表格，表头、两行数据和顺序正确。
+- 普通 HTTPS 链接保留为外部 Word 超链接，目标为 `https://example.org/synthetic-reading-study`。
+- 未保存草稿仍显示在浏览器编辑器中，且未出现在下载 DOCX；保存版本名称、保存时间和版本编号写入 DOCX 并单独核验。
+- 导出前后 API 报告、版本列表和全部版本快照完全一致；页面异常数为 `0`，HTTP 5xx 数为 `0`。
