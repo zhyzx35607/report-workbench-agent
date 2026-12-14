@@ -770,7 +770,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 store.update(job_id, stage="核验数值并整理报告", progress=90)
                 audit = await asyncio.to_thread(verify_numbers, model_text, evidence, tool_results) if model_text is not None else None
                 report = await asyncio.to_thread(engine.compose_report, request, evidence, model_text, trace, audit)
-                report = ensure_report_table_ids(report)
                 store.update(job_id, status="completed", stage="报告已保存", progress=100, markdown=report,
                              faithfulness=json.dumps(audit, ensure_ascii=False), evidence=json.dumps(evidence, ensure_ascii=False))
                 return
@@ -989,7 +988,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             resources.append(resource)
             resource_url = f"/api/jobs/{report_id}/resources/{resource_id}?workspace={workspace}"
             markdown = markdown.replace(f"](docx-image:{index})", f"]({resource_url})")
-        markdown = ensure_report_table_ids(markdown)
 
         title = (document.get("title") or "").strip() or Path(filename).stem or "导入的 Word 报告"
         title = title[:120]
@@ -1774,7 +1772,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             raise HTTPException(422, f"请填写必填字段：{missing}")
         report_id = str(uuid4())
         app.state.store.create_template_report(report_id, workspace, body.title.strip(),
-                                               ensure_report_table_ids(rendered["markdown"]), template_id)
+                                               rendered["markdown"], template_id)
         return {"id": report_id}
 
     @app.get("/api/jobs/{job_id}/template-sections")
