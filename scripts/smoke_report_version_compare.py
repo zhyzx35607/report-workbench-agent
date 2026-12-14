@@ -231,7 +231,12 @@ def run_browser(base_url: str, browser_path: str | None, output: Path, restart_s
             assert page.locator("#report-version-right").input_value() == versions["定稿"]["id"]
             open_editor(page)
             draft = current_markdown + "\n" + DRAFT
-            page.locator("#report-markdown-editor").fill(draft)
+            with page.expect_response(
+                lambda response: response.request.method == "POST"
+                and urlsplit(response.url).path == f"/api/jobs/{report_id}/chart-tables"
+            ) as draft_tables:
+                page.locator("#report-markdown-editor").fill(draft)
+            assert draft_tables.value.ok, f"编辑草稿后刷新表格目录失败：{draft_tables.value.status}"
             editor_markdown_before_compare = page.locator("#report-markdown-editor").input_value()
             assert editor_markdown_before_compare == draft, "保存后编辑器正文与未保存草稿基线不符"
             page.locator("#report-editor > summary").click()
@@ -415,7 +420,10 @@ def run_browser(base_url: str, browser_path: str | None, output: Path, restart_s
                 expect(exported.locator("main")).to_contain_text(versions[name]["saved_at"])
             expect(exported.locator("section").nth(0).locator("del")).to_have_text("有所")
             expect(exported.locator("section").nth(0).locator("ins")).to_have_text("持续")
-            expect(exported.locator(".changed-cell")).to_have_text(["10", "12"])
+            detail_export = exported.locator("section").filter(
+                has=exported.get_by_role("heading", name="明细", exact=True)
+            )
+            expect(detail_export.locator(".changed-cell")).to_have_text(["10", "12"])
             check_images(exported, "img", image_colors)
             assert exported.locator("img").evaluate_all("images => images.every(image => image.src.startsWith('data:image/png;base64,'))")
             assert not network_requests, network_requests
