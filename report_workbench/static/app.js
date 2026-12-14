@@ -3175,6 +3175,7 @@ async function download(format) {
 }
 $("export-md").onclick=()=>checkBeforeAction('导出 Markdown', () => download('md'));
 $("export-html").onclick=()=>checkBeforeAction('导出 HTML', () => download('html'));
+$("export-pdf").onclick=()=>checkBeforeAction('导出 PDF', () => download('pdf'));
 async function downloadOutline(format) {
   if (activeJob?.id !== activeId || activeJob?.status !== 'completed') return;
   const id = activeId, owner = workspace;
