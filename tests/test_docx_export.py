@@ -78,7 +78,7 @@ def test_export_docx_uses_separate_native_numbering_and_honors_ordered_start():
 
 def test_export_docx_creates_external_hyperlinks_in_body_and_table_cells():
     docx_bytes = export_docx(
-        "查看[**重要**与_补充_](https://example.org/report?year=2026)，或联系[支持](mailto:help@example.org)。\n\n"
+        "查看[**重要**与*补充*](https://example.org/report?year=2026)，或联系[支持](mailto:help@example.org)。\n\n"
         "[不安全](javascript:alert%281%29)\n\n"
         "| 来源 |\n| --- |\n| [数据集](https://data.example.org/source) |",
         "报告",

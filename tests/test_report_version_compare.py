@@ -155,7 +155,8 @@ def test_three_saved_report_versions_compare_and_export_offline(tmp_path):
         assert document.tables[0].rows[1].cells[1].text == "12"
         assert any(table.rows[1].cells[0].text == "旧版渠道" for table in document.tables)
         assert len(document.inline_shapes) == 1
-        with Image.open(BytesIO(document.part.package.image_parts[0].blob)) as exported_image:
+        image_part = next(iter(document.part.package.image_parts))
+        with Image.open(BytesIO(image_part.blob)) as exported_image:
             assert exported_image.convert("RGB").getpixel((0, 0)) == (255, 0, 0)
         assert client.get(
             f"/api/jobs/{report_id}/versions/{uuid4()}/export.docx", headers=workspace,
