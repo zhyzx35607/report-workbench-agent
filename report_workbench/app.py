@@ -62,6 +62,7 @@ from report_workbench_agent.report_table_refresh.core import (
 from report_workbench_agent.table_workbook import list_tables
 from report_workbench_agent.docx_import import convert_docx
 from report_workbench_agent.docx_export import export_docx
+from report_workbench_agent.pdf_export import export_pdf
 from report_workbench_agent.version_compare.core import compare_sections, export_markdown_summary
 from report_workbench_agent.section_version_compare import compare_section_versions
 from report_workbench_agent.chapter_reorder import (
@@ -2954,8 +2955,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         job = owned(job_id, workspace)
         if job['status'] != 'completed':
             raise HTTPException(409, "只有完成的报告可以导出")
-        if format not in {"md", "html", "pptx"}:
-            raise HTTPException(400, "只支持 md、html 或 pptx 导出")
+        if format not in {"md", "html", "pptx", "pdf"}:
+            raise HTTPException(400, "只支持 md、html、pptx 或 pdf 导出")
         headers = {"Content-Disposition": f'attachment; filename="report-{job_id[:8]}.{format}"', "X-Content-Type-Options": "nosniff"}
         checklist_markdown = section_checklists_markdown(job.get('section_checklists', []))
         markdown = "\n\n".join(part for part in (
@@ -2990,7 +2991,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             job.get('brand_kit'), include_toc, job.get('sources', []),
         )
         settings = normalize_print_layout(app.state.store.report_print_layout(job_id, workspace))
-        return HTMLResponse(apply_print_layout(document, job['title'], settings), headers=headers)
+        document = apply_print_layout(document, job['title'], settings)
+        if format == "pdf":
+            return Response(export_pdf(document), media_type="application/pdf", headers=headers)
+        return HTMLResponse(document, headers=headers)
 
     @app.get("/api/jobs/{job_id}/outline")
     def report_outline(job_id: str, x_workspace_id: str | None = Header(default=None)):
