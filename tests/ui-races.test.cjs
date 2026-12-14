@@ -20,6 +20,7 @@ const citationsClear = {
 async function harness({ missingElements = [] } = {}) {
   const elements = new Map(), pending = [], requests = [], downloads = [], prints = [], streams = [], timers = [], chartTimers = [];
   const clipboardWrites = [], legacyClipboardWrites = [];
+  let clipboardWrite = async text => clipboardWrites.push(text);
   let chartOptions, chartInvalidations = 0, chartRefreshes = 0;
   const missing = new Set(missingElements);
   const checkedTemplates = ['study', 'comparison', 'overview'];
@@ -36,6 +37,12 @@ async function harness({ missingElements = [] } = {}) {
       append(...values) {
         values.forEach(value => { if (value && typeof value === 'object') value.parentNode = this; });
         this.children.push(...values);
+      },
+      removeChild(child) {
+        const index = this.children.indexOf(child);
+        if (index >= 0) this.children.splice(index, 1);
+        child.parentNode = null;
+        return child;
       },
       setAttribute(name, value) { this[name] = value; },
       getAttribute(name) { return this[name]; }, focus() {},
@@ -101,11 +108,13 @@ async function harness({ missingElements = [] } = {}) {
     },
     crypto: { randomUUID: () => `workspace-${++uuid}` },
     localStorage: { getItem: () => null, setItem() {} },
-    navigator: { clipboard: { writeText: async text => clipboardWrites.push(text) } },
+    navigator: { clipboard: { writeText: text => clipboardWrite(text) } },
     document: { getElementById: el, createElement: element, body: documentBody,
       execCommand: command => {
         if (command !== 'copy') return false;
-        legacyClipboardWrites.push(documentBody.children.at(-1)?.value);
+        const outlineFallback = el('report-outline').children.at(-1)?.value;
+        const bodyFallback = documentBody.children.at(-1)?.value;
+        legacyClipboardWrites.push(outlineFallback ?? bodyFallback);
         return legacyCopyResult;
       },
       querySelectorAll: selector => {
@@ -150,6 +159,7 @@ async function harness({ missingElements = [] } = {}) {
     historyManual: () => { automaticHistory = false; },
     setConfirm: value => { confirmResult = value; },
     setLegacyCopyResult: value => { legacyCopyResult = value; },
+    setClipboardWrite: callback => { clipboardWrite = callback; },
     take,
     respond: (url, body) => take(url).resolve(response(body)),
     reject: (url, error) => take(url).reject(error),
@@ -282,6 +292,78 @@ test('report outline links preserve percent-encoded heading IDs in the preview',
 
   assert.equal(prevented, true);
   assert.equal(new URL(h.el('preview').src).hash, '#%2540');
+});
+
+test('report outline displays excerpts and copies a nested plain-text outline', async () => {
+  const h = await harness(), selecting = h.run("selectJob('A')");
+  h.respond('/api/jobs/A', {...report('A'), markdown: '# 经营月报\n## 销售分析'});
+  await selecting;
+  h.respond('/api/jobs/A/outline', { title: '经营月报', sections: [
+    { title: '经营月报', level: 1, anchor: '经营月报', content: '本月销售额增长。' },
+    { title: '销售分析', level: 2, anchor: '销售分析', content: '华东地区领先。' },
+    { title: '风险提示', level: 2, anchor: '风险提示', content: '' },
+  ] });
+  await settle();
+
+  const list = h.el('report-outline-list');
+  const root = list.children[0];
+  assert.equal(root.children[1].textContent, '本月销售额增长。');
+  assert.equal(root.children[2].children[0].children[1].textContent, '华东地区领先。');
+  assert.equal(h.el('outline-copy-text').disabled, false);
+
+  await h.el('outline-copy-text').onclick();
+  assert.deepEqual(h.clipboardWrites, [
+    '章节大纲\n\n- 经营月报 — 本月销售额增长。\n  - 销售分析 — 华东地区领先。\n  - 风险提示\n',
+  ]);
+  assert.equal(h.el('report-outline-status').textContent, '纯文本大纲已复制到剪贴板。');
+});
+
+test('report outline copy falls back to selected text and clears it when switching reports', async () => {
+  const h = await harness(), selecting = h.run("selectJob('A')");
+  h.respond('/api/jobs/A', {...report('A'), markdown: '# 经营月报'});
+  await selecting;
+  h.respond('/api/jobs/A/outline', { sections: [
+    { title: '经营月报', level: 1, content: '季度结果已确认。' },
+  ] });
+  await settle();
+  h.setClipboardWrite(async () => { throw new Error('clipboard unavailable'); });
+  h.setLegacyCopyResult(false);
+
+  await h.el('outline-copy-text').onclick();
+  const fallback = h.el('report-outline').children[0];
+  assert.equal(fallback.className, 'report-outline-copy-fallback');
+  assert.equal(fallback.value, '章节大纲\n\n- 经营月报 — 季度结果已确认。\n');
+  assert.equal(fallback.selected, true);
+  assert.deepEqual(h.legacyClipboardWrites, [fallback.value]);
+  assert.equal(h.el('report-outline-status').textContent, '大纲文本已选中，请按 Ctrl+C 或 ⌘C 手动复制。');
+
+  const switching = h.run("selectJob('B')");
+  assert.equal(h.el('outline-copy-text').disabled, true);
+  assert.equal(fallback.parentNode, null);
+  assert.equal(h.el('report-outline').hidden, true);
+  assert.deepEqual(h.el('report-outline-list').children, []);
+  h.respond('/api/jobs/B', {...report('B'), markdown: '# 新报告'});
+  await switching;
+  assert.equal(h.el('outline-copy-text').disabled, true);
+  h.respond('/api/jobs/B/outline', { sections: [] });
+  await settle();
+  assert.equal(h.el('outline-copy-text').disabled, true);
+});
+
+test('legacy clipboard success removes the temporary report-outline selection', async () => {
+  const h = await harness(), selecting = h.run("selectJob('A')");
+  h.respond('/api/jobs/A', {...report('A'), markdown: '# 经营月报'});
+  await selecting;
+  h.respond('/api/jobs/A/outline', { sections: [
+    { title: '经营月报', level: 1, content: '季度结果已确认。' },
+  ] });
+  await settle();
+  h.setClipboardWrite(async () => { throw new Error('clipboard unavailable'); });
+
+  await h.el('outline-copy-text').onclick();
+  assert.deepEqual(h.legacyClipboardWrites, ['章节大纲\n\n- 经营月报 — 季度结果已确认。\n']);
+  assert.equal(h.el('report-outline').children.length, 0);
+  assert.equal(h.el('report-outline-status').textContent, '纯文本大纲已复制到剪贴板。');
 });
 
 test('section checklist progress keeps its full denominator when filtering pending items', async () => {

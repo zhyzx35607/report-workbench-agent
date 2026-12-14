@@ -31,7 +31,7 @@ GitHub Actions 配置在 Python 3.11/3.12 上执行 Python 与 JavaScript 测试
 
 ## 常用报告段落真实浏览器冒烟（2026-12-11）
 
-执行 `/tmp/report-reusable-blocks-venv/bin/python scripts/smoke_reusable_blocks.py --browser /root/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome`。脚本启动真实 Uvicorn 应用和 Chromium 159.0.8154.6，以随机工作区及临时数据库创建两份合成报告；启动子进程前会移除所有 `REPORT_MODEL_*` 环境变量。无真实报告或模型凭据参与验证。
+执行 `<venv>/bin/python scripts/smoke_reusable_blocks.py --browser /path/to/chromium`。脚本启动真实 Uvicorn 应用和 Chromium 159.0.8154.6，以随机工作区及临时数据库创建两份合成报告；启动子进程前会移除所有 `REPORT_MODEL_*` 环境变量。无真实报告或模型凭据参与验证。
 
 冒烟实际选中来源报告中的文字并保存为常用片段，在另一份报告中搜索、插入、修改正文并保存；随后从历史记录重开两份报告，确认已保存正文及版本快照一致，并在打印预览页确认片段正文存在。最后编辑并保存片段名称、分类与正文，再删除片段。完整流程通过，页面异常和 API 错误均为 0。未新增 Mock 测试。
 
@@ -88,17 +88,17 @@ Chromium 159 的真实界面实点预览、打印预览、Markdown（由项目 M
 . .venv/bin/activate
 python -m py_compile scripts/smoke_export_docx.py
 python scripts/smoke_export_docx.py \
-  --browser /root/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome \
-  --output-dir /data/factory-tmp/auto-20261214-report-word-handoff/report-docx-export-smoke
+  --browser /path/to/chromium \
+  --output-dir "$TMPDIR/report-docx-export-smoke"
 ```
 
 结果为通过，证据文件均为本次实际运行产生：
 
-- 实际下载的 Word：`/data/factory-tmp/auto-20261214-report-word-handoff/report-docx-export-smoke/所选保存版本.docx`（`37681` bytes，ZIP 校验通过）。
-- 成功页面截图：`/data/factory-tmp/auto-20261214-report-word-handoff/report-docx-export-smoke/成功页面.png`。
-- 失败路径截图：`/data/factory-tmp/auto-20261214-report-word-handoff/report-docx-export-smoke/失败页面.png`。
-- 结构化结果：`/data/factory-tmp/auto-20261214-report-word-handoff/report-docx-export-smoke/验证结果.json`。
-- 应用日志：`/data/factory-tmp/auto-20261214-report-word-handoff/report-docx-export-smoke/应用日志.txt`。
+- 实际下载的 Word：`$TMPDIR/report-docx-export-smoke/所选保存版本.docx`（`37681` bytes，ZIP 校验通过）。
+- 成功页面截图：`$TMPDIR/report-docx-export-smoke/成功页面.png`。
+- 失败路径截图：`$TMPDIR/report-docx-export-smoke/失败页面.png`。
+- 结构化结果：`$TMPDIR/report-docx-export-smoke/验证结果.json`。
+- 应用日志：`$TMPDIR/report-docx-export-smoke/应用日志.txt`。
 
 验证结果 JSON 记录的保存版本为“结构化内容正式版”，版本 ID 为 `1cdf7d6f-5fe0-4062-971f-16619cca4dd0`，保存时间为 `2026-12-14T05:31:05.538897+00:00`；浏览器下载建议文件名为 `报告版本-e03b7e37-1cdf7d6f.docx`。响应头 `X-Report-Version-Id` 和 `X-Report-Version-Saved-At` 均与所选版本一致。
 

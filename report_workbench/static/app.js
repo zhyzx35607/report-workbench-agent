@@ -14,7 +14,7 @@ let reportVersionsReportId = null, reportVersions = [], reportVersionsRequest = 
 let reportVersionDetails = new Map(), reportVersionSectionsRequest = 0;
 let reviewCommentsReportId = null, reviewComments = [], reviewCommentsProgress = {}, reviewCommentRequest = 0;
 let reviewShareReportId = null, reviewShareActive = false, reviewShareUrl = '', reviewShareRequest = 0;
-let reportOutlineReportId = null, reportOutlineRequest = 0, reportOutlineSections = [];
+let reportOutlineReportId = null, reportOutlineRequest = 0, reportOutlineSections = [], reportOutlineFallbackTextarea = null;
 let reportTablesReportId = null, reportTablesRequest = 0, reportTablesCatalog = [], reportTableSelection = new Set(), reportTablesTitle = '';
 let reportTableRefreshRequest = 0, reportTableRefreshBusy = false, reportTableRefreshCommitting = false, reportTableRefreshPreview = null;
 let executiveSummaryReportId = null, executiveSummaryRequest = 0, executiveSummaryVersions = [];
@@ -2724,17 +2724,20 @@ if (executiveSummaryControlsAvailable()) {
 function clearReportOutline() {
   reportOutlineRequest++;
   reportOutlineReportId = null;
+  if (reportOutlineFallbackTextarea?.parentNode) reportOutlineFallbackTextarea.parentNode.removeChild(reportOutlineFallbackTextarea);
+  reportOutlineFallbackTextarea = null;
   $('report-outline').hidden = true;
   $('report-outline-status').textContent = '';
   $('report-outline-list').replaceChildren();
   reportOutlineSections = [];
+  $('outline-copy-text').disabled = true;
   $('outline-export-md').disabled = true;
   $('outline-export-txt').disabled = true;
 }
 function renderReportOutline(sections) {
   const list = $('report-outline-list');
   list.replaceChildren();
-  const validSections = Array.isArray(sections) ? sections.filter(section => String(section?.title || '').trim()) : [];
+  const validSections = validReportOutlineSections(sections);
   if (!validSections.length) return false;
 
   const baseLevel = Math.min(...validSections.map(section => Math.max(1, Number(section.level) || 1)));
@@ -2773,6 +2776,8 @@ function renderReportOutline(sections) {
     } else {
       item.append(textNode('span', title));
     }
+    const excerpt = String(section.content || '').trim();
+    if (excerpt) item.append(textNode('p', excerpt, 'report-outline-content'));
     lists[Math.min(level - 1, lists.length - 1)].append(item);
     lastItems[level - 1] = item;
     lastItems.length = level;
@@ -2780,13 +2785,89 @@ function renderReportOutline(sections) {
   }
   return true;
 }
+function validReportOutlineSections(sections) {
+  return Array.isArray(sections) ? sections.filter(section => String(section?.title || '').trim()) : [];
+}
+function renderReportOutlineText(sections) {
+  const validSections = validReportOutlineSections(sections);
+  if (!validSections.length) return '章节大纲\n';
+  const baseLevel = Math.min(...validSections.map(section => Math.max(1, Number(section.level) || 1)));
+  const lines = ['章节大纲', ''];
+  for (const section of validSections) {
+    const level = Math.max(1, Number(section.level) || baseLevel);
+    const depth = Math.max(0, level - baseLevel);
+    const title = String(section.title ?? '');
+    const content = String(section.content ?? '');
+    const excerpt = content ? ` — ${content}` : '';
+    lines.push(`${'  '.repeat(depth)}- ${title}${excerpt}`);
+  }
+  return `${lines.join('\n')}\n`;
+}
+function removeReportOutlineFallback() {
+  if (reportOutlineFallbackTextarea?.parentNode) reportOutlineFallbackTextarea.parentNode.removeChild(reportOutlineFallbackTextarea);
+  reportOutlineFallbackTextarea = null;
+}
+async function copyReportOutline() {
+  const id = reportOutlineReportId, request = reportOutlineRequest, owner = workspace;
+  const sections = reportOutlineSections;
+  if (!id || !validReportOutlineSections(sections).length || $('outline-copy-text').disabled) return;
+  const current = () => request === reportOutlineRequest && reportOutlineReportId === id && activeId === id && workspace === owner;
+  const outlineText = renderReportOutlineText(sections);
+  removeReportOutlineFallback();
+  $('outline-copy-text').disabled = true;
+  $('report-outline-status').textContent = '正在复制纯文本大纲…';
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(outlineText);
+        if (!current()) return;
+        $('report-outline-status').textContent = '纯文本大纲已复制到剪贴板。';
+        return;
+      } catch {
+        // Continue with the browser's legacy clipboard command.
+      }
+    }
+    if (!current()) return;
+    const textarea = document.createElement('textarea');
+    textarea.className = 'report-outline-copy-fallback';
+    textarea.value = outlineText;
+    textarea.rows = 3;
+    textarea.setAttribute('readonly', '');
+    textarea.setAttribute('aria-label', '供手动复制的报告演示提纲');
+    $('report-outline').append(textarea);
+    reportOutlineFallbackTextarea = textarea;
+    textarea.focus();
+    textarea.select();
+    let copied = false;
+    try {
+      copied = document.execCommand('copy');
+    } catch {
+      copied = false;
+    }
+    if (!current()) {
+      removeReportOutlineFallback();
+      return;
+    }
+    if (copied) {
+      removeReportOutlineFallback();
+      $('report-outline-status').textContent = '纯文本大纲已复制到剪贴板。';
+    } else {
+      $('report-outline-status').textContent = '大纲文本已选中，请按 Ctrl+C 或 ⌘C 手动复制。';
+    }
+  } finally {
+    if (current()) $('outline-copy-text').disabled = false;
+  }
+}
 async function loadReportOutline(id, force = false) {
   if (!force && reportOutlineReportId === id) return;
   const request = ++reportOutlineRequest, owner = workspace;
+  removeReportOutlineFallback();
   reportOutlineReportId = id;
   $('report-outline').hidden = false;
   $('report-outline-status').textContent = '正在读取章节大纲…';
   $('report-outline-list').replaceChildren();
+  reportOutlineSections = [];
+  $('outline-copy-text').disabled = true;
   $('outline-export-md').disabled = true;
   $('outline-export-txt').disabled = true;
   const current = () => request === reportOutlineRequest && reportOutlineReportId === id && activeId === id && owner === workspace;
@@ -2794,8 +2875,10 @@ async function loadReportOutline(id, force = false) {
     const data = await (await api(`/api/jobs/${encodeURIComponent(id)}/outline`)).json();
     if (!current()) return;
     reportOutlineSections = Array.isArray(data.sections) ? data.sections : [];
-    const hasSections = renderReportOutline(data.sections);
-    $('report-outline-status').textContent = hasSections ? `${data.sections.length} 个章节` : '报告暂无可导出的章节大纲。';
+    const hasSections = renderReportOutline(reportOutlineSections);
+    const sectionCount = validReportOutlineSections(reportOutlineSections).length;
+    $('report-outline-status').textContent = hasSections ? `${sectionCount} 个章节` : '报告暂无可导出的章节大纲。';
+    $('outline-copy-text').disabled = !hasSections;
     $('outline-export-md').disabled = !hasSections;
     $('outline-export-txt').disabled = !hasSections;
   } catch (error) {
@@ -3234,6 +3317,7 @@ async function downloadOutline(format) {
 }
 $('outline-export-md').onclick = () => downloadOutline('md');
 $('outline-export-txt').onclick = () => downloadOutline('txt');
+$('outline-copy-text').onclick = copyReportOutline;
 function presentationItem(kind, id, title, checked = true) {
   const item = document.createElement('li');
   item.className = 'presentation-item'; item.dataset.kind = kind;

@@ -9,7 +9,7 @@ from report_workbench.app import create_app
 REPORT = """# 季度运营报告
 
 ## 执行摘要
-这段正文不得包含在大纲文件中。
+这段正文作为摘要导出。
 
 ### 关键发现
 更多正文。
@@ -30,7 +30,7 @@ class _HeadingIds(HTMLParser):
             self.ids.append(attributes["id"])
 
 
-def test_report_outline_preview_and_downloads_link_without_body_text(tmp_path):
+def test_report_outline_preview_and_downloads_include_section_excerpts(tmp_path):
     workspace = str(uuid4())
     report_id = str(uuid4())
 
@@ -53,10 +53,13 @@ def test_report_outline_preview_and_downloads_link_without_body_text(tmp_path):
 
         assert preview.status_code == report_preview.status_code == 200
         sections = preview.json()["sections"]
-        assert [(section["title"], section["level"], section["anchor"]) for section in sections] == [
-            ("执行摘要", 2, "执行摘要"),
-            ("关键发现", 3, "关键发现"),
-            ("执行摘要", 2, "执行摘要-2"),
+        assert [
+            (section["title"], section["level"], section["anchor"], section["content"])
+            for section in sections
+        ] == [
+            ("执行摘要", 2, "执行摘要", "这段正文作为摘要导出。"),
+            ("关键发现", 3, "关键发现", "更多正文。"),
+            ("执行摘要", 2, "执行摘要-2", "重复标题仍须链接到不同章节。"),
         ]
         report_headings = _HeadingIds()
         report_headings.feed(report_preview.text)
@@ -70,6 +73,7 @@ def test_report_outline_preview_and_downloads_link_without_body_text(tmp_path):
         assert "[执行摘要](#执行摘要)" in markdown.text
         assert "  - [关键发现](#关键发现)" in markdown.text
         assert "[执行摘要](#执行摘要-2)" in markdown.text
+        assert "这段正文作为摘要导出。" in markdown.text
         assert "  - 关键发现" in plain_text.text
-        assert "这段正文不得包含" not in markdown.text + plain_text.text
+        assert "这段正文作为摘要导出。" in plain_text.text
 
