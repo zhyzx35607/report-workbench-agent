@@ -52,6 +52,22 @@ def test_statistics_change_with_input_and_missing_cells():
     assert first["source"]["sha256"] != second["source"]["sha256"]
 
 
+def test_source_metadata_preserves_a_valid_original_url():
+    source = engine.Source(
+        name="source.md",
+        kind="md",
+        content="来源正文",
+        url="https://example.org/original?ref=report",
+    )
+
+    assert engine.metadata(source)["url"] == "https://example.org/original?ref=report"
+
+
+def test_source_rejects_non_http_original_url():
+    with pytest.raises(ValueError, match=r"HTTP\(S\)"):
+        engine.Source(name="source.md", kind="md", content="来源正文", url="javascript:alert(1)")
+
+
 def test_decimal_statistics_do_not_introduce_binary_rounding():
     source = engine.Source(name="time.csv", kind="csv", content="hours\n0.1\n0.2\n")
     assert engine.analyze_csv(source)["columns"][0]["total"] == "0.3"

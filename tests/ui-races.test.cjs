@@ -19,7 +19,7 @@ const citationsClear = {
 };
 
 async function harness({ missingElements = [] } = {}) {
-  const elements = new Map(), pending = [], requests = [], downloads = [], prints = [], streams = [], timers = [], chartTimers = [];
+  const elements = new Map(), pending = [], requests = [], downloads = [], downloadBlobs = [], prints = [], streams = [], timers = [], chartTimers = [];
   const clipboardWrites = [], legacyClipboardWrites = [];
   let clipboardWrite = async text => clipboardWrites.push(text);
   let chartOptions, chartInvalidations = 0, chartRefreshes = 0;
@@ -104,7 +104,7 @@ async function harness({ missingElements = [] } = {}) {
       }
     },
     URL: class extends URL {
-      static createObjectURL() { return 'blob:test-report'; }
+      static createObjectURL(blob) { downloadBlobs.push(blob); return 'blob:test-report'; }
       static revokeObjectURL() {}
     },
     crypto: { randomUUID: () => `workspace-${++uuid}` },
@@ -153,7 +153,7 @@ async function harness({ missingElements = [] } = {}) {
     assert.notEqual(index, -1, `Expected an outstanding request for ${url}`);
     return pending.splice(index, 1)[0];
   }
-  return { el, requests, downloads, prints, streams, pending, timers, chartTimers, checkedTemplates,
+  return { el, requests, downloads, downloadBlobs, prints, streams, pending, timers, chartTimers, checkedTemplates,
     clipboardWrites, legacyClipboardWrites, documentBody,
     chartOptions, chartInvalidations: () => chartInvalidations, chartRefreshes: () => chartRefreshes,
     run: code => vm.runInContext(code, context),
@@ -167,6 +167,84 @@ async function harness({ missingElements = [] } = {}) {
     response,
   };
 }
+
+test('报告来源清单按章节渲染，并安全呈现来源链接', async () => {
+  const h = await harness(), selecting = h.run("selectJob('A')");
+  h.respond('/api/jobs/A', {...report('A'), markdown: '# 报告\n\n## 市场概况'}); await selecting;
+  h.respond('/api/jobs/A/source-index', {
+    report_id: 'A',
+    sections: [
+      {title: '市场概况', level: 2, sources: [
+        {source_index: 1, name: '官方统计', url: 'https://example.com/stats'},
+        {source_index: 2, name: '无效链接', url: 'javascript:alert(1)'},
+      ]},
+      {title: '建议', level: 2, sources: [
+        {source_index: 3, name: '行业报告', url: 'http://example.com/report'},
+      ]},
+    ],
+  });
+  await settle();
+
+  const container = h.el('report-source-index-sections');
+  assert.equal(h.el('report-source-index').hidden, false);
+  assert.equal(h.el('report-source-index-status').textContent, '2 个章节 · 3 条来源');
+  assert.equal(container.children.length, 2);
+  assert.equal(container.children[0].children[0].textContent, '市场概况');
+  const firstSectionSources = container.children[0].children[1].children;
+  assert.equal(firstSectionSources[0].children[0].tagName, 'A');
+  assert.equal(firstSectionSources[0].children[0].textContent, '来源 1：官方统计');
+  assert.equal(firstSectionSources[0].children[0].href, 'https://example.com/stats');
+  assert.equal(firstSectionSources[0].children[0].target, '_blank');
+  assert.equal(firstSectionSources[0].children[0].rel, 'noopener noreferrer');
+  assert.equal(firstSectionSources[1].children[0].tagName, 'SPAN');
+  assert.equal(firstSectionSources[1].children[0].textContent, '来源 2：无效链接');
+  assert.equal(container.children[1].children[0].textContent, '建议');
+});
+
+test('报告来源清单导出 Markdown Blob，并丢弃切换报告后的过期响应', async () => {
+  const h = await harness(), selecting = h.run("selectJob('A')");
+  h.respond('/api/jobs/A', {...report('A'), markdown: '# 报告 A'}); await selecting;
+  const staleIndexRequest = h.take('/api/jobs/A/source-index');
+
+  const switching = h.run("selectJob('B')");
+  h.respond('/api/jobs/B', {...report('B'), markdown: '# 报告 B'}); await switching;
+  const currentIndexRequest = h.take('/api/jobs/B/source-index');
+  currentIndexRequest.resolve(h.response({report_id: 'B', sections: [
+    {title: '报告 B 章节', sources: [{source_index: 1, name: 'B 来源', url: 'https://example.com/b'}]},
+  ]}));
+  await settle();
+  staleIndexRequest.resolve(h.response({report_id: 'A', sections: [
+    {title: '过期章节', sources: [{source_index: 9, name: 'A 来源', url: 'https://example.com/a'}]},
+  ]}));
+  await settle();
+  assert.equal(h.el('report-source-index-status').textContent, '1 个章节 · 1 条来源');
+  assert.equal(h.el('report-source-index-sections').children[0].children[0].textContent, '报告 B 章节');
+
+  const markdownBlob = {content: '# 报告 B 来源清单\n', type: 'text/markdown'};
+  const downloading = h.el('report-source-index-export-md').onclick();
+  h.respond('/api/jobs/B/source-index.md', markdownBlob);
+  await downloading;
+  assert.equal(h.downloadBlobs.length, 1);
+  assert.equal(h.downloadBlobs[0], markdownBlob);
+  assert.equal(h.downloadBlobs[0].content, '# 报告 B 来源清单\n');
+  assert.equal(h.downloads[0].name, '报告来源清单-B.md');
+  assert.equal(h.downloads[0].href, 'blob:test-report');
+
+  const staleDownloading = h.el('report-source-index-export-md').onclick();
+  const staleDownloadRequest = h.take('/api/jobs/B/source-index.md');
+  const selectingC = h.run("selectJob('C')");
+  h.respond('/api/jobs/C', {...report('C'), markdown: '# 报告 C'}); await selectingC;
+  const indexC = h.take('/api/jobs/C/source-index');
+  indexC.resolve(h.response({report_id: 'C', sections: [
+    {title: '报告 C 章节', sources: [{source_index: 1, name: 'C 来源', url: 'https://example.com/c'}]},
+  ]}));
+  await settle();
+  staleDownloadRequest.resolve(h.response({content: '# 过期的报告 B 来源清单\n'}));
+  await staleDownloading;
+  assert.equal(h.downloadBlobs.length, 1);
+  assert.equal(h.downloads.length, 1);
+  assert.equal(h.el('report-source-index-sections').children[0].children[0].textContent, '报告 C 章节');
+});
 
 test('报告表格检查只为当前正文应用最新来源 ID', async () => {
   const h = await harness(), selecting = h.run("selectJob('A')");

@@ -153,8 +153,14 @@ def prepare_source_footnotes(markdown: str, sources: list[dict]) -> tuple[str, l
         if _is_escaped(markdown, match.start()):
             continue
 
-        source_index = int(match.group(1))
-        if source_index < 1 or source_index > len(sources):
+        source_index_text = match.group(1).lstrip("0") or "0"
+        maximum_index = str(len(sources))
+        if len(source_index_text) > len(maximum_index) or (
+            len(source_index_text) == len(maximum_index) and source_index_text > maximum_index
+        ):
+            continue
+        source_index = int(source_index_text)
+        if source_index < 1:
             continue
         source = sources[source_index - 1]
         if not isinstance(source, dict):
