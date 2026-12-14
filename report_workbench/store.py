@@ -516,6 +516,46 @@ class Store:
                 self._snapshot_report(conn, report, version_name, timestamp)
         return cursor.rowcount == 1
 
+    def restore_completed_report_version(self, report_id, workspace, version_id):
+        timestamp = now()
+        with self.connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            report = conn.execute('SELECT * FROM jobs WHERE id=? AND workspace=?',
+                                  (report_id, workspace)).fetchone()
+            if report is None or report['status'] != 'completed':
+                return False
+            version = conn.execute('''SELECT id,name,title,markdown,chart_blocks,section_checklists
+                FROM report_versions WHERE id=? AND report_id=? AND workspace=?''',
+                                   (version_id, report_id, workspace)).fetchone()
+            if version is None:
+                return None
+            resources = conn.execute('''SELECT id,filename,media_type,content
+                FROM report_version_resources WHERE version_id=? ORDER BY rowid''',
+                                     (version_id,)).fetchall()
+
+            self._snapshot_report(conn, report, '恢复前快照', timestamp)
+            cursor = conn.execute('''UPDATE jobs SET title=?,markdown=?,chart_blocks=?,section_checklists=?,updated_at=?
+                WHERE id=? AND workspace=? AND status='completed' ''', (
+                version['title'], version['markdown'], version['chart_blocks'],
+                version['section_checklists'], timestamp, report_id, workspace,
+            ))
+            if cursor.rowcount != 1:
+                return False
+
+            conn.execute('DELETE FROM report_resources WHERE report_id=? AND workspace=?',
+                         (report_id, workspace))
+            conn.executemany('''INSERT INTO report_resources(
+                id,report_id,workspace,filename,media_type,content
+            ) VALUES(?,?,?,?,?,?)''', [
+                (resource['id'], report_id, workspace, resource['filename'],
+                 resource['media_type'], resource['content'])
+                for resource in resources
+            ])
+            restored = conn.execute('SELECT * FROM jobs WHERE id=? AND workspace=?',
+                                    (report_id, workspace)).fetchone()
+            self._snapshot_report(conn, restored, f"恢复：{version['name']}"[:80], timestamp)
+        return self.decode(restored)
+
     def save_budget_variance(self, report_id, workspace, payload):
         timestamp = now()
         with self.connect() as conn:

@@ -419,6 +419,21 @@
     </section>
     <section id="report-version-compare" class="report-version-compare" hidden aria-labelledby="report-version-compare-title">
       <div class="report-version-heading"><div><h3 id="report-version-compare-title">保存版本对比</h3><p>选择两个保存版本，查看整份报告或单个章节的文字、表格和图片变化。</p></div><div class="report-version-heading-actions"><button id="report-version-editor" class="button secondary" type="button" disabled>返回编辑器</button><button id="report-version-edit-newer" class="button secondary" type="button" disabled>编辑较新版本</button><button id="report-version-export" class="button secondary" type="button" disabled>下载整份报告改动清单</button><button id="report-version-export-md" class="button secondary" type="button" disabled>下载 Markdown 改动摘要</button></div></div>
+      <section class="report-version-history" aria-labelledby="report-version-history-title">
+        <div class="report-version-history-heading"><div><h4 id="report-version-history-title">整版版本历史</h4><p>查看任一保存版本的完整正文，也可将整份报告恢复到该版本。</p></div><button id="report-version-history-restore" class="button secondary" type="button" disabled>恢复此版本</button></div>
+        <p id="report-version-history-status" class="report-version-history-status" role="status" aria-live="polite">正在读取保存版本…</p>
+        <div class="report-version-history-layout">
+          <section class="report-version-history-list-panel" aria-labelledby="report-version-history-list-title">
+            <h5 id="report-version-history-list-title">所有保存版本</h5>
+            <ul id="report-version-history-list" class="report-version-history-list"></ul>
+          </section>
+          <section class="report-version-history-preview-panel" aria-labelledby="report-version-history-preview-title">
+            <h5 id="report-version-history-preview-title">版本正文预览</h5>
+            <p id="report-version-history-selected" class="report-version-history-selected"></p>
+            <pre id="report-version-history-preview"></pre>
+          </section>
+        </div>
+      </section>
       <div class="report-version-controls">
         <label>较早版本<select id="report-version-left" disabled><option value="">正在读取版本…</option></select></label>
         <label>较新版本<select id="report-version-right" disabled><option value="">正在读取版本…</option></select></label>
