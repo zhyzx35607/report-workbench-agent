@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the report print-preview PDF workflow through the real browser UI."""
+"""Exercise report-detail PDF download through the real application and browser UI."""
 from __future__ import annotations
 
 import argparse
@@ -23,6 +23,12 @@ ROOT = Path(__file__).resolve().parents[1]
 TITLE = "海岚市社区阅读服务评估（PDF打印合成报告）"
 BODY_MARKER = "PDF正文核验标记：海风社区馆与松林社区馆的合成评估结果。"
 DRAFT_MARKER = "仅留在编辑器的未保存PDF草稿-不应导出。"
+EXPORT_FAILURE_MESSAGE = "模拟 PDF 导出失败：请稍后重试。"
+TABLE_CELLS = (
+    "服务点", "本月到访", "借阅增长",
+    "海风社区馆", "一千二百人", "百分之十二",
+    "松林社区馆", "九百八十人", "百分之九",
+)
 MARKDOWN = f"""# {TITLE}
 
 ## 核心发现
@@ -30,6 +36,11 @@ MARKDOWN = f"""# {TITLE}
 {BODY_MARKER}
 
 两处社区馆的到访量均有增长，建议优先补足热门时段的馆员排班。
+
+| 服务点 | 本月到访 | 借阅增长 |
+| --- | --- | --- |
+| 海风社区馆 | 一千二百人 | 百分之十二 |
+| 松林社区馆 | 九百八十人 | 百分之九 |
 
 ## 后续建议
 
@@ -94,8 +105,11 @@ def inspect_pdf(path: Path) -> dict:
     if extraction.returncode:
         raise RuntimeError("无法读取 PDF 正文：" + extraction.stderr.strip())
     text = extraction.stdout
-    assert TITLE in text, "PDF 正文缺少报告标题"
+    normalized_text = re.sub(r"\s+", "", text)
+    assert re.sub(r"\s+", "", TITLE) in normalized_text, "PDF 正文缺少报告标题"
     assert BODY_MARKER in text, "PDF 正文缺少合成报告标记"
+    missing_cells = [cell for cell in TABLE_CELLS if cell not in text]
+    assert not missing_cells, f"PDF 正文缺少表格单元格：{missing_cells}"
     assert DRAFT_MARKER not in text, "未保存的编辑器草稿泄漏到 PDF"
 
     page_count: int | None = None
@@ -117,6 +131,7 @@ def inspect_pdf(path: Path) -> dict:
         "页数": page_count,
         "正文包含标题": True,
         "正文包含合成标记": True,
+        "正文包含完整表格": True,
         "未保存草稿已排除": True,
         "提取文本": text,
     }
@@ -126,12 +141,15 @@ def run_browser(base_url: str, browser_path: str | None, output_dir: Path, evide
     workspace = str(uuid4())
     errors: list[str] = []
     server_errors: list[str] = []
-    browser = context = page = preview = None
+    expected_console_errors: list[str] = []
+    expected_pdf_failure_active = [False]
+    browser = context = page = None
+    expected_pdf_failures: list[str] = []
     playwright_controller = sync_playwright()
     playwright = playwright_controller.start()
     try:
         browser = launch_browser(playwright, browser_path)
-        context = browser.new_context(viewport={"width": 1440, "height": 1050})
+        context = browser.new_context(viewport={"width": 1440, "height": 1050}, accept_downloads=True)
         context.add_init_script(
             f"if (window === window.top && location.origin === {json.dumps(base_url)}) "
             f"localStorage.setItem('report-workspace', {json.dumps(workspace)});"
@@ -139,18 +157,23 @@ def run_browser(base_url: str, browser_path: str | None, output_dir: Path, evide
 
         def observe_page(target) -> None:
             target.on("pageerror", lambda error: errors.append(f"pageerror: {error}"))
-            target.on(
-                "console",
-                lambda message: errors.append(f"console.error: {message.text}")
-                if message.type == "error" else None,
-            )
+
+            def observe_console(message) -> None:
+                if message.type != "error":
+                    return
+                if expected_pdf_failure_active[0] and "503" in message.text:
+                    expected_console_errors.append(message.text)
+                else:
+                    errors.append(f"console.error: {message.text}")
+
+            target.on("console", observe_console)
 
         observe_page(context.new_page())
         page = context.pages[0]
         context.on(
             "response",
             lambda response: server_errors.append(f"HTTP {response.status} {response.url}")
-            if response.status >= 500 else None,
+            if response.status >= 500 and response.url not in expected_pdf_failures else None,
         )
         context.on("page", observe_page)
         page.set_default_timeout(30_000)
@@ -189,57 +212,86 @@ def run_browser(base_url: str, browser_path: str | None, output_dir: Path, evide
         draft = MARKDOWN.rstrip() + "\n\n" + DRAFT_MARKER + "\n"
         editor.fill(draft)
         expect(page.locator("#report-editor-status")).to_have_text("有未保存编辑")
+        page.wait_for_function(
+            "() => document.querySelector('#report-markdown-editor')?.value.includes('<!-- report-table:')"
+        )
+        draft = editor.input_value()
+        assert DRAFT_MARKER in draft, "编辑器异步处理后丢失了未保存草稿标记"
         before_report = read_json(context, base_url, workspace, f"/api/jobs/{report_id}")
         assert before_report["markdown"] == MARKDOWN
 
-        page.locator("#print").click()
+        expect(page.locator("#export-pdf")).to_be_enabled()
+        page.locator("#export-pdf").click()
         expect(page.locator("#citation-check-results")).to_be_visible()
         expect(page.locator("#citation-check-continue")).to_be_visible()
+
+        export_url = f"**/api/jobs/{report_id}/export/pdf*"
+
+        def fail_pdf_export(route) -> None:
+            expected_pdf_failures.append(route.request.url)
+            expected_pdf_failure_active[0] = True
+            route.fulfill(
+                status=503,
+                content_type="application/json",
+                body=json.dumps({"detail": EXPORT_FAILURE_MESSAGE}, ensure_ascii=False),
+            )
+
+        page.route(export_url, fail_pdf_export)
         with page.expect_response(
-            lambda response: response.request.method == "GET"
-            and response.url.endswith(f"/api/jobs/{report_id}/print-layout")
-            and response.ok
-        ):
+            lambda response: f"/api/jobs/{report_id}/export/pdf" in response.url
+            and response.status == 503
+        ) as failed_export:
             page.locator("#citation-check-continue").click()
-        expect(page.locator("#print-layout-dialog")).to_be_visible()
+        expect(page.locator("#notice")).to_be_visible()
+        expect(page.locator("#notice")).to_have_text(EXPORT_FAILURE_MESSAGE)
+        page.unroute(export_url, fail_pdf_export)
+        expected_pdf_failure_active[0] = False
+        page.locator("#notice").evaluate("element => { element.hidden = true; element.textContent = ''; }")
 
-        page.locator("#print-layout-cover-title").fill("社区阅读服务评估打印版")
-        page.locator("#print-layout-author").fill("本地合成验证")
-        pdf_path = output_dir / "工作台打印版.pdf"
-        preview_predicate = lambda response: response.request.method == "GET" and (
-            f"/api/jobs/{report_id}/print-preview" in response.url
-        )
-        with page.expect_popup() as popup_info:
-            with context.expect_event(
-                "response", predicate=lambda response: preview_predicate(response) and response.ok
-            ) as preview_response:
-                page.locator("#print-layout-preview").click()
-        preview = popup_info.value
-        preview.wait_for_load_state("domcontentloaded")
-        expect(preview.locator("body")).to_contain_text(BODY_MARKER)
-        expect(preview.locator("body")).to_contain_text("社区阅读服务评估打印版")
-        assert DRAFT_MARKER not in preview.locator("body").inner_text(), "未保存草稿出现在打印预览"
-        assert BODY_MARKER in preview_response.value.text(), "打印预览响应缺少正文标记"
-
-        preview.pdf(path=str(pdf_path), print_background=True, prefer_css_page_size=True)
+        pdf_path = output_dir / "报告详情下载.pdf"
+        page.locator("#export-pdf").click()
+        expect(page.locator("#citation-check-results")).to_be_visible()
+        expect(page.locator("#citation-check-continue")).to_be_visible()
+        with page.expect_download(timeout=30_000) as download_info:
+            with page.expect_response(
+                lambda response: response.request.method == "GET"
+                and f"/api/jobs/{report_id}/export/pdf" in response.url
+                and response.status == 200,
+                timeout=30_000,
+            ) as export_response:
+                page.locator("#citation-check-continue").click()
+        response_headers = export_response.value.all_headers()
+        assert response_headers.get("content-type", "").startswith("application/pdf"), "PDF 导出 MIME 类型错误"
+        assert "attachment" in response_headers.get("content-disposition", "").lower(), "PDF 响应不是附件"
+        download = download_info.value
+        assert download.suggested_filename.endswith(".pdf"), "浏览器下载文件名不是 .pdf"
+        download.save_as(pdf_path)
         pdf_evidence = inspect_pdf(pdf_path)
         after_report = read_json(context, base_url, workspace, f"/api/jobs/{report_id}")
         assert after_report == before_report, "PDF 导出改变了已保存报告内容或元数据"
-        assert editor.input_value() == draft, "PDF 导出改变了未保存的编辑器草稿"
+        actual_draft = editor.input_value()
+        assert actual_draft == draft, (
+            f"PDF 导出改变了未保存的编辑器草稿：预期 {draft!r}，实际 {actual_draft!r}"
+        )
         expect(page.locator("#report-editor-status")).to_have_text("有未保存编辑")
         assert not errors, errors
         assert not server_errors, server_errors
 
         page.screenshot(path=str(output_dir / "成功页面.png"), full_page=True)
-        preview.screenshot(path=str(output_dir / "打印预览.png"), full_page=True)
         evidence.update({
             "结果": "通过",
             "报告ID": report_id,
             "报告": TITLE,
             "数据性质": "虚构数据，仅用于本地验证",
             "PDF文件": str(pdf_path),
+            "浏览器建议文件名": download.suggested_filename,
             "PDF检查": pdf_evidence,
-            "打印预览响应": preview_response.value.url,
+            "PDF下载响应": export_response.value.url,
+            "导出失败提示": {
+                "HTTP": failed_export.value.status,
+                "页面提示": EXPORT_FAILURE_MESSAGE,
+                "预期浏览器控制台错误": expected_console_errors,
+            },
             "API报告导出前后完全一致": True,
             "未保存编辑器草稿仍保留": True,
             "浏览器": browser.version,
@@ -258,11 +310,6 @@ def run_browser(base_url: str, browser_path: str | None, output_dir: Path, evide
                 page.screenshot(path=str(output_dir / "失败页面.png"), full_page=True, timeout=5_000)
             except Exception as screenshot_error:
                 evidence["失败截图错误"] = str(screenshot_error)
-        if preview is not None:
-            try:
-                preview.screenshot(path=str(output_dir / "失败打印预览.png"), full_page=True, timeout=5_000)
-            except Exception as screenshot_error:
-                evidence["失败预览截图错误"] = str(screenshot_error)
         raise
     finally:
         if context is not None:
