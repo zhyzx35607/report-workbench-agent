@@ -2122,10 +2122,13 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             f"- 保存时间：{version['saved_at']}",
             f"- 版本编号：`{version['id']}`",
         ))
+        executive_summary = app.state.store.latest_executive_summary(job_id, workspace)
         report_markdown, _ = unpack_report_table_ids(version['markdown'])
         checklist_markdown = section_checklists_markdown(version.get('section_checklists', []))
         markdown = '\n\n'.join(part for part in (
-            version_metadata, report_markdown, chart_blocks_markdown(version.get('chart_blocks', [])),
+            version_metadata,
+            executive_summary['markdown'] if executive_summary else '',
+            report_markdown, chart_blocks_markdown(version.get('chart_blocks', [])),
             checklist_markdown,
         ) if part)
         markdown = inline_report_resources(markdown, job_id, workspace, version['resources'])
@@ -2958,8 +2961,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if format not in {"md", "html", "pptx", "pdf"}:
             raise HTTPException(400, "只支持 md、html、pptx 或 pdf 导出")
         headers = {"Content-Disposition": f'attachment; filename="report-{job_id[:8]}.{format}"', "X-Content-Type-Options": "nosniff"}
+        executive_summary = app.state.store.latest_executive_summary(job_id, workspace)
         checklist_markdown = section_checklists_markdown(job.get('section_checklists', []))
         markdown = "\n\n".join(part for part in (
+            executive_summary['markdown'] if executive_summary else '',
             job['markdown'], chart_blocks_markdown(job.get('chart_blocks', [])), checklist_markdown,
         ) if part)
         if include_review_comments:
@@ -2981,7 +2986,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                                   brand_kit=job.get('brand_kit'), include_toc=include_toc)
             return Response(content, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation", headers=headers)
         resources = app.state.store.report_resources(job_id, workspace)
-        markdown_with_images = inline_report_resources(job['markdown'], job_id, workspace, resources)
+        markdown_with_images = inline_report_resources(
+            "\n\n".join(part for part in (
+                executive_summary['markdown'] if executive_summary else '', job['markdown'],
+            ) if part),
+            job_id, workspace, resources,
+        )
         appendix_parts = [checklist_markdown]
         if include_review_comments:
             appendix_parts.append(app.state.review_comments.appendix(job_id, workspace))

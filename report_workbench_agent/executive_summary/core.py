@@ -10,9 +10,23 @@ from markdown_it import MarkdownIt
 
 
 _HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$")
-_TABLE_SEPARATOR = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$")
+_TABLE_SEPARATOR = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$")
 _HTML_TAG = re.compile(r"<[^>]+>")
-_NUMBER = re.compile(r"(?<![\w])[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:%|％|万元|亿元|元|人|家|项|天|周|月|年|单|件|次)?")
+_NUMBER = re.compile(r"(?<![A-Za-z0-9_.,])[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:%|％|万元|亿元|元|人|家|项|天|周|月|年|单|件|次)?")
+_THEMATIC_BREAK = re.compile(r"^ {0,3}(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$")
+
+
+def _front_matter_span(lines: list[str]) -> tuple[int, int] | None:
+    """Return the leading YAML/TOML front matter span, when it is complete."""
+    start = next((index for index, line in enumerate(lines) if line.strip()), None)
+    if start is None or lines[start].strip() not in {"---", "+++"}:
+        return None
+    marker = lines[start].strip()
+    closing = {marker, "..."} if marker == "---" else {marker}
+    for index in range(start + 1, len(lines)):
+        if lines[index].strip() in closing:
+            return start, index + 1
+    return None
 
 
 def _clean_text(value: str) -> str:
@@ -26,6 +40,9 @@ def _clean_text(value: str) -> str:
 def extract_sections(markdown: str) -> list[dict[str, str]]:
     """按 Markdown 标题拆分报告，保留各章节正文和表格原文。"""
     lines = (markdown or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if front_matter := _front_matter_span(lines):
+        start, end = front_matter
+        lines[start:end] = [""] * (end - start)
     tokens = MarkdownIt("commonmark", {"html": False}).parse("\n".join(lines))
     headings = [
         (token.map[0], token.map[1], _clean_text(tokens[index + 1].content))
@@ -52,15 +69,27 @@ def extract_sections(markdown: str) -> list[dict[str, str]]:
 
 
 def _report_title(markdown: str, title: str) -> str:
-    if title.strip():
+    if isinstance(title, str) and title.strip():
         return _clean_text(title)
-    for line in (markdown or "").splitlines():
+    lines = (markdown or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    metadata_title = ""
+    if front_matter := _front_matter_span(lines):
+        start, end = front_matter
+        for line in lines[start + 1:end - 1]:
+            match = re.match(r"^\s*title\s*:\s*(.+?)\s*$", line, re.I)
+            if match:
+                metadata_title = _clean_text(match.group(1).strip("'\""))
+                break
+        lines = lines[end:]
+    if metadata_title:
+        return metadata_title
+    for line in lines:
         match = _HEADING.match(line)
         if match and len(match.group(1)) == 1:
             return _clean_text(match.group(2))
-        if line.strip():
+        if line.strip() and not _THEMATIC_BREAK.match(line.strip()):
             return _clean_text(line)
-    return "报告执行摘要"
+    return metadata_title or "报告执行摘要"
 
 
 def _table_cells(line: str) -> list[str]:
@@ -73,38 +102,85 @@ def _table_cells(line: str) -> list[str]:
     return [_clean_text(cell.replace(r"\|", "|")) for cell in cells]
 
 
+def _table_at(lines: list[str], index: int) -> tuple[list[str], list[list[str]], int] | None:
+    if index + 1 >= len(lines) or not _TABLE_SEPARATOR.match(lines[index + 1]):
+        return None
+    # A pipe in the header disambiguates a one-column table from a paragraph
+    # followed by a thematic break.
+    if "|" not in lines[index]:
+        return None
+    headers = _table_cells(lines[index])
+    rows: list[list[str]] = []
+    index += 2
+    while index < len(lines) and lines[index].strip() and ("|" in lines[index] or len(headers) == 1):
+        cells = _table_cells(lines[index])
+        if len(cells) < len(headers):
+            cells.extend([""] * (len(headers) - len(cells)))
+        rows.append(cells[: len(headers)])
+        index += 1
+    return headers, rows, index
+
+
 def _table_rows(content: str) -> list[tuple[list[str], list[list[str]]]]:
     lines = content.splitlines()
     tables: list[tuple[list[str], list[list[str]]]] = []
     index = 0
     while index < len(lines) - 1:
-        if "|" not in lines[index] or not _TABLE_SEPARATOR.match(lines[index + 1]):
+        table = _table_at(lines, index)
+        if table is None:
             index += 1
             continue
-        headers = _table_cells(lines[index])
-        rows: list[list[str]] = []
-        index += 2
-        while index < len(lines) and "|" in lines[index] and lines[index].strip():
-            cells = _table_cells(lines[index])
-            if len(cells) < len(headers):
-                cells.extend([""] * (len(headers) - len(cells)))
-            rows.append(cells[: len(headers)])
-            index += 1
+        headers, rows, index = table
         tables.append((headers, rows))
     return tables
 
 
 def _sentences(content: str) -> list[str]:
-    lines = []
-    for line in content.splitlines():
+    content_lines = content.splitlines()
+    table_lines: set[int] = set()
+    code_lines: set[int] = set()
+    in_fence = False
+    fence_character = ""
+    fence_length = 0
+    for index, line in enumerate(content_lines):
+        fence = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if fence:
+            marker = fence.group(1)
+            if not in_fence:
+                in_fence = True
+                fence_character = marker[0]
+                fence_length = len(marker)
+            elif marker[0] == fence_character and len(marker) >= fence_length:
+                in_fence = False
+            code_lines.add(index)
+        elif in_fence:
+            code_lines.add(index)
+
+    index = 0
+    while index < len(content_lines) - 1:
+        if index in code_lines:
+            index += 1
+            continue
+        table = _table_at(content_lines, index)
+        if table is None:
+            index += 1
+            continue
+        _, _, end = table
+        table_lines.update(range(index, end))
+        index = end
+
+    sentences = []
+    for index, line in enumerate(content_lines):
+        if index in table_lines or index in code_lines:
+            continue
         stripped = line.strip()
-        if not stripped or stripped.startswith("|") or _HEADING.match(stripped):
+        if not stripped or _HEADING.match(stripped) or _THEMATIC_BREAK.match(stripped):
             continue
         stripped = re.sub(r"^\s*(?:[-*+]\s+|\d+[.)、]\s+)", "", stripped)
         cleaned = _clean_text(stripped)
         if cleaned:
-            lines.extend(part.strip() for part in re.split(r"(?<=[。！？!?；;])\s*", cleaned) if part.strip())
-    return lines
+            sentences.extend(part.strip() for part in re.split(r"(?<=[。！？!?；;])\s*", cleaned) if part.strip())
+    return sentences
 
 
 def _clip(text: str, limit: int = 72) -> str:
@@ -131,7 +207,7 @@ def _take_unique(items: Iterable[str], limit: int, item_length: int = 72) -> lis
 def _derive_fields(sections: list[dict[str, str]]) -> dict[str, object]:
     title_matches = [
         section for section in sections
-        if re.search(r"摘要|结论|总结|主要发现|决策", section["title"], re.I)
+        if re.search(r"摘要|结论|总结|主要发现|关键发现|决策", section["title"], re.I)
     ]
     narrative = _sentences("\n".join(section["content"] for section in title_matches))
     all_sentences = _sentences("\n".join(section["content"] for section in sections))

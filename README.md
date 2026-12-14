@@ -15,6 +15,8 @@
 
 ## 快速启动
 
+### 一键运行
+
 需要 Python 3.11 或更高版本。在仓库根目录运行对应命令：
 
 Windows PowerShell：
@@ -30,6 +32,8 @@ sh start.sh
 ```
 
 启动后打开 <http://127.0.0.1:8767>。脚本会在系统临时目录创建并复用虚拟环境；首次运行会安装依赖，因此需要网络。之后规则模式可在无模型服务的情况下本地使用。按 `Ctrl+C` 停止服务。
+
+### 安装
 
 也可以自行创建虚拟环境并安装。macOS / Linux：
 
@@ -58,6 +62,17 @@ python -m report_workbench
 3. 在结果中检查统计与来源，再展开 Markdown 编辑器修改内容并保存；可下载 Markdown/HTML，或打开打印预览。
 
 样例用于演示，不代表真实业务数据。更完整的演示步骤见[三分钟演示说明](docs/resume.md)。
+
+### 一页式执行摘要
+
+报告完成后，在报告详情页找到“一页式执行摘要”。摘要版本独立保存，不会改写原报告正文。
+
+1. 在“选择纳入摘要的报告章节”中勾选需要纳入的章节，点击“生成摘要”。摘要会整理所选章节的结论、关键数据、风险、建议和下一步行动。调整章节后需要再次点击“重新生成摘要”。
+2. 在“摘要正文（Markdown）”编辑器中直接修改内容。点击“复制摘要”即可复制完整摘要；浏览器不允许自动复制时，页面会选中摘要正文，按 `Ctrl+C`（macOS 使用 `Cmd+C`）完成复制。
+3. 点击“保存为新版本”保存当前摘要。选择“已保存版本”中的版本后点击“载入版本”，可以恢复该版本继续编辑。
+4. 使用摘要区域的“下载 Markdown”“下载 HTML”或“打印预览”导出当前摘要。导出前如果有未保存修改，工作台会自动保存为新版本，再导出当前载入的摘要版本。修改章节选择后，需要先重新生成摘要，保存和导出按钮才会重新启用。
+
+三种导出方式都会保留已生成和手动编辑的摘要正文。执行摘要版本与报告版本独立管理。
 
 ### 导出 Word 报告
 
@@ -146,6 +161,15 @@ python -m pytest -q
 python -m pytest -q report_workbench_agent/variance_brief/tests
 node --test tests/ui-races.test.cjs
 ```
+
+要从真实应用入口验证一页式执行摘要生成、复制剪贴板内容，以及普通报告 Markdown 导出是否保留已保存摘要，可安装 Playwright 冒烟依赖并运行：
+
+```bash
+python -m pip install -e '.[slide-smoke]'
+python scripts/smoke_executive_summary.py
+```
+
+脚本使用临时数据库和 `examples/weekly-sales.csv`，启动本地应用并通过浏览器操作报告详情页。脚本复用已有 Playwright Chromium，不会下载浏览器；临时数据库和导出文件会在运行结束后清理。
 
 GitHub Actions 在 Python 3.11 和 3.12 上运行上述 Python 与 JavaScript 测试。固定离线评测可选运行 `python scripts/evaluate_runtime.py`；它使用本地夹具，不调用真实模型。验证范围及已知限制见[验证记录](docs/verification.md)和[离线评测结果](docs/eval-runtime-40.md)。
 

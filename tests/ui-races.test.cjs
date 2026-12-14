@@ -19,12 +19,13 @@ const citationsClear = {
 
 async function harness({ missingElements = [] } = {}) {
   const elements = new Map(), pending = [], requests = [], downloads = [], prints = [], streams = [], timers = [], chartTimers = [];
+  const clipboardWrites = [], legacyClipboardWrites = [];
   let chartOptions, chartInvalidations = 0, chartRefreshes = 0;
   const missing = new Set(missingElements);
   const checkedTemplates = ['study', 'comparison', 'overview'];
-  let automaticHistory = true, uuid = 0, confirmResult = true;
+  let automaticHistory = true, uuid = 0, confirmResult = true, legacyCopyResult = true;
   function element(tagName = 'div') {
-    return { tagName: tagName.toUpperCase(), hidden: false, textContent: '', disabled: false, src: '', value: '', dataset: {}, children: [], listeners: {},
+    return { tagName: tagName.toUpperCase(), hidden: false, textContent: '', disabled: false, src: '', value: '', style: {}, dataset: {}, children: [], listeners: {},
       addEventListener(name, callback) { (this.listeners[name] ||= []).push(callback); },
       dispatchEvent(event) {
         event.target ||= this;
@@ -32,9 +33,13 @@ async function harness({ missingElements = [] } = {}) {
         this[`on${event.type}`]?.call(this, event);
       },
       replaceChildren(...values) { this.children = values; },
-      append(...values) { this.children.push(...values); },
+      append(...values) {
+        values.forEach(value => { if (value && typeof value === 'object') value.parentNode = this; });
+        this.children.push(...values);
+      },
       setAttribute(name, value) { this[name] = value; },
       getAttribute(name) { return this[name]; }, focus() {},
+      select() { this.selected = true; },
       showModal() { this.open = true; },
       close() { this.open = false; },
       setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
@@ -58,6 +63,12 @@ async function harness({ missingElements = [] } = {}) {
       click() { downloads.push({ name: this.download, href: this.href }); },
     };
   }
+  const documentBody = element('body');
+  documentBody.removeChild = child => {
+    const index = documentBody.children.indexOf(child);
+    if (index >= 0) documentBody.children.splice(index, 1);
+    child.parentNode = null;
+  };
   function el(id) {
     if (missing.has(id)) return null;
     if (!elements.has(id)) {
@@ -90,7 +101,13 @@ async function harness({ missingElements = [] } = {}) {
     },
     crypto: { randomUUID: () => `workspace-${++uuid}` },
     localStorage: { getItem: () => null, setItem() {} },
-    document: { getElementById: el, createElement: element,
+    navigator: { clipboard: { writeText: async text => clipboardWrites.push(text) } },
+    document: { getElementById: el, createElement: element, body: documentBody,
+      execCommand: command => {
+        if (command !== 'copy') return false;
+        legacyClipboardWrites.push(documentBody.children.at(-1)?.value);
+        return legacyCopyResult;
+      },
       querySelectorAll: selector => {
         assert.equal(selector, 'input[name="batch-template"]:checked');
         return checkedTemplates.map(value => ({ value }));
@@ -127,10 +144,12 @@ async function harness({ missingElements = [] } = {}) {
     return pending.splice(index, 1)[0];
   }
   return { el, requests, downloads, prints, streams, pending, timers, chartTimers, checkedTemplates,
+    clipboardWrites, legacyClipboardWrites, documentBody,
     chartOptions, chartInvalidations: () => chartInvalidations, chartRefreshes: () => chartRefreshes,
     run: code => vm.runInContext(code, context),
     historyManual: () => { automaticHistory = false; },
     setConfirm: value => { confirmResult = value; },
+    setLegacyCopyResult: value => { legacyCopyResult = value; },
     take,
     respond: (url, body) => take(url).resolve(response(body)),
     reject: (url, error) => take(url).reject(error),
@@ -774,6 +793,56 @@ test('completed report restores its latest executive summary without a load erro
   assert.equal(h.el('executive-summary-version').value, latest.id);
   assert.deepEqual(h.el('executive-summary-sections').querySelectorAll('input').map(input => input.checked), [true, false]);
   assert.match(h.el('executive-summary-status').textContent, /已恢复最近保存的摘要/);
+});
+
+async function restoreSummaryForCopy(h) {
+  const selecting = h.run("selectJob('A')");
+  h.respond('/api/jobs/A', report('A')); await selecting;
+  const context = h.take('/api/jobs/A/executive-summary');
+  const history = h.take('/api/jobs/A/executive-summary/versions');
+  const latest = {id: 'summary-1', markdown: '# Restored summary',
+    selected_sections: ['overview'], saved_at: '2026-11-06T00:00:00Z'};
+  context.resolve(h.response({title: 'Report A', sections: [
+    {id: 'overview', title: 'Overview'}, {id: 'details', title: 'Details'},
+  ], latest}));
+  history.resolve(h.response({versions: [latest]}));
+  await settle();
+  return latest.markdown;
+}
+
+test('executive summary copies through the clipboard API', async () => {
+  const h = await harness();
+  const markdown = await restoreSummaryForCopy(h);
+
+  await h.el('executive-summary-copy').onclick();
+
+  assert.deepEqual(h.clipboardWrites, [markdown]);
+  assert.equal(h.legacyClipboardWrites.length, 0);
+  assert.match(h.el('executive-summary-status').textContent, /已复制到剪贴板/);
+});
+
+test('executive summary uses the legacy clipboard command when the clipboard API is unavailable', async () => {
+  const h = await harness();
+  const markdown = await restoreSummaryForCopy(h);
+  h.run('navigator.clipboard = undefined');
+
+  await h.el('executive-summary-copy').onclick();
+
+  assert.deepEqual(h.legacyClipboardWrites, [markdown]);
+  assert.equal(h.documentBody.children.length, 0);
+  assert.match(h.el('executive-summary-status').textContent, /已复制到剪贴板/);
+});
+
+test('executive summary selects its text when both clipboard methods fail', async () => {
+  const h = await harness();
+  await restoreSummaryForCopy(h);
+  h.run('navigator.clipboard = undefined');
+  h.setLegacyCopyResult(false);
+
+  await h.el('executive-summary-copy').onclick();
+
+  assert.equal(h.el('executive-summary-editor').selected, true);
+  assert.match(h.el('executive-summary-status').textContent, /正文已选中/);
 });
 
 test('completed report loads when an executive summary control is missing', async () => {
