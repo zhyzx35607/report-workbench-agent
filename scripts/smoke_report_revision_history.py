@@ -112,7 +112,12 @@ def run_browser_smoke(base_url: str, client: httpx.Client, workspace: str, outpu
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, executable_path=str(cached[0]))
         context = browser.new_context(viewport={"width": 1440, "height": 1000})
+        # The main page and report previews share this browser context, while
+        # previews intentionally run in sandboxed iframes without an origin.
+        # Restrict the workspace bootstrap to the top-level app document so
+        # those frames do not raise a localStorage SecurityError.
         context.add_init_script(
+            f"if (window === window.top && location.origin === {json.dumps(base_url)}) "
             f"localStorage.setItem('report-workspace', {json.dumps(workspace)});"
         )
         page = context.new_page()
