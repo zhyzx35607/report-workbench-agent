@@ -449,6 +449,7 @@ function refreshReportEditorDirty() {
     JSON.stringify(reportChartBlocks) !== JSON.stringify(activeJob.chart_blocks || []) ||
     JSON.stringify(reportSectionChecklists) !== JSON.stringify(activeJob.section_checklists || []);
   $('report-editor-status').textContent = reportEditorDirty ? '有未保存编辑' : '';
+  updateReportVersionDocxStatus();
   if (reportEditorDirty && !reportTableRefreshCommitting && (reportTableRefreshPreview || reportTableRefreshBusy)) {
     invalidateReportTableRefresh('报告有未保存编辑，已清除 CSV 预览。保存报告后请重新预览。');
   } else {
@@ -1624,8 +1625,28 @@ function updateReportVersionControls() {
   $('report-version-edit-newer').disabled = !ready;
   $('report-version-export').disabled = !ready;
   $('report-version-export-md').disabled = !ready;
+  $('report-version-export-docx').disabled = !reportVersions.length || !$('report-version-docx-version').value;
+  updateReportVersionDocxStatus();
 }
-function setReportVersionOptions(versions) {
+function updateReportVersionDocxStatus() {
+  const status = $('report-version-docx-status');
+  if (!activeJob || activeJob.id !== activeId) {
+    status.textContent = '请选择已完成的报告并保存版本后下载 Word。';
+    return;
+  }
+  if (!reportVersions.length) {
+    status.textContent = '该报告尚无保存版本。保存报告后即可下载 Word。';
+    return;
+  }
+  const version = reportVersions.find(item => item.id === $('report-version-docx-version').value);
+  if (!version) {
+    status.textContent = '请选择要下载的保存版本。';
+    return;
+  }
+  const summary = `Word 下载内容：${version.name}（${reportVersionDate(version.saved_at)}），仅包含此已保存版本。`;
+  status.textContent = reportEditorDirty ? `${summary} 当前报告有未保存编辑，下载不会包含这些内容。` : summary;
+}
+function setReportVersionOptions(versions, selectLatestWordVersion = false) {
   reportVersions = versions;
   const ordered = [...versions].sort((a, b) => new Date(a.saved_at) - new Date(b.saved_at));
   const makeOptions = selected => {
@@ -1649,8 +1670,14 @@ function setReportVersionOptions(versions) {
   $('report-version-right').replaceChildren(...right.options);
   $('report-version-left').value = left.selected;
   $('report-version-right').value = right.selected;
+  const previousWordVersion = $('report-version-docx-version').value;
+  const wordSelected = selectLatestWordVersion ? (ordered.at(-1)?.id || '') : (ids.has(previousWordVersion) ? previousWordVersion : (ordered.at(-1)?.id || ''));
+  const wordOptions = makeOptions(wordSelected);
+  $('report-version-docx-version').replaceChildren(...wordOptions.options);
+  $('report-version-docx-version').value = wordOptions.selected;
   $('report-version-left').disabled = ordered.length < 2;
   $('report-version-right').disabled = ordered.length < 2;
+  $('report-version-docx-version').disabled = ordered.length === 0;
   if (ordered.length < 2) {
     $('report-version-status').textContent = ordered.length ? '再保存一次报告后即可比较两个版本。' : '保存报告后，版本会显示在这里。';
   } else {
@@ -1659,7 +1686,7 @@ function setReportVersionOptions(versions) {
   updateReportVersionControls();
   updateReportVersionSections();
 }
-async function loadReportVersions(reportId, force = false) {
+async function loadReportVersions(reportId, force = false, selectLatestWordVersion = false) {
   if (!force && reportVersionsReportId === reportId) return;
   reportCompareRequest++;
   const owner = workspace, request = ++reportVersionsRequest;
@@ -1667,19 +1694,25 @@ async function loadReportVersions(reportId, force = false) {
   reportVersionDetails = new Map();
   reportVersionSectionsRequest++;
   $('report-version-status').textContent = '正在读取保存版本…';
+  $('report-version-docx-status').textContent = selectLatestWordVersion ? '报告已保存，正在更新 Word 导出版本…' : '正在读取保存版本…';
   $('report-version-results').replaceChildren();
   $('report-version-left').disabled = true;
   $('report-version-right').disabled = true;
   $('report-version-compare-button').disabled = true;
   $('report-version-export').disabled = true;
   $('report-version-export-md').disabled = true;
+  $('report-version-docx-version').disabled = true;
+  $('report-version-export-docx').disabled = true;
   try {
     const data = await (await api(`/api/jobs/${encodeURIComponent(reportId)}/versions`)).json();
     if (request !== reportVersionsRequest || owner !== workspace || activeId !== reportId) return;
-    setReportVersionOptions(Array.isArray(data.versions) ? data.versions : []);
+    setReportVersionOptions(Array.isArray(data.versions) ? data.versions : [], selectLatestWordVersion);
   } catch (error) {
     if (request === reportVersionsRequest && owner === workspace && activeId === reportId) {
       $('report-version-status').textContent = error.message;
+      $('report-version-docx-status').textContent = selectLatestWordVersion
+        ? `报告已保存，但无法确认最新 Word 版本：${error.message}。请刷新页面后重试。`
+        : `保存版本读取失败：${error.message}`;
     }
   }
 }
@@ -2096,6 +2129,23 @@ async function downloadReportVersionSummary() {
     const url = URL.createObjectURL(blob), link = document.createElement('a');
     link.href = url;
     link.download = `报告改动摘要-${reportId.slice(0, 8)}.md`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) {
+    if (owner === workspace && activeId === reportId) $('report-version-status').textContent = error.message;
+  }
+}
+async function downloadReportVersionDocx() {
+  if (!activeJob || activeJob.id !== activeId || activeJob.status !== 'completed') return;
+  const reportId = activeId, owner = workspace;
+  const versionId = $('report-version-docx-version').value;
+  if (!versionId) return;
+  try {
+    const blob = await (await api(`/api/jobs/${encodeURIComponent(reportId)}/versions/${encodeURIComponent(versionId)}/export.docx`)).blob();
+    if (owner !== workspace || activeId !== reportId) return;
+    const url = URL.createObjectURL(blob), link = document.createElement('a');
+    link.href = url;
+    link.download = `报告版本-${reportId.slice(0, 8)}-${versionId.slice(0, 8)}.docx`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch (error) {
@@ -3081,7 +3131,7 @@ async function selectJob(id) {
   clearReportOutline();
   clearReportTables();
   clearExecutiveSummary();
-  activeJob=null;reportEditorDirty=false;reportSectionChecklists=[];renderReportChecklists();reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;$('report-version-results').replaceChildren();["preview","result-meta","cancel","progress-panel","agent-trace","failure","report-editor","report-checklists","report-version-compare"].forEach(panel=>$(panel).hidden=true);
+  activeJob=null;reportEditorDirty=false;reportSectionChecklists=[];renderReportChecklists();reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;setReportVersionOptions([]);$('report-version-results').replaceChildren();["preview","result-meta","cancel","progress-panel","agent-trace","failure","report-editor","report-checklists","report-version-compare"].forEach(panel=>$(panel).hidden=true);
   reviewCommentRequest++;reviewCommentsReportId=null;reviewComments=[];reviewCommentsProgress={};$('review-comments').hidden=true;$('review-anchor-navigator').hidden=true;$('export-review-comments-wrap').hidden=true;$('review-comment-list').replaceChildren();$('review-comment-status').textContent='';
   $('export-toc-wrap').hidden = true;
   ["export-md","export-html","export-pptx","print","compare-active-edition"].forEach(button=>$(button).disabled=true);
@@ -3535,7 +3585,7 @@ function resetEditor() {
   reviewCommentRequest++;reviewCommentsReportId=null;reviewComments=[];reviewCommentsProgress={};$('review-comments').hidden=true;$('review-anchor-navigator').hidden=true;$('export-review-comments-wrap').hidden=true;$('review-comment-list').replaceChildren();$('review-comment-status').textContent='';
   resetReviewShare();
   $('export-toc-wrap').hidden = true;
-  if(stream){stream.close();stream=null;}activeId=null;activeJob=null;reportEditorSourceId=null;reportEditorDirty=false;reportBrandDirty=false;reportBrandSelectionDirty=false;showReportBrandKit(null);sources=[];renderSources();notice();
+  if(stream){stream.close();stream=null;}activeId=null;activeJob=null;reportEditorSourceId=null;reportEditorDirty=false;reportBrandDirty=false;reportBrandSelectionDirty=false;setReportVersionOptions([]);showReportBrandKit(null);sources=[];renderSources();notice();
   reportChartBlocks = []; reportSectionChecklists = []; reportChartBlockEditor.reset(); reportChartBlockEditor.setBlocks([]);
   renderReportChecklists();
   $("generate").disabled=false;$("progress-panel").hidden=true;$("result-empty").hidden=false;$("preview").hidden=true;$("failure").hidden=true;$("result-meta").hidden=true;$("agent-trace").hidden=true;
@@ -5543,6 +5593,7 @@ $('report-version-left').onchange = $('report-version-right').onchange = () => {
   if (reportVersions.length >= 2) $('report-version-status').textContent = '已更改所选版本，请重新比较。';
   updateReportVersionSections();
 };
+$('report-version-docx-version').onchange = updateReportVersionControls;
 $('report-version-section').onchange = () => {
   reportCompareRequest++;
   updateReportVersionControls();
@@ -5560,6 +5611,7 @@ $('report-version-editor').onclick = returnToReportEditor;
 $('report-version-edit-newer').onclick = editNewerReportVersion;
 $('report-version-export').onclick = downloadReportVersionChanges;
 $('report-version-export-md').onclick = downloadReportVersionSummary;
+$('report-version-export-docx').onclick = downloadReportVersionDocx;
 $('report-image-file').onchange = async event => {
   const file = event.target.files?.[0];
   if (!file || !activeJob || activeJob.id !== activeId || activeJob.status !== 'completed') return;
@@ -5606,7 +5658,7 @@ $('save-report-edits').onclick = async () => {
     $('report-version-name').value = '';
     $('report-version-left').value = '';
     $('report-version-right').value = '';
-    await loadReportVersions(id, true);
+    await loadReportVersions(id, true, true);
     if (owner === workspace && activeId === id && reportVersions.length >= 2) await compareReportVersions();
     refreshHistory().catch(error => notice(error.message));
   } catch (error) {

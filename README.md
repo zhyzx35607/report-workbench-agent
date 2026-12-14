@@ -11,7 +11,7 @@
 1. **准备资料**：上传或粘贴 CSV、JSON、JSONL、SQLite、`.sheets` 工作表集合、Markdown 或 TXT；也可以先用页面内的合成样例。
 2. **生成报告**：选择学习复盘、数据对比、资料综述、经营归因、A/B 检验或项目风险模板。规则模式会计算输入中的实际统计、索引标题并摘录原文；不会把 Markdown/TXT 摘录冒充全文语义摘要，也不会推断数据未提供的因果。
 3. **核对和协作**：在 Markdown 编辑器中修改报告、保存版本、比较差异；可继续整理章节、核对引用和清单，或邀请他人通过审阅链接提交意见。
-4. **交付报告**：导出 Markdown、HTML 或 PowerPoint；可在打印预览中用浏览器打印或另存为 PDF。报告表格还可单独导出为 Excel，批次可打包已完成报告。
+4. **交付报告**：导出 Markdown、HTML、PowerPoint 或所选保存版本的 Word；可在打印预览中用浏览器打印或另存为 PDF。报告表格还可单独导出为 Excel，批次可打包已完成报告。
 
 ## 快速启动
 
@@ -31,6 +31,26 @@ sh start.sh
 
 启动后打开 <http://127.0.0.1:8767>。脚本会在系统临时目录创建并复用虚拟环境；首次运行会安装依赖，因此需要网络。之后规则模式可在无模型服务的情况下本地使用。按 `Ctrl+C` 停止服务。
 
+也可以自行创建虚拟环境并安装。macOS / Linux：
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e .
+python -m report_workbench
+```
+
+Windows PowerShell：
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -e .
+python -m report_workbench
+```
+
+启动后同样访问 <http://127.0.0.1:8767>；结束服务按 `Ctrl+C`。
+
 ### 三分钟体验
 
 1. 打开工作台，点击“学习记录 CSV”载入合成样例；默认的“学习复盘”和规则模式可直接使用。
@@ -38,6 +58,16 @@ sh start.sh
 3. 在结果中检查统计与来源，再展开 Markdown 编辑器修改内容并保存；可下载 Markdown/HTML，或打开打印预览。
 
 样例用于演示，不代表真实业务数据。更完整的演示步骤见[三分钟演示说明](docs/resume.md)。
+
+### 导出 Word 报告
+
+以下用虚构的《青禾社区服务简报》演示。先在工作台点击“学习记录 CSV”，再点击“生成报告”；报告完成后展开“编辑报告 Markdown”，将编辑器内容替换为[青禾服务简报示例](examples/docx-export/示例-青禾服务简报.md)的全文。可在仓库中打开示例复制；在 GitHub 上请打开该文件并点击 `Raw` 后复制源文，不要把 Markdown 文件当作输入资料上传。
+
+1. 在编辑器的“版本名称”中填写“青禾简报-演示版”，点击“保存编辑”。确认保存成功后，暂时在正文末尾添加“未保存草稿核验”，但不要保存这次修改。
+2. 在“保存版本对比”区域的“导出 Word 版本”下拉框中选择“青禾简报-演示版”，点击“下载 Word（.docx）”。只有一个保存版本时也可直接导出，不必先比较版本。
+3. 打开下载的 Word 文件，核对标题、两级中文标题、列表和表格。文件应不含刚才未保存的“未保存草稿核验”；如需继续演示，可撤销这项临时编辑。
+
+Word 导出只读取下拉框中所选的**已保存版本**，不会导出当前未保存草稿。导出的 `.docx` 是从该版本的 Markdown 生成的可继续编辑文档：支持标题（1–6 级）、普通段落、粗体和斜体、有序及无序列表、简单表格、引用段落、代码块和嵌入图片。有效的 HTTP(S) 和 `mailto:` 普通链接会生成可点击的 Word 超链接；不支持的链接仅保留显示文字。此功能不是原始 Word 版式还原；不保留复杂页面布局、脚注、页眉页脚或其他特殊排版。
 
 ### 从 CSV 更新报告表格
 
@@ -131,6 +161,21 @@ python scripts/smoke_restore_section.py
 ```
 
 脚本使用临时数据库和合成报告；证据默认写入系统临时目录下的 `report-restore-section-smoke`。如需指定证据目录，可传入 `--output-dir`（必须位于系统临时目录内）。
+
+要验证 Word 保存版本导出，可运行：
+
+```bash
+python -m pip install -e '.[test,slide-smoke]'
+python scripts/smoke_export_docx.py
+```
+
+脚本通过 Playwright 和 Chromium 检查保存版本导出的 `.docx` 内容与未保存草稿隔离，并将证据写入 `TMPDIR` 下的临时目录。默认使用现有 Playwright Chromium 缓存；若已有其他 Chromium 可执行文件，可指定路径：
+
+```bash
+python scripts/smoke_export_docx.py --browser /路径/到/chromium
+```
+
+也可用 `--output-dir` 指定证据目录，但目录必须位于 `TMPDIR` 下。脚本不会重新下载 Chromium；若环境没有可用浏览器，请自行提供 Chromium。
 
 ## 深入阅读
 

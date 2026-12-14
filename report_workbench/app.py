@@ -61,6 +61,7 @@ from report_workbench_agent.report_table_refresh.core import (
 )
 from report_workbench_agent.table_workbook import list_tables
 from report_workbench_agent.docx_import import convert_docx
+from report_workbench_agent.docx_export import export_docx
 from report_workbench_agent.version_compare.core import compare_sections, export_markdown_summary
 from report_workbench_agent.section_version_compare import compare_section_versions
 from report_workbench_agent.chapter_reorder import (
@@ -2098,6 +2099,47 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             'X-Content-Type-Options': 'nosniff',
         }
         return Response(summary, media_type='text/markdown', headers=headers)
+
+    @app.get('/api/jobs/{job_id}/versions/{version_id}/export.docx')
+    def export_saved_report_version_docx(
+        job_id: str, version_id: str,
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        workspace = normalize_workspace(x_workspace_id)
+        job = owned(job_id, workspace)
+        if job['status'] != 'completed':
+            raise HTTPException(409, '只有已完成的报告可以导出保存版本')
+        version = app.state.store.report_version(job_id, workspace, version_id)
+        if version is None:
+            raise HTTPException(404, '找不到所选保存版本')
+        version_name = re.sub(
+            r"([\\`*_{}\[\]()#+.!|>~-])", r"\\\1", " ".join(version['name'].split()),
+        )
+        version_metadata = "\n\n".join((
+            '**保存版本信息**',
+            f"- 名称：{version_name}",
+            f"- 保存时间：{version['saved_at']}",
+            f"- 版本编号：`{version['id']}`",
+        ))
+        report_markdown, _ = unpack_report_table_ids(version['markdown'])
+        checklist_markdown = section_checklists_markdown(version.get('section_checklists', []))
+        markdown = '\n\n'.join(part for part in (
+            version_metadata, report_markdown, chart_blocks_markdown(version.get('chart_blocks', [])),
+            checklist_markdown,
+        ) if part)
+        markdown = inline_report_resources(markdown, job_id, workspace, version['resources'])
+        content = export_docx(markdown, version['title'])
+        headers = {
+            'Content-Disposition': f'attachment; filename="report-version-{job_id[:8]}-{version_id}.docx"',
+            'X-Report-Version-Id': version['id'],
+            'X-Report-Version-Saved-At': version['saved_at'],
+            'X-Content-Type-Options': 'nosniff',
+        }
+        return Response(
+            content,
+            media_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            headers=headers,
+        )
 
     @app.get('/api/jobs/{job_id}/versions/{version_id}')
     def get_saved_report_version(
