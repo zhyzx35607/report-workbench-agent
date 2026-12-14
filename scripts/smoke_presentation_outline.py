@@ -133,7 +133,7 @@ def _check_browser_flow(base_url: str, workspace: str, report_id: str,
             preview = page.locator("#preview")
             expect(preview).to_be_visible()
             duplicate_anchor = links.nth(2).get_attribute("href")
-            assert duplicate_anchor == "#执行摘要-2", duplicate_anchor
+            assert unquote(urlsplit(duplicate_anchor or "").fragment) == "执行摘要-2", duplicate_anchor
             links.nth(2).click()
             expect(preview).to_have_attribute("src", re.compile(r"#.+$"))
             preview_url = urlsplit(preview.get_attribute("src") or "")

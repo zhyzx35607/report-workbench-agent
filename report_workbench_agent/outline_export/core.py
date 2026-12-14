@@ -147,6 +147,9 @@ def render_outline_markdown(markdown: str) -> str:
         safe_anchor = anchor.replace("%", "%25").replace("(", "%28").replace(")", "%29")
         safe_content = (
             content.replace("\\", "\\\\")
+            .replace("`", "\\`")
+            .replace("*", "\\*")
+            .replace("_", "\\_")
             .replace("[", "\\[")
             .replace("]", "\\]")
             .replace("<", "\\<")
