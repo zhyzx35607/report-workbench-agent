@@ -7,6 +7,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '../report_workbench/static/app.js'), 'utf8');
+const indexSource = fs.readFileSync(path.join(__dirname, '../report_workbench/static/index.html'), 'utf8');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const report = (id, title = `Report ${id}`, status = 'completed') => ({
   id, title, status, mode: 'rules', progress: 100, stage: status,
@@ -618,6 +619,66 @@ test('an export keeps its original filename when selection changes during downlo
   exportRequest.resolve(h.response('report A')); await downloading;
   assert.equal(h.downloads[0].name, '报告-A.md');
   assert.match(h.el('preview').src, /^\/api\/jobs\/B\/preview\?/);
+});
+
+test('离线 HTML 导出仅对完成报告开放并说明阅读条件', async () => {
+  const h = await harness();
+  assert.match(indexSource, /<button id="export-offline-html"[^>]*disabled>/);
+  const selecting = h.run("selectJob('A')");
+  h.respond('/api/jobs/A', report('A', 'Report A', 'running')); await selecting;
+  assert.equal(h.el('export-offline-html').disabled, true);
+  assert.equal(h.el('offline-html-hint').hidden, true);
+  h.streams.at(-1).listeners.progress({data: JSON.stringify(report('A'))});
+  assert.equal(h.el('export-offline-html').disabled, false);
+  assert.equal(h.el('offline-html-hint').hidden, false);
+  const loading = h.run("selectJob('B')");
+  assert.equal(h.el('export-offline-html').disabled, true);
+  h.respond('/api/jobs/B', report('B', 'Failed report', 'failed')); await loading;
+  assert.equal(h.el('export-offline-html').disabled, true);
+  assert.equal(h.el('offline-html-hint').hidden, true);
+  h.run('resetEditor()');
+  assert.equal(h.el('export-offline-html').disabled, true);
+  assert.equal(h.el('offline-html-hint').hidden, true);
+  assert.match(indexSource, /离线 HTML 为单个文件，无需登录即可阅读。来源链接需联网访问。/);
+});
+
+test('离线 HTML 导出沿用引用检查、共享选项和下载命名', async () => {
+  const h = await harness(), selecting = h.run("selectJob('A')");
+  h.respond('/api/jobs/A', report('A')); await selecting;
+  h.el('include-toc').checked = false;
+  h.el('export-review-comments').checked = true;
+  const checking = h.el('export-offline-html').onclick();
+  const citationRequest = h.take('/api/jobs/A/citation-check');
+  assert.equal(h.requests.some(item => item.url.includes('/export/offline-html')), false);
+  assert.equal(citationRequest.options.headers['X-Workspace-Id'], h.requests.find(item => item.url === '/api/jobs/A').options.headers['X-Workspace-Id']);
+  citationRequest.resolve(h.response(citationsClear)); await checking;
+  const confirming = h.el('citation-check-continue').onclick();
+  const exportRequest = h.take('/api/jobs/A/export/offline-html');
+  assert.match(exportRequest.url, /\?include_toc=false&include_review_comments=true$/);
+  assert.equal(exportRequest.options.headers['X-Workspace-Id'], citationRequest.options.headers['X-Workspace-Id']);
+  exportRequest.resolve(h.response('offline report A')); await confirming;
+  assert.equal(h.downloads[0].name, '报告-A.offline.html');
+});
+
+test('离线 HTML 导出保留原报告文件名并丢弃工作区切换后的过期响应', async () => {
+  const h = await harness(), selecting = h.run("selectJob('A')");
+  h.respond('/api/jobs/A', report('A')); await selecting;
+  const downloading = h.run("download('offline-html', 'offline.html')");
+  const exportRequest = h.take('/api/jobs/A/export/offline-html');
+  const switching = h.run("selectJob('B')");
+  h.respond('/api/jobs/B', report('B')); await switching;
+  exportRequest.resolve(h.response('offline report A')); await downloading;
+  assert.equal(h.downloads[0].name, '报告-A.offline.html');
+
+  const staleDownload = h.run("download('offline-html', 'offline.html')");
+  const staleRequest = h.take('/api/jobs/B/export/offline-html');
+  const staleSuccess = h.run("download('offline-html', 'offline.html')");
+  const staleSuccessRequest = h.take('/api/jobs/B/export/offline-html');
+  h.el('switch-workspace').onclick();
+  staleSuccessRequest.resolve(h.response('obsolete offline report')); await staleSuccess;
+  staleRequest.reject(new Error('obsolete export failure')); await staleDownload;
+  assert.equal(h.downloads.length, 1);
+  assert.equal(h.el('notice').textContent, '');
 });
 
 test('late job creation after switching workspace does not select the old job', async () => {

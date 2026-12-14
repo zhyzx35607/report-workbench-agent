@@ -314,6 +314,7 @@
 .chapter-reorder-preview-columns li{overflow-wrap:anywhere}
 .chapter-reorder-preview-actions{justify-content:flex-end;margin-top:9px}
 #export-toc-wrap span{color:var(--muted);font-size:9px}
+.offline-html-hint{margin:0 0 8px;color:var(--muted);font-size:10px}
 .report-reusable-blocks{margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:8px;background:#fff}
 .reusable-blocks-page{margin:0 0 16px}
 .reusable-blocks-page .report-reusable-blocks-heading h2{margin:0;font-size:14px}

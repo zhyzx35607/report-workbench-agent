@@ -11,7 +11,7 @@
 1. **准备资料**：上传或粘贴 CSV、JSON、JSONL、SQLite、`.sheets` 工作表集合、Markdown 或 TXT；也可以先用页面内的合成样例。
 2. **生成报告**：选择学习复盘、数据对比、资料综述、经营归因、A/B 检验或项目风险模板。规则模式会计算输入中的实际统计、索引标题并摘录原文；不会把 Markdown/TXT 摘录冒充全文语义摘要，也不会推断数据未提供的因果。
 3. **核对和协作**：在 Markdown 编辑器中修改报告、保存版本、比较差异；可继续整理章节、核对引用和清单，或邀请他人通过审阅链接提交意见。
-4. **交付报告**：导出 Markdown、HTML、PDF、PowerPoint 或所选保存版本的 Word；PDF 导出会应用保存的打印版式。报告表格还可单独导出为 Excel，批次可打包已完成报告。
+4. **交付报告**：导出 Markdown、HTML、[离线 HTML](#下载离线-html)、PDF、PowerPoint 或所选保存版本的 Word；PDF 导出会应用保存的打印版式。报告表格还可单独导出为 Excel，批次可打包已完成报告。
 
 ## 快速启动
 
@@ -35,11 +35,12 @@ sh start.sh
 
 ### 安装
 
-也可以自行创建虚拟环境并安装。macOS / Linux：
+也可以在系统临时目录自行创建虚拟环境并安装。macOS / Linux：
 
 ```bash
-python3 -m venv .venv
-. .venv/bin/activate
+report_workbench_venv="${TMPDIR:-/tmp}/venv/report-workbench-agent"
+python3 -m venv "$report_workbench_venv"
+. "$report_workbench_venv/bin/activate"
 python -m pip install -e .
 python -m report_workbench
 ```
@@ -47,8 +48,10 @@ python -m report_workbench
 Windows PowerShell：
 
 ```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
+$reportWorkbenchTemp = if ($env:TMPDIR) { $env:TMPDIR } else { $env:TEMP }
+$reportWorkbenchVenv = Join-Path $reportWorkbenchTemp 'venv\report-workbench-agent'
+py -3.11 -m venv $reportWorkbenchVenv
+& (Join-Path $reportWorkbenchVenv 'Scripts\Activate.ps1')
 python -m pip install -e .
 python -m report_workbench
 ```
@@ -62,6 +65,12 @@ python -m report_workbench
 3. 在结果中检查统计与来源，再展开 Markdown 编辑器修改内容并保存；可下载 Markdown/HTML，或打开打印预览。
 
 样例用于演示，不代表真实业务数据。更完整的演示步骤见[三分钟演示说明](docs/resume.md)。
+
+### 下载离线 HTML
+
+1. 打开已完成的报告。如果修改过报告正文，先点击“保存编辑”。按需调整“显示章节目录”。
+2. 在“报告与证据”标题旁点击 **下载离线 HTML**，将 `报告-<报告编号前 8 位>.offline.html` 文件下载到本地。
+3. 双击下载的文件，在浏览器中打开。停止工作台并断开网络后，仍可查看报告正文、表格、内嵌图表和通过报告编辑器插入的图片。目录和来源引用可以在文件内跳转，访问外部来源网页需要联网。
 
 ### 三分钟演示提纲
 
@@ -182,6 +191,13 @@ python -m pip install -e '.[test]'
 python -m pytest -q
 python -m pytest -q report_workbench_agent/variance_brief/tests
 node --test tests/ui-races.test.cjs
+```
+
+离线 HTML 冒烟脚本从报告详情页下载文件，停止应用后在断网的 Chromium 中检查报告内容、目录、引用和图片。以下命令使用 uv 在系统临时目录创建虚拟环境，并沿用已设置的 `UV_CACHE_DIR`。运行前需准备与 Playwright 版本匹配的 Chromium。
+
+```bash
+UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/venv/report-workbench-offline-smoke" \
+  uv run --extra slide-smoke python scripts/smoke_offline_html_export.py
 ```
 
 要从真实应用入口验证一页式执行摘要生成、复制剪贴板内容，以及普通报告 Markdown 导出是否保留已保存摘要，可安装 Playwright 冒烟依赖并运行：
