@@ -11,6 +11,7 @@ import re
 from collections import Counter
 from decimal import Decimal, InvalidOperation, localcontext
 from typing import Literal
+from urllib.parse import urlsplit
 
 import httpx
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -29,6 +30,7 @@ class Source(BaseModel):
     name: str = Field(min_length=1, max_length=160)
     kind: Literal["csv", "md", "txt", "json", "jsonl", "csv_collection", "sheets", "sqlite"]
     content: str = Field(min_length=1, max_length=(MAX_SOURCE_BYTES + 2) // 3 * 4)
+    url: str | None = Field(default=None, max_length=2048)
 
     @field_validator("name")
     @classmethod
@@ -36,6 +38,25 @@ class Source(BaseModel):
         value = value.replace("\\", "/").split("/")[-1].strip()
         if not value or any(ord(c) < 32 for c in value):
             raise ValueError("文件名无效")
+        return value
+
+    @field_validator("url")
+    @classmethod
+    def safe_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value:
+            return None
+        if any(ord(character) < 32 or ord(character) == 127 for character in value):
+            raise ValueError("来源链接无效")
+        try:
+            parsed = urlsplit(value)
+            if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+                raise ValueError("来源链接必须是 HTTP(S) 地址")
+            parsed.port
+        except ValueError as exc:
+            raise ValueError("来源链接必须是有效的 HTTP(S) 地址") from exc
         return value
 
     @model_validator(mode="after")
@@ -120,8 +141,11 @@ def source_bytes(source: Source) -> bytes:
 
 def metadata(source: Source) -> dict:
     raw = source_bytes(source)
-    return {"name": source.name, "kind": source.kind, "bytes": len(raw),
-            "sha256": hashlib.sha256(raw).hexdigest()}
+    result = {"name": source.name, "kind": source.kind, "bytes": len(raw),
+              "sha256": hashlib.sha256(raw).hexdigest()}
+    if source.url:
+        result["url"] = source.url
+    return result
 
 
 def cell(value: object) -> str:

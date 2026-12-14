@@ -616,6 +616,20 @@
 .report-outline-link{color:var(--teal);text-decoration:underline;text-decoration-color:#b5d1c6;text-underline-offset:3px}
 @media(max-width:560px){.report-outline{padding:12px}.report-outline-heading{align-items:flex-start}.report-outline-exports{width:100%}.report-outline-exports .button{flex:1}}
 
+.report-source-index{margin:14px 0 18px;padding:16px;border:1px solid var(--line);border-radius:9px;background:#fbfdfc}
+.report-source-index-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.report-source-index-heading h3{margin:0;font-size:13px;font-weight:600}
+.report-source-index-heading p{margin:3px 0 0;color:var(--muted);font-size:10px}
+.report-source-index-heading .button{padding:7px 10px;font-size:10px}
+.report-source-index-status{min-height:1.4em;margin:9px 0 4px;color:var(--muted);font-size:10px}
+.report-source-index-sections{display:grid;gap:10px}
+.report-source-index-section{padding:10px 12px;border:1px solid #e2eae6;border-radius:8px;background:#fff}
+.report-source-index-section h4{margin:0 0 6px;font-size:11px;font-weight:600;overflow-wrap:anywhere}
+.report-source-index-sources{margin:0;padding-left:20px}
+.report-source-index-sources li{padding:2px 0;font-size:10px;overflow-wrap:anywhere}
+.report-source-index-link{color:var(--teal);text-decoration:underline;text-decoration-color:#b5d1c6;text-underline-offset:3px}
+@media(max-width:560px){.report-source-index{padding:12px}.report-source-index-heading{align-items:flex-start}.report-source-index-heading .button{width:100%}}
+
 .report-table-workbook{margin:14px 0 18px;padding:16px;border:1px solid var(--line);border-radius:9px;background:#fbfdfc}
 .report-table-workbook-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
 .report-table-workbook-heading h3{margin:0;font-size:13px;font-weight:600}

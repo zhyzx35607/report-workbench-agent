@@ -19,6 +19,7 @@ from email.policy import default as email_policy
 from email.utils import getaddresses
 from pathlib import Path
 from typing import Literal
+from urllib.parse import quote
 from uuid import UUID, uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -94,6 +95,10 @@ from report_workbench_agent.source_footnotes import (
     prepare_source_footnotes,
     source_footnotes_html,
     source_footnotes_markdown,
+)
+from report_workbench_agent.report_source_index import (
+    build_source_index,
+    render_source_index_markdown,
 )
 
 from . import agent, engine
@@ -2277,6 +2282,34 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.get("/api/jobs/{job_id}")
     def get_job(job_id: str, x_workspace_id: str | None = Header(default=None)):
         return owned(job_id, normalize_workspace(x_workspace_id))
+
+    @app.get("/api/jobs/{job_id}/source-index")
+    def report_source_index(job_id: str, x_workspace_id: str | None = Header(default=None)):
+        job = owned(job_id, normalize_workspace(x_workspace_id))
+        if job["status"] != "completed":
+            raise HTTPException(409, "只有已完成的报告可以生成来源清单")
+        return build_source_index(job_id, job["title"], job["markdown"], job.get("sources", []))
+
+    @app.get("/api/jobs/{job_id}/source-index.md")
+    def export_report_source_index(job_id: str, x_workspace_id: str | None = Header(default=None)):
+        job = owned(job_id, normalize_workspace(x_workspace_id))
+        if job["status"] != "completed":
+            raise HTTPException(409, "只有已完成的报告可以导出来源清单")
+        source_index = build_source_index(job_id, job["title"], job["markdown"], job.get("sources", []))
+        filename = f"报告来源清单-{job_id[:8]}.md"
+        filename_encoded = quote(filename)
+        headers = {
+            "Content-Disposition": (
+                f"attachment; filename*=UTF-8''{filename_encoded}; "
+                f'filename="report-source-index-{job_id[:8]}.md"'
+            ),
+            "X-Content-Type-Options": "nosniff",
+        }
+        return Response(
+            render_source_index_markdown(source_index),
+            media_type="text/markdown; charset=utf-8",
+            headers=headers,
+        )
 
     @app.get("/api/jobs/{job_id}/executive-summary")
     def executive_summary_context(job_id: str, x_workspace_id: str | None = Header(default=None)):

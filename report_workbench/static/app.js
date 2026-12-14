@@ -15,6 +15,7 @@ let reportVersionDetails = new Map(), reportVersionSectionsRequest = 0;
 let reviewCommentsReportId = null, reviewComments = [], reviewCommentsProgress = {}, reviewCommentRequest = 0;
 let reviewShareReportId = null, reviewShareActive = false, reviewShareUrl = '', reviewShareRequest = 0;
 let reportOutlineReportId = null, reportOutlineRequest = 0, reportOutlineSections = [], reportOutlineFallbackTextarea = null;
+let reportSourceIndexReportId = null, reportSourceIndexRequest = 0, reportSourceIndexMarkdown = null;
 let reportTablesReportId = null, reportTablesRequest = 0, reportTablesCatalog = [], reportTableSelection = new Set(), reportTablesTitle = '';
 let reportTableRefreshRequest = 0, reportTableRefreshBusy = false, reportTableRefreshCommitting = false, reportTableRefreshPreview = null;
 let executiveSummaryReportId = null, executiveSummaryRequest = 0, executiveSummaryVersions = [];
@@ -2344,6 +2345,10 @@ function renderJob(job) {
   renderReportChecklists();
   if (done) {
     if (reportOutlineReportId !== job.id) loadReportOutline(job.id);
+    const sourceIndexMarkdown = typeof job.markdown === 'string' ? job.markdown : null;
+    if (reportSourceIndexReportId !== job.id || reportSourceIndexMarkdown !== sourceIndexMarkdown) {
+      loadReportSourceIndex(job.id, sourceIndexMarkdown);
+    }
     if (reportTablesReportId !== job.id) loadReportTables(job.id);
     if (executiveSummaryControlsAvailable()) {
       if (executiveSummaryReportId !== job.id) loadExecutiveSummary(job.id);
@@ -2354,6 +2359,7 @@ function renderJob(job) {
     if (reviewCommentsReportId !== job.id) loadReviewComments(job.id);
     if (reviewShareReportId !== job.id) loadReviewShare(job.id);
   } else {
+    clearReportSourceIndex();
     clearExecutiveSummary();
   }
   $("agent-trace").hidden=job.mode!=="agent";$("trace-list").replaceChildren();
@@ -2887,6 +2893,108 @@ async function loadReportOutline(id, force = false) {
     $('report-outline-status').textContent = `大纲读取失败：${error.message}`;
   }
 }
+function clearReportSourceIndex() {
+  reportSourceIndexRequest++;
+  reportSourceIndexReportId = null;
+  reportSourceIndexMarkdown = null;
+  $('report-source-index').hidden = true;
+  $('report-source-index-status').textContent = '';
+  $('report-source-index-sections').replaceChildren();
+  $('report-source-index-export-md').disabled = true;
+}
+function safeReportSourceUrl(value) {
+  const rawUrl = String(value || '').trim();
+  if (!rawUrl) return null;
+  try {
+    const url = new URL(rawUrl);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+function renderReportSourceIndex(sections) {
+  const renderedSections = [];
+  let sourceCount = 0;
+  for (const section of Array.isArray(sections) ? sections : []) {
+    const sources = Array.isArray(section?.sources) ? section.sources.filter(source => source && typeof source === 'object') : [];
+    if (!sources.length) continue;
+    const sectionCard = document.createElement('section');
+    sectionCard.className = 'report-source-index-section';
+    sectionCard.append(textNode('h4', String(section.title || '').trim() || '正文'));
+    const list = document.createElement('ul');
+    list.className = 'report-source-index-sources';
+    for (const source of sources) {
+      const item = document.createElement('li');
+      const name = String(source.name || '').trim() || '未命名来源';
+      const sourceIndex = Number(source.source_index);
+      const label = Number.isInteger(sourceIndex) && sourceIndex > 0 ? `来源 ${sourceIndex}：${name}` : name;
+      const href = safeReportSourceUrl(source.url);
+      if (href) {
+        const link = textNode('a', label, 'report-source-index-link');
+        link.href = href;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        item.append(link);
+      } else {
+        item.append(textNode('span', label));
+      }
+      list.append(item);
+    }
+    sourceCount += sources.length;
+    sectionCard.append(list);
+    renderedSections.push(sectionCard);
+  }
+  $('report-source-index-sections').replaceChildren(...renderedSections);
+  return {sectionCount: renderedSections.length, sourceCount};
+}
+async function loadReportSourceIndex(id, markdownSnapshot = null) {
+  const request = ++reportSourceIndexRequest, owner = workspace;
+  reportSourceIndexReportId = id;
+  reportSourceIndexMarkdown = markdownSnapshot;
+  $('report-source-index').hidden = false;
+  $('report-source-index-status').textContent = '正在读取报告来源清单…';
+  $('report-source-index-sections').replaceChildren();
+  $('report-source-index-export-md').disabled = true;
+  const current = () => request === reportSourceIndexRequest && reportSourceIndexReportId === id &&
+    owner === workspace && activeId === id && activeJob?.id === id && activeJob.status === 'completed';
+  try {
+    const data = await (await api(`/api/jobs/${encodeURIComponent(id)}/source-index`)).json();
+    if (!current()) return;
+    if (data?.report_id && data.report_id !== id) throw new Error('返回的报告来源清单与当前报告不匹配。');
+    const {sectionCount, sourceCount} = renderReportSourceIndex(data?.sections);
+    $('report-source-index-status').textContent = sourceCount
+      ? `${sectionCount} 个章节 · ${sourceCount} 条来源`
+      : '报告暂无有效的来源引用。';
+    $('report-source-index-export-md').disabled = false;
+  } catch (error) {
+    if (!current()) return;
+    $('report-source-index-status').textContent = `来源清单读取失败：${error.message}`;
+  }
+}
+async function downloadReportSourceIndexMarkdown() {
+  if (activeJob?.id !== activeId || activeJob?.status !== 'completed' || reportSourceIndexReportId !== activeId) return;
+  const id = activeId, owner = workspace, request = reportSourceIndexRequest;
+  const current = () => request === reportSourceIndexRequest && reportSourceIndexReportId === id &&
+    owner === workspace && activeId === id && activeJob?.id === id && activeJob.status === 'completed';
+  $('report-source-index-export-md').disabled = true;
+  $('report-source-index-status').textContent = '正在下载 Markdown 来源清单…';
+  try {
+    const response = await api(`/api/jobs/${encodeURIComponent(id)}/source-index.md`);
+    const blob = await response.blob();
+    if (!current()) return;
+    const url = URL.createObjectURL(blob), link = document.createElement('a');
+    link.href = url;
+    link.download = `报告来源清单-${id.slice(0, 8)}.md`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    $('report-source-index-status').textContent = 'Markdown 来源清单已下载。';
+  } catch (error) {
+    if (current()) $('report-source-index-status').textContent = `来源清单下载失败：${error.message}`;
+  } finally {
+    if (current()) $('report-source-index-export-md').disabled = false;
+  }
+}
+$('report-source-index-export-md').onclick = downloadReportSourceIndexMarkdown;
 function clearReportTables() {
   reportTablesRequest++;
   reportTablesReportId = null;
@@ -3255,6 +3363,7 @@ async function selectJob(id) {
   resetReviewShare();
   activeId=id;notice();clearCitationCheck();if(stream){stream.close();stream=null;}
   clearReportOutline();
+  clearReportSourceIndex();
   clearReportTables();
   clearExecutiveSummary();
   activeJob=null;reportEditorDirty=false;reportSectionChecklists=[];renderReportChecklists();reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;setReportVersionOptions([]);$('report-version-results').replaceChildren();["preview","result-meta","cancel","progress-panel","agent-trace","failure","report-editor","report-checklists","report-version-compare"].forEach(panel=>$(panel).hidden=true);
@@ -3707,6 +3816,7 @@ function resetEditor() {
   if ($('print-layout-dialog').open) $('print-layout-dialog').close();
   clearCitationCheck();
   clearReportOutline();
+  clearReportSourceIndex();
   clearReportTables();
   clearExecutiveSummary();
   selectionVersion++;
