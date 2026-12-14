@@ -2370,7 +2370,7 @@ const executiveSummaryControlIds = [
   'executive-summary-panel', 'executive-summary-sections', 'executive-summary-editor',
   'executive-summary-version', 'executive-summary-title-preview', 'executive-summary-status',
   'executive-summary-preview', 'executive-summary-generate', 'executive-summary-save',
-  'executive-summary-load-version', 'executive-summary-export-md',
+  'executive-summary-copy', 'executive-summary-load-version', 'executive-summary-export-md',
   'executive-summary-export-html', 'executive-summary-print',
 ];
 function executiveSummaryControlsAvailable() {
@@ -2391,7 +2391,7 @@ function updateExecutiveSummaryActions() {
   $('executive-summary-save').disabled = executiveSummaryBusy || !hasDraft || !sourcesMatch;
   $('executive-summary-version').disabled = executiveSummaryBusy || !executiveSummaryVersions.length;
   $('executive-summary-load-version').disabled = executiveSummaryBusy || !$('executive-summary-version').value;
-  for (const id of ['executive-summary-export-md', 'executive-summary-export-html', 'executive-summary-print']) {
+  for (const id of ['executive-summary-copy', 'executive-summary-export-md', 'executive-summary-export-html', 'executive-summary-print']) {
     $(id).disabled = executiveSummaryBusy || !hasDraft || !sourcesMatch;
   }
   $('executive-summary-sections').querySelectorAll('input').forEach(input => input.disabled = executiveSummaryBusy);
@@ -2605,6 +2605,47 @@ async function loadExecutiveSummaryVersion() {
     }
   }
 }
+async function copyExecutiveSummary() {
+  const id = executiveSummaryReportId, owner = workspace, request = executiveSummaryRequest;
+  const editor = $('executive-summary-editor');
+  const markdown = editor.value;
+  if (!id || executiveSummaryBusy || !markdown.trim() || !executiveSummarySourcesMatch()) return;
+  const current = () => request === executiveSummaryRequest && owner === workspace && activeId === id;
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(markdown);
+      if (current()) $('executive-summary-status').textContent = '摘要已复制到剪贴板。';
+      return;
+    }
+  } catch {
+    // Fall through to the browser's legacy clipboard command.
+  }
+
+  const textarea = document.createElement('textarea');
+  textarea.value = markdown;
+  textarea.setAttribute('readonly', '');
+  textarea.style.position = 'fixed';
+  textarea.style.opacity = '0';
+  let copied = false;
+  try {
+    document.body.append(textarea);
+    textarea.focus();
+    textarea.select();
+    copied = document.execCommand('copy');
+  } catch {
+    copied = false;
+  } finally {
+    if (textarea.parentNode) textarea.parentNode.removeChild(textarea);
+  }
+  if (!current()) return;
+  if (copied) {
+    $('executive-summary-status').textContent = '摘要已复制到剪贴板。';
+  } else {
+    editor.focus();
+    editor.select();
+    $('executive-summary-status').textContent = '浏览器未允许自动复制，摘要正文已选中，请按 Ctrl+C 或 ⌘C。';
+  }
+}
 async function exportExecutiveSummary(format) {
   const id = executiveSummaryReportId, owner = workspace;
   if (!id || !$('executive-summary-editor').value.trim() || executiveSummaryBusy || !executiveSummarySourcesMatch()) return;
@@ -2655,6 +2696,7 @@ async function exportExecutiveSummary(format) {
 if (executiveSummaryControlsAvailable()) {
   $('executive-summary-generate').onclick = generateExecutiveSummary;
   $('executive-summary-save').onclick = saveExecutiveSummary;
+  $('executive-summary-copy').onclick = copyExecutiveSummary;
   $('executive-summary-load-version').onclick = loadExecutiveSummaryVersion;
   $('executive-summary-version').onchange = updateExecutiveSummaryActions;
   $('executive-summary-editor').oninput = () => {

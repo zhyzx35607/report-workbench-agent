@@ -41,3 +41,30 @@ def test_section_extraction_respects_markdown_code_fences():
     sections = extract_sections(report)
     assert [section["title"] for section in sections] == ["报告", "结论"]
     assert "## 代码示例" in sections[0]["content"]
+
+
+def test_front_matter_title_horizontal_rule_single_column_table_and_chinese_numbers():
+    report = """---
+title: "前置标题"
+date: 2026-12-01
+---
+
+---
+
+## 业务进展
+本月收入增长12%。
+
+| 指标 |
+| --- |
+| 回款 |
+900
+"""
+
+    sections = extract_sections(report)
+    summary = generate_summary(report)
+
+    assert all("前置标题" not in section["content"] for section in sections)
+    assert summary["title"] == "前置标题"
+    assert summary["conclusion"] == "本月收入增长12%。"
+    assert any("指标：900" in item for item in summary["key_data"])
+    assert any("增长12%" in item for item in summary["key_data"])
