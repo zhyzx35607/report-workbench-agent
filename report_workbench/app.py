@@ -63,6 +63,7 @@ from report_workbench_agent.table_workbook import list_tables
 from report_workbench_agent.docx_import import convert_docx
 from report_workbench_agent.docx_export import export_docx
 from report_workbench_agent.pdf_export import export_pdf
+from report_workbench_agent.offline_html import export_offline_html
 from report_workbench_agent.version_compare.core import compare_sections, export_markdown_summary
 from report_workbench_agent.section_version_compare import compare_section_versions
 from report_workbench_agent.chapter_reorder import (
@@ -639,6 +640,28 @@ def inline_report_resources(markdown: str, report_id: str, workspace: str, resou
         data_uri = f"data:{resource['media_type']};base64,{image}"
         markdown = markdown.replace(f"]({path})", f"]({data_uri})")
     return markdown
+
+
+def uncited_source_links_html(markdown: str, sources: list[dict]) -> str:
+    """Keep saved source links that are absent from the report's footnotes."""
+    _, cited = prepare_source_footnotes(markdown, sources)
+    markers = " ".join(f"[^source-{index}]" for index in range(1, len(sources) + 1))
+    _, all_sources = prepare_source_footnotes(markers, sources)
+    seen = {source["url"] or source["id"] for source in cited}
+    items = []
+    for source in all_sources:
+        key = source["url"] or source["id"]
+        if key in seen:
+            continue
+        seen.add(key)
+        name = html.escape(source["name"])
+        url = html.escape(source["url"], quote=True)
+        entry = f'<a href="{url}" rel="noopener noreferrer">{name}</a>' if url else name
+        items.append(f"<li>{entry}</li>")
+    if not items:
+        return ""
+    heading = "其他资料来源" if cited else "资料来源"
+    return f'<section class="offline-source-links"><h2>{heading}</h2><ul>{"".join(items)}</ul></section>'
 
 
 def comparison_table_html(rows: list[list[str]], cell_changes: list[dict]) -> str:
@@ -2958,9 +2981,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         job = owned(job_id, workspace)
         if job['status'] != 'completed':
             raise HTTPException(409, "只有完成的报告可以导出")
-        if format not in {"md", "html", "pptx", "pdf"}:
-            raise HTTPException(400, "只支持 md、html、pptx 或 pdf 导出")
-        headers = {"Content-Disposition": f'attachment; filename="report-{job_id[:8]}.{format}"', "X-Content-Type-Options": "nosniff"}
+        if format not in {"md", "html", "offline-html", "pptx", "pdf"}:
+            raise HTTPException(400, "只支持 md、html、offline-html、pptx 或 pdf 导出")
+        extension = "offline.html" if format == "offline-html" else format
+        headers = {"Content-Disposition": f'attachment; filename="report-{job_id[:8]}.{extension}"', "X-Content-Type-Options": "nosniff"}
         executive_summary = app.state.store.latest_executive_summary(job_id, workspace)
         checklist_markdown = section_checklists_markdown(job.get('section_checklists', []))
         markdown = "\n\n".join(part for part in (
@@ -3004,6 +3028,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         document = apply_print_layout(document, job['title'], settings)
         if format == "pdf":
             return Response(export_pdf(document), media_type="application/pdf", headers=headers)
+        if format == "offline-html":
+            source_links = uncited_source_links_html(markdown_with_images, job.get('sources', []))
+            document = document.replace("</article>", f"{source_links}</article>", 1)
+            document = export_offline_html(document)
         return HTMLResponse(document, headers=headers)
 
     @app.get("/api/jobs/{job_id}/outline")
