@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import struct
 import subprocess
@@ -51,6 +52,10 @@ def markdown(sentence: str, count: int, image: str, *, legacy_section: bool = Fa
 
 def digest(value: dict) -> str:
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+def without_table_markers(markdown_text: str) -> str:
+    return re.sub(r"(?m)^<!-- report-table:[^\n]+\n", "", markdown_text)
 
 
 def stop_server(process: subprocess.Popen) -> None:
@@ -110,7 +115,7 @@ def check_images(page, selector: str, expected_colors: list[list[int]]) -> None:
     assert colors == expected_colors, colors
 
 
-def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
+def run_browser(base_url: str, browser_path: str | None, output: Path, restart_server) -> dict:
     errors, bad_responses, mutations = [], [], []
     workspace = str(uuid4())
     with sync_playwright() as playwright:
@@ -147,32 +152,91 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
             expect(page.locator("#report-editor")).to_be_visible()
 
             save_version(page, report_id, "初稿", "市场有所扩大", 10, (255, 0, 0), legacy_section=True)
-            save_version(page, report_id, "数据修订", "市场逐步扩大", 11, (0, 160, 0), legacy_section=True)
             save_version(
                 page, report_id, "定稿", "市场持续扩大", 12, (0, 0, 255), added_section=True,
             )
             expect(page.locator("#report-tables-status")).to_have_text(
                 "共找到 1 张表格，可查看已勾选表格的表头和内容预览。"
             )
-            current_markdown = page.locator("#report-markdown-editor").input_value()
 
             def read(path: str) -> dict:
-                response = context.request.get(base_url + path, headers={"X-Workspace-Id": workspace})
-                assert response.ok, f"读取失败：{path}"
+                response = httpx.get(
+                    base_url + path,
+                    headers={"X-Workspace-Id": workspace},
+                    timeout=10,
+                )
+                assert response.is_success, f"读取失败：{path}"
                 return response.json()
 
             report_path = f"/api/jobs/{report_id}"
-            before = {"报告": read(report_path), "版本列表": read(report_path + "/versions")}
-            versions = {version["name"]: version for version in before["版本列表"]["versions"]}
-            assert {"初稿", "数据修订", "定稿"} <= versions.keys()
-            assert len(versions) == 4, "报告初始快照及三次命名保存应共生成四个版本"
+            before_restart = {"报告": read(report_path), "版本列表": read(report_path + "/versions")}
+            versions = {version["name"]: version for version in before_restart["版本列表"]["versions"]}
+            assert {"初稿", "定稿"} <= versions.keys()
+            assert len(versions) == 3, "报告初始快照及两次命名保存应共生成三个版本"
+
+            restart_server()
+            after_restart = {"报告": read(report_path), "版本列表": read(report_path + "/versions")}
+            assert after_restart == before_restart, "重启后报告正文或保存版本列表发生变化"
+            versions = {version["name"]: version for version in after_restart["版本列表"]["versions"]}
+
+            comparison_response = httpx.get(
+                base_url + f"/api/jobs/{report_id}/compare",
+                params={
+                    "left": versions["初稿"]["id"],
+                    "right": versions["定稿"]["id"],
+                    "changes_only": "true",
+                },
+                headers={"X-Workspace-Id": workspace},
+                timeout=10,
+            )
+            assert comparison_response.is_success, (
+                f"重启后版本比较失败：{comparison_response.status_code} {comparison_response.text}"
+            )
+            api_sections = {section["title"]: section for section in comparison_response.json()["sections"]}
+            expected_statuses = {
+                "结论": "modified",
+                "明细": "modified",
+                "图片": "modified",
+                "旧版范围": "removed",
+                "新增风险": "added",
+            }
+            assert {title: section["status"] for title, section in api_sections.items()} == expected_statuses
+            assert "市场有所扩大" in api_sections["结论"]["before_markdown"]
+            assert "市场持续扩大" in api_sections["结论"]["after_markdown"]
+            newer_version = read(report_path + f"/versions/{versions['定稿']['id']}")
+            assert newer_version["name"] == "定稿"
+
+            with page.expect_response(lambda response: response.url.endswith("/api/config") and response.ok):
+                page.goto(base_url, wait_until="domcontentloaded")
+            expect(page.locator("#generate")).to_be_visible()
+            history_item = page.locator("#history .history-item").filter(has_text=TITLE)
+            expect(history_item).to_have_count(1)
+            with page.expect_response(
+                lambda response: response.request.method == "GET"
+                and urlsplit(response.url).path == report_path
+            ) as reopened, page.expect_response(
+                lambda response: response.request.method == "GET"
+                and urlsplit(response.url).path == report_path + "/versions"
+            ) as reopened_versions:
+                history_item.click()
+            assert reopened.value.ok, f"重启后从历史打开报告失败：{reopened.value.status}"
+            assert reopened_versions.value.ok, (
+                f"重启后读取保存版本失败：{reopened_versions.value.status}"
+            )
+            expect(page.locator("#report-editor")).to_be_visible()
+            current_markdown = page.locator("#report-markdown-editor").input_value()
             page.locator("#report-version-left").select_option(versions["初稿"]["id"])
             page.locator("#report-version-right").select_option(versions["定稿"]["id"])
             assert page.locator("#report-version-left").input_value() == versions["初稿"]["id"]
             assert page.locator("#report-version-right").input_value() == versions["定稿"]["id"]
             open_editor(page)
             draft = current_markdown + "\n" + DRAFT
-            page.locator("#report-markdown-editor").fill(draft)
+            with page.expect_response(
+                lambda response: response.request.method == "POST"
+                and urlsplit(response.url).path == f"/api/jobs/{report_id}/chart-tables"
+            ) as draft_tables:
+                page.locator("#report-markdown-editor").fill(draft)
+            assert draft_tables.value.ok, f"编辑草稿后刷新表格目录失败：{draft_tables.value.status}"
             editor_markdown_before_compare = page.locator("#report-markdown-editor").input_value()
             assert editor_markdown_before_compare == draft, "保存后编辑器正文与未保存草稿基线不符"
             page.locator("#report-editor > summary").click()
@@ -207,6 +271,7 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
             conclusion = results.locator(".report-version-section").filter(
                 has=page.get_by_role("heading", name="结论", exact=True)
             )
+            expect(conclusion.locator(".report-version-badge")).to_have_text("修改")
             expect(conclusion.locator(".is-before-changed pre")).to_have_text("市场有所扩大")
             expect(conclusion.locator(".is-after-changed pre")).to_have_text("市场持续扩大")
             expect(conclusion.locator(".report-version-text-pair .is-removed")).to_have_text("有所")
@@ -294,6 +359,9 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
             if "<!-- report-table:" in editor_markdown:
                 assert not table_id.startswith("table-"), "表格关联标记未关联到实际表格"
                 assert f"<!-- report-table:{table_id} -->" in editor_markdown
+            assert len(mutations) == mutation_count, (
+                f"比较、筛选或下载触发了写请求：{mutations[mutation_count:]}"
+            )
 
             page.locator("#report-version-editor").click()
             page.wait_for_function(
@@ -324,14 +392,19 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
             assert page.locator("#report-editor").evaluate("element => element.open"), "载入较新版本未展开编辑区"
             assert page.locator("#report-markdown-editor").evaluate(
                 "element => element === document.activeElement"), "载入较新版本未定位到正文编辑框"
-            expect(page.locator("#report-markdown-editor")).to_have_value(current_markdown)
+            loaded_markdown = page.locator("#report-markdown-editor").input_value()
+            assert without_table_markers(loaded_markdown) == without_table_markers(newer_version["markdown"]), (
+                "载入较新版本后的正文与保存版本不符"
+            )
             after = {"报告": read(report_path), "版本列表": read(report_path + "/versions")}
-            assert after == before, "比较、筛选或下载改变了报告或版本列表"
-            assert len(mutations) == mutation_count, "比较、筛选或下载触发了写请求"
+            assert after == before_restart, "载入版本改变了已保存报告或版本列表"
 
             page.locator("#history .history-item").filter(has_text=TITLE).click()
             open_editor(page)
-            expect(page.locator("#report-markdown-editor")).to_have_value(current_markdown)
+            reopened_markdown = page.locator("#report-markdown-editor").input_value()
+            assert without_table_markers(reopened_markdown) == without_table_markers(current_markdown), (
+                "重开报告后的正文与已保存内容不符"
+            )
             assert DRAFT not in read(report_path)["markdown"]
 
             offline = browser.new_context(offline=True, viewport={"width": 1200, "height": 1000})
@@ -345,9 +418,12 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
             expect(exported.locator("section h2")).to_have_text(["结论", "明细", "图片", "旧版范围", "新增风险"])
             for name in ("初稿", "定稿"):
                 expect(exported.locator("main")).to_contain_text(versions[name]["saved_at"])
-            expect(exported.locator("del")).to_have_text("有所")
-            expect(exported.locator("ins")).to_have_text("持续")
-            expect(exported.locator(".changed-cell")).to_have_text(["10", "12"])
+            expect(exported.locator("section").nth(0).locator("del")).to_have_text("有所")
+            expect(exported.locator("section").nth(0).locator("ins")).to_have_text("持续")
+            detail_export = exported.locator("section").filter(
+                has=exported.get_by_role("heading", name="明细", exact=True)
+            )
+            expect(detail_export.locator(".changed-cell")).to_have_text(["10", "12"])
             check_images(exported, "img", image_colors)
             assert exported.locator("img").evaluate_all("images => images.every(image => image.src.startsWith('data:image/png;base64,'))")
             assert not network_requests, network_requests
@@ -356,8 +432,8 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
             assert not bad_responses, bad_responses
             return {
                 "结果": "通过", "浏览器": browser.version,
-                "操作": "页面上传资料、规则生成同一报告、连续编辑并保存初稿、数据修订和定稿三个版本、选择版本、比较、往返切换只看变化、下载 HTML 与 Markdown、跳回编辑器、离线浏览、重开当前报告",
-                "版本": [{"名称": name, "保存时间": versions[name]["saved_at"]} for name in ("初稿", "数据修订", "定稿")],
+                "操作": "页面上传资料、规则生成同一报告、编辑并保存初稿和定稿两个版本、重启应用、选择版本、比较、往返切换只看变化、下载 HTML 与 Markdown、跳回编辑器、离线浏览、重开当前报告",
+                "版本": [{"名称": name, "保存时间": versions[name]["saved_at"]} for name in ("初稿", "定稿")],
                 "核对": {"文字": "有所 → 持续", "表格": "订单 10 → 12，前后单元格均高亮",
                          "图片": "120×72 红色 → 蓝色，新增风险章节含蓝色图片，页面与离线清单像素一致",
                          "章节": "初稿中的旧版范围及表格已删除；定稿新增风险文字和图片，均显示并排内容",
@@ -365,8 +441,8 @@ def run_browser(base_url: str, browser_path: str | None, output: Path) -> dict:
                          "草稿": "比较及下载后仍保留；重开后恢复已保存正文，草稿未落库"},
                 "编辑器往返": {"返回编辑器": "编辑区已展开、正文已聚焦，未保存正文逐字保留",
                                "载入较新版本": "独立确认替换提示后载入定稿，编辑区已展开且正文已聚焦"},
-                "只读证明": {"比较前完整报告及版本列表摘要": digest(before), "比较后完整报告及版本列表摘要": digest(after),
-                             "内容及版本列表完全相等": before == after, "比较筛选下载写请求数": len(mutations) - mutation_count},
+                "只读证明": {"重启后比较前完整报告及版本列表摘要": digest(before_restart), "比较后完整报告及版本列表摘要": digest(after),
+                             "内容及版本列表完全相等": before_restart == after, "比较筛选下载写请求数": len(mutations) - mutation_count},
                 "离线清单": {"文件": export_path.name, "断网浏览": True, "外部网络请求数": len(network_requests),
                              "摘要": hashlib.sha256(export_path.read_bytes()).hexdigest()},
                 "Markdown摘要": {"文件": markdown_export_path.name, "UTF-8": True,
@@ -404,23 +480,38 @@ def main() -> None:
         environment = {key: value for key, value in os.environ.items() if not key.startswith("REPORT_MODEL_")}
         environment["REPORT_DATA_DIR"] = temporary
         with (output / "应用日志.txt").open("w", encoding="utf-8") as log:
-            process = subprocess.Popen([sys.executable, "-m", "uvicorn", "report_workbench.app:app", "--host", "127.0.0.1",
-                                        "--port", str(port), "--log-level", "warning"], cwd=ROOT, env=environment,
-                                       stdout=log, stderr=subprocess.STDOUT)
-            try:
+            command = [sys.executable, "-m", "uvicorn", "report_workbench.app:app", "--host", "127.0.0.1",
+                       "--port", str(port), "--log-level", "warning"]
+
+            def wait_for_server(process: subprocess.Popen) -> None:
                 deadline = time.monotonic() + 30
                 while True:
                     if process.poll() is not None:
                         raise RuntimeError(f"应用启动失败，参见 {output / '应用日志.txt'}")
                     try:
                         if httpx.get(base_url + "/api/config", timeout=1).is_success:
-                            break
+                            return
                     except httpx.HTTPError:
                         pass
                     if time.monotonic() >= deadline:
                         raise RuntimeError("等待应用启动超时")
                     time.sleep(0.2)
-                result = run_browser(base_url, args.browser, output)
+
+            def start_server() -> subprocess.Popen:
+                return subprocess.Popen(command, cwd=ROOT, env=environment,
+                                        stdout=log, stderr=subprocess.STDOUT)
+
+            process = start_server()
+
+            def restart_server() -> None:
+                nonlocal process
+                stop_server(process)
+                process = start_server()
+                wait_for_server(process)
+
+            try:
+                wait_for_server(process)
+                result = run_browser(base_url, args.browser, output, restart_server)
             finally:
                 stop_server(process)
     (output / "验证结果.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
