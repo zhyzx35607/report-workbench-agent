@@ -640,7 +640,21 @@
 .report-tables-empty{margin:0;padding:12px;color:var(--muted);font-size:11px}
 .report-table-workbook-footer{justify-content:space-between;margin-top:11px;padding-top:10px;border-top:1px solid var(--line)}
 .report-table-workbook-footer>span{color:var(--muted);font-size:10px}
+.report-table-refresh{margin-top:14px;padding:13px;border:1px solid #dce9e2;border-radius:8px;background:#f4f9f6}
+.report-table-refresh-heading h4{margin:0;color:var(--teal);font-size:12px;font-weight:600}
+.report-table-refresh-heading p{margin:4px 0 0;color:var(--muted);font-size:10px}
+.report-table-refresh-controls{display:grid;grid-template-columns:minmax(180px,1fr) minmax(180px,1fr) auto;align-items:end;gap:10px;margin-top:10px}
+.report-table-refresh-controls label{display:grid;gap:5px;min-width:0;color:var(--muted);font-size:10px}
+.report-table-refresh-controls input,.report-table-refresh-controls select{width:100%;min-height:36px;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink);font:inherit}
+.report-table-refresh-controls input[type=file]{padding:5px;font-size:10px}
+.report-table-refresh-actions{display:flex;flex-wrap:wrap;gap:6px}
+.report-table-refresh-actions .button{padding:8px 10px;font-size:10px;white-space:nowrap}
+.report-table-refresh-status{min-height:1.4em;margin:9px 0 0;color:var(--muted);font-size:10px}
+.report-table-refresh-preview{margin-top:8px;padding:9px;border:1px solid #e2eae6;border-radius:7px;background:#fff}
+.report-table-refresh-preview-summary{margin:0 0 7px;color:var(--teal);font-size:10px}
+.report-table-refresh-preview .report-table-preview{margin:0;padding:0;border:0}
 @media(max-width:560px){.report-table-workbook{padding:12px}.report-table-workbook-heading{align-items:flex-start}.report-table-workbook-controls{width:100%}.report-table-workbook-controls .button{flex:1}.report-table-item-heading{align-items:flex-start}.report-table-select{align-items:flex-start}.report-table-select input{margin-top:3px}.report-table-section,.report-table-preview{margin-left:0}.report-table-workbook-footer{align-items:stretch;flex-direction:column}.report-table-workbook-footer .button{width:100%}}
+@media(max-width:760px){.report-table-refresh-controls{grid-template-columns:1fr}.report-table-refresh-actions .button{flex:1}}
 
 .executive-summary-panel{margin:18px 0;padding:18px;border:1px solid var(--line);border-radius:9px;background:#f8fbf9}
 .executive-summary-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:16px}

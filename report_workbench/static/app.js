@@ -16,6 +16,7 @@ let reviewCommentsReportId = null, reviewComments = [], reviewCommentsProgress =
 let reviewShareReportId = null, reviewShareActive = false, reviewShareUrl = '', reviewShareRequest = 0;
 let reportOutlineReportId = null, reportOutlineRequest = 0, reportOutlineSections = [];
 let reportTablesReportId = null, reportTablesRequest = 0, reportTablesCatalog = [], reportTableSelection = new Set(), reportTablesTitle = '';
+let reportTableRefreshRequest = 0, reportTableRefreshBusy = false, reportTableRefreshCommitting = false, reportTableRefreshPreview = null;
 let executiveSummaryReportId = null, executiveSummaryRequest = 0, executiveSummaryVersions = [];
 let executiveSummarySavedId = null, executiveSummaryDirty = false, executiveSummaryBusy = false, executiveSummaryReportTitle = '';
 let executiveSummarySourceSections = [];
@@ -448,6 +449,11 @@ function refreshReportEditorDirty() {
     JSON.stringify(reportChartBlocks) !== JSON.stringify(activeJob.chart_blocks || []) ||
     JSON.stringify(reportSectionChecklists) !== JSON.stringify(activeJob.section_checklists || []);
   $('report-editor-status').textContent = reportEditorDirty ? '有未保存编辑' : '';
+  if (reportEditorDirty && !reportTableRefreshCommitting && (reportTableRefreshPreview || reportTableRefreshBusy)) {
+    invalidateReportTableRefresh('报告有未保存编辑，已清除 CSV 预览。保存报告后请重新预览。');
+  } else {
+    updateReportTableRefreshActions();
+  }
 }
 function isReportMarkdownPositionEscaped(markdown, index) {
   let backslashes = 0;
@@ -2718,6 +2724,141 @@ function clearReportTables() {
   $('report-tables-select-all').disabled = true;
   $('report-tables-clear').disabled = true;
   $('report-tables-download').disabled = true;
+  clearReportTableRefresh();
+}
+function updateReportTableRefreshActions() {
+  const available = activeJob?.id === activeId && activeJob.status === 'completed' && reportTablesReportId === activeId;
+  const file = $('report-table-refresh-file').files?.[0];
+  const target = String($('report-table-refresh-target').value || '');
+  const dirty = reportEditorDirty;
+  $('report-table-refresh-file').disabled = !available || reportTableRefreshCommitting;
+  $('report-table-refresh-target').disabled = !available || !reportTablesCatalog.length || reportTableRefreshCommitting;
+  $('report-table-refresh-preview-button').disabled = !available || dirty || reportTableRefreshBusy || reportTableRefreshCommitting || !file || !reportTablesCatalog.some(table => String(table.refresh_id || table.id) === target);
+  $('report-table-refresh-cancel').disabled = reportTableRefreshCommitting || (!reportTableRefreshBusy && !reportTableRefreshPreview);
+  $('report-table-refresh-confirm').disabled = !available || dirty || reportTableRefreshBusy || reportTableRefreshCommitting || !reportTableRefreshPreview;
+}
+function clearReportTableRefresh(status = '') {
+  reportTableRefreshRequest++;
+  reportTableRefreshBusy = false;
+  reportTableRefreshCommitting = false;
+  reportTableRefreshPreview = null;
+  $('report-table-refresh-preview').replaceChildren();
+  $('report-table-refresh-preview').hidden = true;
+  $('report-table-refresh-file').value = '';
+  $('report-table-refresh-target').value = '';
+  $('report-table-refresh-status').textContent = status;
+  updateReportTableRefreshActions();
+}
+function renderReportTableRefreshTargets() {
+  const select = $('report-table-refresh-target');
+  const selected = String(select.value || '');
+  const placeholder = document.createElement('option');
+  placeholder.value = '';
+  placeholder.textContent = '请选择报告表格';
+  select.replaceChildren(placeholder);
+  reportTablesCatalog.forEach((table, index) => {
+    const option = document.createElement('option');
+    option.value = String(table.refresh_id || table.id);
+    option.textContent = `${table.caption || `第 ${index + 1} 张表`} · ${table.section || '未归属章节'}`;
+    select.append(option);
+  });
+  select.value = reportTablesCatalog.some(table => String(table.refresh_id || table.id) === selected) ? selected : '';
+  updateReportTableRefreshActions();
+}
+function renderReportTableRefreshPreview(preview) {
+  const container = $('report-table-refresh-preview');
+  container.replaceChildren();
+  const title = String(preview.table?.caption || '所选报告表格');
+  container.append(textNode('p', `目标：${title} · CSV 共 ${Number(preview.row_count) || 0} 行。以下为导入预览；此时尚未修改报告。`, 'report-table-refresh-preview-summary'));
+  container.append(renderReportTablePreview({headers: preview.headers, preview: preview.rows, row_count: preview.row_count}));
+  container.hidden = false;
+}
+function invalidateReportTableRefresh(status = '') {
+  reportTableRefreshRequest++;
+  reportTableRefreshBusy = false;
+  reportTableRefreshPreview = null;
+  $('report-table-refresh-preview').replaceChildren();
+  $('report-table-refresh-preview').hidden = true;
+  $('report-table-refresh-status').textContent = status;
+  updateReportTableRefreshActions();
+}
+async function previewReportTableRefresh() {
+  const id = activeId, owner = workspace, tableId = String($('report-table-refresh-target').value || ''), file = $('report-table-refresh-file').files?.[0];
+  const table = reportTablesCatalog.find(item => String(item.refresh_id || item.id) === tableId);
+  if (!id || !table || !file || activeJob?.id !== id || activeJob.status !== 'completed' || reportEditorDirty) return;
+  const request = ++reportTableRefreshRequest;
+  reportTableRefreshBusy = true;
+  reportTableRefreshPreview = null;
+  $('report-table-refresh-preview').replaceChildren();
+  $('report-table-refresh-preview').hidden = true;
+  $('report-table-refresh-status').textContent = '正在读取 CSV 并生成预览…';
+  updateReportTableRefreshActions();
+  const current = () => request === reportTableRefreshRequest && owner === workspace && activeId === id && reportTablesReportId === id && !reportEditorDirty;
+  try {
+    const csvText = await file.text();
+    if (!current()) return;
+    const response = await api(`/api/jobs/${encodeURIComponent(id)}/tables/refresh-preview`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({table_id: tableId, csv_text: csvText}),
+    });
+    const preview = await response.json();
+    if (!current()) return;
+    reportTableRefreshPreview = {reportId: id, workspace: owner, tableId, csvText, sourceName: file.name || '数据文件.csv', revision: preview.revision, data: preview};
+    renderReportTableRefreshPreview(preview);
+    $('report-table-refresh-status').textContent = `预览完成：${Number(preview.row_count) || 0} 行将替换“${table.caption || '所选表格'}”。确认前不会修改报告。`;
+  } catch (error) {
+    if (current()) $('report-table-refresh-status').textContent = `CSV 预览失败：${error.message}`;
+  } finally {
+    if (request === reportTableRefreshRequest) {
+      reportTableRefreshBusy = false;
+      updateReportTableRefreshActions();
+    }
+  }
+}
+async function confirmReportTableRefresh() {
+  const pending = reportTableRefreshPreview;
+  if (!pending || pending.workspace !== workspace || pending.reportId !== activeId || reportEditorDirty || reportTableRefreshBusy || reportTableRefreshCommitting) return;
+  const {reportId: id, workspace: owner} = pending;
+  const request = ++reportTableRefreshRequest;
+  reportTableRefreshCommitting = true;
+  $('report-table-refresh-status').textContent = '正在保存 CSV 表格更新…';
+  updateReportTableRefreshActions();
+  const current = () => request === reportTableRefreshRequest && owner === workspace && activeId === id && reportTablesReportId === id;
+  try {
+    const response = await api(`/api/jobs/${encodeURIComponent(id)}/tables/refresh`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({table_id: pending.tableId, csv_text: pending.csvText, source_name: pending.sourceName, revision: pending.revision}),
+    });
+    const updated = await response.json();
+    if (!current()) return;
+    const draftChanged = reportEditorDirty;
+    clearReportTableRefresh();
+    if (!draftChanged) reportEditorDirty = false;
+    renderJob(updated);
+    loadReportTables(id, true);
+    loadReportOutline(id, true);
+    refreshReviewCommentAnchors();
+    $('preview').src = `/api/jobs/${encodeURIComponent(id)}/preview?workspace=${encodeURIComponent(workspace)}${includeTocQuery('&')}&revision=${Date.now()}`;
+    $('report-version-name').value = '';
+    $('report-version-left').value = '';
+    $('report-version-right').value = '';
+    await loadReportVersions(id, true);
+    if (owner === workspace && activeId === id && reportVersions.length >= 2) await compareReportVersions();
+    $('report-table-refresh-status').textContent = draftChanged
+      ? 'CSV 表格已保存；保存期间新增了未保存编辑，请检查报告内容。'
+      : 'CSV 表格已保存为新报告版本。';
+    refreshHistory().catch(error => notice(error.message));
+  } catch (error) {
+    if (current()) {
+      if (reportEditorDirty) clearReportTableRefresh(`CSV 更新失败：${error.message}。报告已有未保存编辑，请保存后重新预览。`);
+      else $('report-table-refresh-status').textContent = `CSV 更新失败：${error.message}。报告未被本次操作修改。`;
+    }
+  } finally {
+    if (request === reportTableRefreshRequest) {
+      reportTableRefreshCommitting = false;
+      reportTableRefreshBusy = false;
+      updateReportTableRefreshActions();
+    }
+  }
 }
 function normalizedSectionTitle(value) {
   return String(value || '').trim().replace(/^\s*#+\s*/, '').replace(/\s+/g, ' ').toLocaleLowerCase();
@@ -2829,6 +2970,7 @@ async function loadReportTables(id, force = false) {
   reportTablesCatalog = [];
   reportTableSelection = new Set();
   $('report-table-workbook').hidden = false;
+  $('report-table-refresh-target').disabled = true;
   $('report-tables-status').textContent = '正在读取报告表格…';
   $('report-tables-list').replaceChildren();
   $('report-tables-selection-status').textContent = '已选择 0 张表';
@@ -2846,6 +2988,7 @@ async function loadReportTables(id, force = false) {
     reportTablesTitle = String(catalog.title || activeJob?.title || '报告');
     reportOutlineSections = Array.isArray(outline.sections) ? outline.sections : reportOutlineSections;
     renderReportTables();
+    renderReportTableRefreshTargets();
     $('report-tables-status').textContent = reportTablesCatalog.length
       ? `共找到 ${reportTablesCatalog.length} 张表格，可查看已勾选表格的表头和内容预览。`
       : '这份报告没有可导出的表格。';
@@ -2854,6 +2997,17 @@ async function loadReportTables(id, force = false) {
     $('report-tables-status').textContent = `表格目录读取失败：${error.message}`;
   }
 }
+$('report-table-refresh-file').addEventListener('change', () => {
+  invalidateReportTableRefresh('CSV 文件已更改，请重新预览后再保存。');
+});
+$('report-table-refresh-target').addEventListener('change', () => {
+  invalidateReportTableRefresh('目标表格已更改，请重新预览后再保存。');
+});
+$('report-table-refresh-preview-button').onclick = previewReportTableRefresh;
+$('report-table-refresh-cancel').onclick = () => {
+  invalidateReportTableRefresh('已取消预览；报告未作任何修改。');
+};
+$('report-table-refresh-confirm').onclick = confirmReportTableRefresh;
 $('report-tables-list').addEventListener('change', event => {
   const checkbox = event.target.closest('input[type="checkbox"]');
   if (!checkbox) return;
