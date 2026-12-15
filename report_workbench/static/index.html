@@ -344,7 +344,7 @@
       <section id="chapter-reorder-panel" class="chapter-reorder-panel" aria-labelledby="chapter-reorder-title">
         <div class="chapter-reorder-heading">
           <div><h3 id="chapter-reorder-title">章节结构调整</h3><p>拖动章节可改变位置，放在另一章节中间可设为子章节。章节编号、目录和跳转会自动更新。</p></div>
-          <button id="undo-chapter-reorder" class="button secondary" type="button" disabled>撤销上一步</button>
+          <div class="chapter-reorder-heading-actions"><button id="undo-chapter-reorder" class="button secondary" type="button" disabled>撤销上一步</button><button id="preview-report-edits" class="button primary" type="button">预览成稿</button></div>
         </div>
         <p id="chapter-reorder-status" class="chapter-reorder-status" role="status" aria-live="polite">正在读取章节结构…</p>
         <ul id="chapter-reorder-tree" class="chapter-reorder-tree" role="tree" aria-label="报告章节，可拖动调整顺序"></ul>
@@ -355,6 +355,7 @@
             <div><h5>调整前目录</h5><ol id="chapter-reorder-before-list"></ol></div>
             <div><h5>调整后目录</h5><ol id="chapter-reorder-after-list"></ol></div>
           </div>
+          <iframe id="chapter-reorder-draft-preview" class="chapter-reorder-draft-preview" title="保存前完整成稿预览" sandbox="" hidden></iframe>
           <div class="chapter-reorder-preview-actions"><button id="cancel-chapter-reorder-save" class="button secondary" type="button">返回继续调整</button><button id="confirm-chapter-reorder-save" class="button primary" type="button">确认并保存</button></div>
         </section>
       </section>
