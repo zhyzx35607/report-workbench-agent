@@ -55,6 +55,8 @@ def test_reordered_report_is_saved_and_exports_renumbered_linked_sections(tmp_pa
             report_id, workspace, "Annual Report", REPORT, "chapter-reorder-smoke"
         )
         headers = {"X-Workspace-Id": workspace}
+        original_job = client.get(f"/api/jobs/{report_id}", headers=headers).json()
+        original_versions = client.get(f"/api/jobs/{report_id}/versions", headers=headers).json()["versions"]
 
         draft = client.post(
             f"/api/jobs/{report_id}/chapter-reorder",
@@ -79,6 +81,12 @@ def test_reordered_report_is_saved_and_exports_renumbered_linked_sections(tmp_pa
         ]
         assert "[risks](#1-risks)" in reordered["markdown"]
         assert "[results](#3-results)" in reordered["markdown"]
+
+        current_job = client.get(f"/api/jobs/{report_id}", headers=headers).json()
+        current_versions = client.get(f"/api/jobs/{report_id}/versions", headers=headers).json()["versions"]
+        assert current_job["markdown"] == original_job["markdown"]
+        assert current_job["updated_at"] == original_job["updated_at"]
+        assert current_versions == original_versions
 
         saved = client.patch(
             f"/api/jobs/{report_id}",
@@ -134,3 +142,79 @@ def test_reordered_report_is_saved_and_exports_renumbered_linked_sections(tmp_pa
             assert navigation.toc_targets == expected
             assert {"1-risks", "3-results"}.issubset(navigation.fragment_targets)
             assert set(navigation.fragment_targets).issubset(set(navigation.heading_ids))
+
+
+def test_chapter_reorder_rejects_missing_and_foreign_workspace_reports(tmp_path):
+    workspace, foreign_workspace = str(uuid4()), str(uuid4())
+    report_id, foreign_report_id = str(uuid4()), str(uuid4())
+
+    with TestClient(create_app(tmp_path)) as client:
+        client.app.state.store.create_template_report(
+            report_id, workspace, "Annual Report", REPORT, "chapter-reorder-smoke"
+        )
+        client.app.state.store.create_template_report(
+            foreign_report_id, foreign_workspace, "Foreign Report", REPORT, "chapter-reorder-smoke"
+        )
+
+        for requested_report_id in (str(uuid4()), foreign_report_id):
+            response = client.post(
+                f"/api/jobs/{requested_report_id}/chapter-reorder",
+                headers={"X-Workspace-Id": workspace},
+                json={"markdown": REPORT, "operations": []},
+            )
+            assert response.status_code == 404
+            assert response.json()["detail"] == "找不到该工作区的报告"
+
+
+def test_empty_chapter_reorder_draft_is_allowed_and_does_not_persist(tmp_path):
+    workspace, report_id = str(uuid4()), str(uuid4())
+    headers = {"X-Workspace-Id": workspace}
+
+    with TestClient(create_app(tmp_path), headers=headers) as client:
+        client.app.state.store.create_template_report(
+            report_id, workspace, "Annual Report", REPORT, "chapter-reorder-smoke"
+        )
+        original_job = client.get(f"/api/jobs/{report_id}").json()
+        original_versions = client.get(f"/api/jobs/{report_id}/versions").json()["versions"]
+
+        response = client.post(
+            f"/api/jobs/{report_id}/chapter-reorder",
+            json={"markdown": "", "operations": []},
+        )
+
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert result["markdown"] == ""
+        assert result["sections"] == []
+        assert result["structure"]["after"] == []
+        assert result["structure"]["moved"] == []
+        assert result["structure"]["renumbered"] == []
+
+        current_job = client.get(f"/api/jobs/{report_id}").json()
+        current_versions = client.get(f"/api/jobs/{report_id}/versions").json()["versions"]
+        assert current_job["markdown"] == original_job["markdown"]
+        assert current_job["updated_at"] == original_job["updated_at"]
+        assert current_versions == original_versions
+
+
+def test_chapter_reorder_returns_specific_validation_errors(tmp_path):
+    workspace, report_id = str(uuid4()), str(uuid4())
+    headers = {"X-Workspace-Id": workspace}
+
+    with TestClient(create_app(tmp_path), headers=headers) as client:
+        client.app.state.store.create_template_report(
+            report_id, workspace, "Annual Report", REPORT, "chapter-reorder-smoke"
+        )
+
+        invalid_requests = (
+            ({"type": "move", "anchor": "1-overview"}, "拖动章节时必须指定目标章节"),
+            ({"type": "move_up", "anchor": "missing"}, "找不到章节锚点：missing"),
+            ({"type": "indent", "anchor": "1-overview"}, "同级章节前没有可用于缩进的章节"),
+        )
+        for operation, expected_detail in invalid_requests:
+            response = client.post(
+                f"/api/jobs/{report_id}/chapter-reorder",
+                json={"markdown": REPORT, "operations": [operation]},
+            )
+            assert response.status_code == 422
+            assert response.json()["detail"] == expected_detail

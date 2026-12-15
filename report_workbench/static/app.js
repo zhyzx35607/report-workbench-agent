@@ -3552,6 +3552,7 @@ function watchJob(id) {
 }
 async function selectJob(id) {
   if (activeJob?.id === activeId && (reportEditorDirty || reportBrandDirty || reportBrandSelectionDirty) && !window.confirm('报告有未保存的内容或封面页脚编辑，切换报告将丢弃这些更改。仍要切换吗？')) return;
+  clearChapterReorderState();
   resetReportChartSources();
   printLayoutRequestVersion++;
   if ($('print-layout-dialog').open) $('print-layout-dialog').close();
@@ -4011,6 +4012,7 @@ $('include-toc').onchange = () => {
   $('preview').src = `/api/jobs/${encodeURIComponent(activeId)}/preview?workspace=${encodeURIComponent(workspace)}${includeTocQuery('&')}&revision=${Date.now()}`;
 };
 function resetEditor() {
+  clearChapterReorderState();
   resetReportChartSources();
   printLayoutRequestVersion++;
   if ($('print-layout-dialog').open) $('print-layout-dialog').close();
@@ -4339,6 +4341,7 @@ buildDependencyOptions();
 const priorRenderJob=renderJob;
 renderJob=function(job){
  priorRenderJob(job);
+ updateChapterReorderOnJob(job);
  const retry=$('retry');retry.hidden=!(job.status==='failed'||job.status==='cancelled');retry.disabled=false;
  const claims=job.faithfulness, panel=$('claim-panel');
  panel.hidden=!claims; $('claim-list').replaceChildren();
@@ -5963,6 +5966,7 @@ $('report-markdown-editor').oninput = () => {
   refreshReportChecklistSections();
   refreshReportEditorDirty();
   refreshReviewCommentAnchors();
+  scheduleChapterReorderRefresh();
 };
 $('insert-report-source-citation').onclick = insertReportSourceCitation;
 for (const eventName of ['click', 'keyup', 'mouseup', 'select', 'blur']) {

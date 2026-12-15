@@ -273,7 +273,7 @@ class ChapterReorderOperation(BaseModel):
 
 
 class ChapterReorderRequest(BaseModel):
-    markdown: str = Field(min_length=1, max_length=30000)
+    markdown: str = Field(max_length=30000)
     operations: list[ChapterReorderOperation] = Field(default_factory=list, max_length=40)
 
 
