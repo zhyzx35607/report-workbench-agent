@@ -14,6 +14,9 @@ let reportVersionsReportId = null, reportVersions = [], reportVersionsRequest = 
 let reportVersionDetails = new Map(), reportVersionSectionsRequest = 0;
 let reportVersionHistorySelectedId = null, reportVersionHistoryDetailsRequest = 0;
 let reportVersionHistoryRestoreRequest = 0, reportVersionHistoryRestoreBusy = false;
+let sectionRewriteReportId = null, sectionRewriteSectionsMarkdown = null, sectionRewriteSectionsRequest = 0;
+let sectionRewriteOperationRequest = 0, sectionRewriteSections = [], sectionRewriteProposal = null;
+let sectionRewriteBusy = false, sectionRewriteLoading = false;
 let reviewCommentsReportId = null, reviewComments = [], reviewCommentsProgress = {}, reviewCommentRequest = 0;
 let reviewShareReportId = null, reviewShareActive = false, reviewShareUrl = '', reviewShareRequest = 0;
 let reportOutlineReportId = null, reportOutlineRequest = 0, reportOutlineSections = [], reportOutlineFallbackTextarea = null;

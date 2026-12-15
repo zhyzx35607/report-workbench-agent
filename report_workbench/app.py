@@ -312,6 +312,11 @@ class ExecutiveSummarySave(BaseModel):
     selected_sections: list[str] = Field(default_factory=list)
 
 
+class SectionRewriteRequest(BaseModel):
+    section_id: str = Field(min_length=1, max_length=80)
+    instructions: str = Field(min_length=1, max_length=4000)
+
+
 class NewReviewComment(BaseModel):
     anchor_type: Literal["section", "block"]
     anchor_id: str = Field(min_length=1, max_length=160)

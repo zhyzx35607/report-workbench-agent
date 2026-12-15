@@ -78,6 +78,12 @@ class Store:
                 saved_at TEXT NOT NULL)''')
             conn.execute('''CREATE INDEX IF NOT EXISTS executive_summary_versions_report
                 ON executive_summary_versions(report_id, workspace, saved_at)''')
+            conn.execute('''CREATE TABLE IF NOT EXISTS section_rewrites (
+                id TEXT NOT NULL, report_id TEXT NOT NULL, workspace TEXT NOT NULL,
+                payload TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL,
+                PRIMARY KEY (id, report_id, workspace))''')
+            conn.execute('''CREATE INDEX IF NOT EXISTS section_rewrites_report
+                ON section_rewrites(report_id, workspace, status, created_at)''')
             conn.execute('''CREATE TABLE IF NOT EXISTS report_version_resources (
                 version_id TEXT NOT NULL, id TEXT NOT NULL, filename TEXT NOT NULL,
                 media_type TEXT NOT NULL, content BLOB NOT NULL,
@@ -541,6 +547,159 @@ class Store:
                 report = conn.execute('SELECT * FROM jobs WHERE id=? AND workspace=?', (report_id, workspace)).fetchone()
                 self._snapshot_report(conn, report, version_name, timestamp)
         return cursor.rowcount == 1
+
+    @staticmethod
+    def _section_rewrite_spans(markdown):
+        """Return raw Markdown body spans in the same order as extract_sections."""
+        from markdown_it import MarkdownIt
+        from report_workbench_agent.executive_summary import extract_sections
+
+        normalized = (markdown or "").replace("\r\n", "\n").replace("\r", "\n")
+        lines = normalized.split("\n")
+        front_matter = None
+        first_nonempty = next((index for index, line in enumerate(lines) if line.strip()), None)
+        if first_nonempty is not None and lines[first_nonempty].strip() in {"---", "+++"}:
+            marker = lines[first_nonempty].strip()
+            closing = {marker, "..."} if marker == "---" else {marker}
+            for index in range(first_nonempty + 1, len(lines)):
+                if lines[index].strip() in closing:
+                    front_matter = (first_nonempty, index + 1)
+                    break
+        if front_matter is not None:
+            start, end = front_matter
+            lines[start:end] = [""] * (end - start)
+
+        parsed = MarkdownIt("commonmark", {"html": False}).parse("\n".join(lines))
+        headings = []
+        for index, token in enumerate(parsed[:-1]):
+            if token.type == "heading_open" and token.map:
+                headings.append((token.map[0], token.map[1]))
+
+        raw_lines = (markdown or "").splitlines(keepends=True)
+        if markdown and not raw_lines:
+            raw_lines = [markdown]
+        offsets = [0]
+        for line in raw_lines:
+            offsets.append(offsets[-1] + len(line))
+
+        spans = []
+        first_heading = headings[0][0] if headings else len(lines)
+        preamble = "\n".join(lines[:first_heading]).strip()
+        if preamble:
+            start_line = front_matter[1] if front_matter else 0
+            spans.append((offsets[min(start_line, len(raw_lines))], offsets[min(first_heading, len(raw_lines))]))
+
+        for index, (_, heading_end) in enumerate(headings):
+            end_line = headings[index + 1][0] if index + 1 < len(headings) else len(lines)
+            spans.append((offsets[min(heading_end, len(raw_lines))], offsets[min(end_line, len(raw_lines))]))
+
+        sections = extract_sections(markdown or "")
+        if len(spans) != len(sections):
+            return []
+        return [(section, span) for section, span in zip(sections, spans)]
+
+    def save_section_rewrite(self, rewrite_id, report_id, workspace, proposal):
+        created_at = proposal["created_at"]
+        payload = {key: value for key, value in proposal.items() if key not in {"status", "created_at"}}
+        with self.connect() as conn:
+            conn.execute('''INSERT INTO section_rewrites(
+                id,report_id,workspace,payload,status,created_at
+            ) VALUES(?,?,?,?,?,?)''', (
+                rewrite_id, report_id, workspace, json.dumps(payload, ensure_ascii=False),
+                proposal["status"], created_at,
+            ))
+
+    @staticmethod
+    def _decode_section_rewrite(row):
+        if row is None:
+            return None
+        proposal = json.loads(row["payload"])
+        proposal.update(status=row["status"], created_at=row["created_at"])
+        return proposal
+
+    def section_rewrite(self, report_id, workspace, rewrite_id):
+        with self.connect() as conn:
+            row = conn.execute('''SELECT payload,status,created_at FROM section_rewrites
+                WHERE id=? AND report_id=? AND workspace=?''',
+                               (rewrite_id, report_id, workspace)).fetchone()
+        return self._decode_section_rewrite(row)
+
+    def current_section_rewrite(self, report_id, workspace):
+        with self.connect() as conn:
+            row = conn.execute('''SELECT payload,status,created_at FROM section_rewrites
+                WHERE report_id=? AND workspace=? AND status='draft'
+                ORDER BY created_at DESC,rowid DESC LIMIT 1''', (report_id, workspace)).fetchone()
+        return self._decode_section_rewrite(row)
+
+    def discard_section_rewrite(self, report_id, workspace, rewrite_id):
+        with self.connect() as conn:
+            cursor = conn.execute('''UPDATE section_rewrites SET status='discarded'
+                WHERE id=? AND report_id=? AND workspace=? AND status='draft' ''',
+                                  (rewrite_id, report_id, workspace))
+            if cursor.rowcount == 1:
+                return "discarded"
+            row = conn.execute('''SELECT status FROM section_rewrites
+                WHERE id=? AND report_id=? AND workspace=?''',
+                               (rewrite_id, report_id, workspace)).fetchone()
+        return "not_found" if row is None else "not_draft"
+
+    def apply_section_rewrite(self, report_id, workspace, rewrite_id):
+        from report_workbench_agent.executive_summary import extract_sections
+
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            report = conn.execute('SELECT * FROM jobs WHERE id=? AND workspace=?',
+                                  (report_id, workspace)).fetchone()
+            if report is None:
+                return "not_found", None
+            if report["status"] != "completed":
+                return "report_not_completed", None
+            proposal_row = conn.execute('''SELECT payload,status,created_at FROM section_rewrites
+                WHERE id=? AND report_id=? AND workspace=?''',
+                                        (rewrite_id, report_id, workspace)).fetchone()
+            if proposal_row is None:
+                return "not_found", None
+            if proposal_row["status"] != "draft":
+                return "not_draft", None
+
+            proposal = self._decode_section_rewrite(proposal_row)
+            spans = self._section_rewrite_spans(report["markdown"])
+            matches = [
+                (section, span)
+                for section, span in spans
+                if section["title"] == proposal["section_title"]
+                and section["content"] == proposal["original_markdown"]
+            ]
+            if len(matches) != 1:
+                return "section_conflict", None
+
+            _, (start, end) = matches[0]
+            original_body = report["markdown"][start:end]
+            leading_length = len(original_body) - len(original_body.lstrip())
+            trailing_length = len(original_body) - len(original_body.rstrip())
+            if leading_length + trailing_length >= len(original_body):
+                leading, trailing = original_body, ""
+            else:
+                leading = original_body[:leading_length]
+                trailing = original_body[len(original_body) - trailing_length:] if trailing_length else ""
+            replacement = (
+                report["markdown"][:start] + leading + proposal["proposed_markdown"].strip()
+                + trailing + report["markdown"][end:]
+            )
+            timestamp = now()
+            cursor = conn.execute('''UPDATE jobs SET markdown=?,updated_at=?
+                WHERE id=? AND workspace=? AND status='completed' AND markdown=? AND updated_at=?''', (
+                replacement, timestamp, report_id, workspace, report["markdown"], report["updated_at"],
+            ))
+            if cursor.rowcount != 1:
+                return "section_conflict", None
+            updated_report = conn.execute('SELECT * FROM jobs WHERE id=? AND workspace=?',
+                                          (report_id, workspace)).fetchone()
+            self._snapshot_report(conn, updated_report, "章节改写", timestamp)
+            conn.execute('''UPDATE section_rewrites SET status='applied'
+                WHERE id=? AND report_id=? AND workspace=? AND status='draft' ''',
+                         (rewrite_id, report_id, workspace))
+            return "applied", self.decode(updated_report)
 
     def restore_completed_report_version(self, report_id, workspace, version_id):
         timestamp = now()

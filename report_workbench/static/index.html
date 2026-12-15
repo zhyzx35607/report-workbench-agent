@@ -341,6 +341,26 @@
         <ul id="report-cited-source-list" aria-label="正文已引用来源"></ul>
       </section>
       <textarea id="report-markdown-editor" rows="18" spellcheck="false"></textarea>
+      <section id="section-rewrite-panel" class="section-rewrite-panel" aria-labelledby="section-rewrite-title">
+        <div class="section-rewrite-heading">
+          <div><h3 id="section-rewrite-title">按章节改写</h3><p>选择章节并说明修改方向，确认后只替换该章节。</p></div>
+        </div>
+        <div class="section-rewrite-controls">
+          <label for="section-rewrite-section">报告章节<select id="section-rewrite-section" disabled><option value="">正在读取章节…</option></select></label>
+          <label for="section-rewrite-instructions">修改意见<textarea id="section-rewrite-instructions" rows="3" maxlength="4000" placeholder="例如：保留关键数据，压缩背景说明，并把建议改为可执行步骤。"></textarea></label>
+          <button id="section-rewrite-generate" class="button secondary" type="button" disabled>生成改写建议</button>
+        </div>
+        <p id="section-rewrite-status" class="section-rewrite-status" role="status" aria-live="polite">正在读取报告章节…</p>
+        <section id="section-rewrite-preview" class="section-rewrite-preview" hidden aria-labelledby="section-rewrite-preview-title">
+          <h4 id="section-rewrite-preview-title">改写预览</h4>
+          <div class="section-rewrite-preview-columns">
+            <div><h5>当前章节</h5><pre id="section-rewrite-original"></pre></div>
+            <div><h5>建议稿</h5><pre id="section-rewrite-proposed"></pre></div>
+          </div>
+          <div class="section-rewrite-sources"><h5>建议稿引用的来源</h5><ul id="section-rewrite-sources" aria-label="建议稿引用的来源"></ul></div>
+          <div class="section-rewrite-actions"><button id="section-rewrite-apply" class="button primary" type="button" disabled>确认并替换章节</button><button id="section-rewrite-discard" class="button secondary" type="button" disabled>放弃建议</button></div>
+        </section>
+      </section>
       <section id="chapter-reorder-panel" class="chapter-reorder-panel" aria-labelledby="chapter-reorder-title">
         <div class="chapter-reorder-heading">
           <div><h3 id="chapter-reorder-title">章节结构调整</h3><p>拖动章节可改变位置，放在另一章节中间可设为子章节。章节编号、目录和跳转会自动更新。</p></div>
