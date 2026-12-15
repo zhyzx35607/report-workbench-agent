@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify source citation editing and safe source links in a real browser."""
+"""通过真实浏览器验证来源引用编辑和安全来源链接。"""
 
 from __future__ import annotations
 
@@ -113,7 +113,12 @@ def _save_report_edits(page, report_id: str) -> None:
     expect(page.locator("#report-editor-status")).to_have_text("报告已保存。")
 
 
-def _run_browser(base_url: str, workspace: str, browser_path: str | None) -> dict:
+def _run_browser(
+    base_url: str,
+    workspace: str,
+    browser_path: str | None,
+    screenshot_path: Path | None,
+) -> dict:
     page_errors: list[str] = []
     console_errors: list[str] = []
     api_errors: list[int] = []
@@ -139,13 +144,17 @@ def _run_browser(base_url: str, workspace: str, browser_path: str | None) -> dic
                 opened_page.on("pageerror", lambda error: page_errors.append(str(error)))
                 opened_page.on(
                     "console",
-                    lambda message: console_errors.append(message.text)
+                    lambda message: console_errors.append(
+                        f"{message.text} ({message.location.get('url', '')})"
+                    )
                     if message.type == "error"
                     else None,
                 )
                 opened_page.on(
                     "response",
-                    lambda response: api_errors.append(response.status)
+                    lambda response: api_errors.append(
+                        f"{response.status} {response.url}"
+                    )
                     if "/api/" in response.url and response.status >= 400
                     else None,
                 )
@@ -186,7 +195,7 @@ def _run_browser(base_url: str, workspace: str, browser_path: str | None) -> dic
             expect(page.locator("#report-source-index-status")).not_to_have_text(
                 "正在读取报告来源清单…", timeout=60_000
             )
-            page.locator("#report-editor summary").click()
+            page.locator("#report-editor").locator(":scope > summary").click()
             editor = page.locator("#report-markdown-editor")
             expect(editor).to_be_visible()
 
@@ -225,11 +234,17 @@ def _run_browser(base_url: str, workspace: str, browser_path: str | None) -> dic
             )
             expect(saved_source_link).to_have_count(1)
             expect(saved_source_link).to_have_text("查看已保存原文")
-            assert saved_source_link.get_attribute("href") == (
-                f"/api/jobs/{ui_report_id}/sources/1/content?workspace={workspace}"
+            expected_source_href = f"{base_url}/api/jobs/{ui_report_id}/sources/1/content?workspace={workspace}"
+            assert saved_source_link.get_attribute("href") == expected_source_href, (
+                f"expected href {expected_source_href!r}, "
+                f"got {saved_source_link.get_attribute('href')!r}"
             )
-            assert saved_source_link.get_attribute("target") == "_blank"
-            assert saved_source_link.get_attribute("rel") == "noopener noreferrer"
+            assert saved_source_link.get_attribute("target") == "_blank", (
+                f"unexpected target {saved_source_link.get_attribute('target')!r}"
+            )
+            assert saved_source_link.get_attribute("rel") == "noopener noreferrer", (
+                f"unexpected rel {saved_source_link.get_attribute('rel')!r}"
+            )
             with page.expect_popup() as original_page_info:
                 saved_source_link.click()
             original_page = original_page_info.value
@@ -296,7 +311,7 @@ def _run_browser(base_url: str, workspace: str, browser_path: str | None) -> dic
                 "#report-source-index-sections a.report-source-index-link"
             )
             expect(source_link).to_have_count(1)
-            expect(source_link).to_have_text(API_SOURCE_NAME)
+            expect(source_link).to_have_text(f"来源 1：{API_SOURCE_NAME}")
             expect(page.locator("#report-source-index-sections")).to_contain_text(
                 API_SOURCE_CONTENT
             )
@@ -307,6 +322,9 @@ def _run_browser(base_url: str, workspace: str, browser_path: str | None) -> dic
             assert not page_errors, f"browser page errors occurred: {page_errors}"
             assert not console_errors, f"browser console errors occurred: {console_errors}"
             assert not api_errors, f"application API errors occurred: {api_errors}"
+            if screenshot_path is not None:
+                screenshot_path.parent.mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=str(screenshot_path), full_page=True)
             return {
                 "scenario": "report-source-links-live-browser-e2e",
                 "result": "passed",
@@ -322,7 +340,8 @@ def _run_browser(base_url: str, workspace: str, browser_path: str | None) -> dic
             }
     except Exception as error:
         raise RuntimeError(
-            f"report-source-links browser smoke failed at step: {stage} ({type(error).__name__})"
+            f"report-source-links browser smoke failed at step: {stage} "
+            f"({type(error).__name__}: {error})"
         ) from None
     finally:
         if context is not None:
@@ -337,7 +356,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--browser-path",
-        help="optional Chromium executable path for Playwright",
+        help="Playwright 使用的 Chromium 可执行文件路径（可选）",
+    )
+    parser.add_argument(
+        "--screenshot",
+        type=Path,
+        help="保存成功页面截图的路径（可选）",
     )
     arguments = parser.parse_args()
 
@@ -348,7 +372,12 @@ def main() -> None:
         server = _start_server(Path(temporary) / "data", port)
         try:
             _wait_for_server(server, base_url)
-            result = _run_browser(base_url, workspace, arguments.browser_path)
+            result = _run_browser(
+                base_url,
+                workspace,
+                arguments.browser_path,
+                arguments.screenshot,
+            )
         finally:
             _stop_server(server)
 
