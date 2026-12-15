@@ -52,6 +52,10 @@ class Store:
                 filename TEXT NOT NULL, media_type TEXT NOT NULL, content BLOB NOT NULL,
                 PRIMARY KEY (id, report_id, workspace))''')
             conn.execute('CREATE INDEX IF NOT EXISTS report_resources_report ON report_resources(report_id, workspace)')
+            conn.execute('''CREATE TABLE IF NOT EXISTS report_source_contents (
+                report_id TEXT NOT NULL, workspace TEXT NOT NULL, source_index INTEGER NOT NULL,
+                name TEXT NOT NULL, kind TEXT NOT NULL, content BLOB NOT NULL,
+                PRIMARY KEY (report_id, workspace, source_index))''')
             conn.execute('''CREATE TABLE IF NOT EXISTS report_print_layouts (
                 report_id TEXT NOT NULL, workspace TEXT NOT NULL, settings TEXT NOT NULL,
                 updated_at TEXT NOT NULL, PRIMARY KEY (report_id, workspace))''')
@@ -120,11 +124,25 @@ class Store:
             conn.close()
 
     def create(self, job_id, workspace, title, mode, sources, template='study', batch_id=None, retry_of=None,
-               brand_kit=None):
+               brand_kit=None, original_sources=None):
         timestamp = now()
         with self.connect() as conn:
             conn.execute("INSERT INTO jobs(id,workspace,title,mode,status,stage,sources,created_at,updated_at,template,batch_id,retry_of,brand_kit) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                          (job_id, workspace, title, mode, "queued", "等待队列", json.dumps(sources, ensure_ascii=False), timestamp, timestamp, template, batch_id, retry_of, json.dumps(brand_kit, ensure_ascii=False)))
+            self._insert_report_source_contents(conn, job_id, workspace, original_sources)
+
+    @staticmethod
+    def _insert_report_source_contents(conn, report_id, workspace, sources):
+        if not sources:
+            return
+        from .engine import source_bytes
+
+        conn.executemany('''INSERT INTO report_source_contents(
+            report_id,workspace,source_index,name,kind,content
+        ) VALUES(?,?,?,?,?,?)''', [
+            (report_id, workspace, index, source.name, source.kind, source_bytes(source))
+            for index, source in enumerate(sources, start=1)
+        ])
 
     def create_batch(self, batch_id, workspace, title, jobs, brand_kit=None):
         timestamp = now()
@@ -134,6 +152,7 @@ class Store:
                 from .engine import metadata
                 conn.execute("INSERT INTO jobs(id,workspace,title,mode,status,stage,sources,created_at,updated_at,template,batch_id,dependencies,brand_kit) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                              (job_id, workspace, request.title, request.mode, 'queued', '等待队列', json.dumps([metadata(s) for s in request.sources], ensure_ascii=False), timestamp, timestamp, request.template, batch_id, json.dumps([]), json.dumps(brand_kit, ensure_ascii=False)))
+                self._insert_report_source_contents(conn, job_id, workspace, request.sources)
 
     def attach_dependencies(self, workspace, jobs):
         with self.connect() as conn:
@@ -419,6 +438,13 @@ class Store:
             rows = conn.execute('''SELECT id,filename,media_type,content FROM report_resources
                 WHERE report_id=? AND workspace=? ORDER BY rowid''', (report_id, workspace)).fetchall()
         return [dict(row) for row in rows]
+
+    def report_source_content(self, report_id, workspace, source_index):
+        with self.connect() as conn:
+            row = conn.execute('''SELECT source_index,name,kind,content FROM report_source_contents
+                WHERE report_id=? AND workspace=? AND source_index=?''',
+                (report_id, workspace, source_index)).fetchone()
+        return dict(row) if row else None
 
     def report_print_layout(self, report_id, workspace):
         with self.connect() as conn:

@@ -1,4 +1,4 @@
-"""Build a chapter-aware index of cited report sources."""
+"""Build a chapter- and paragraph-aware index of cited report sources."""
 
 from __future__ import annotations
 
@@ -63,21 +63,54 @@ def _without_indented_code(markdown: str) -> str:
     return "".join(lines)
 
 
+def _source_entries(footnotes: list[dict]) -> list[dict]:
+    return [
+        {
+            "source_index": int(footnote["id"].removeprefix("source-")),
+            "name": footnote["name"],
+            "url": footnote["url"],
+        }
+        for footnote in footnotes
+    ]
+
+
+def _cited_paragraphs(markdown: str, sources: list) -> list[dict]:
+    paragraphs = []
+    tokens = MarkdownIt("commonmark").parse(markdown)
+    lines = markdown.splitlines(keepends=True)
+    for index, token in enumerate(tokens):
+        if token.type != "paragraph_open" or not token.map:
+            continue
+        if index + 1 >= len(tokens) or tokens[index + 1].type != "inline":
+            continue
+        inline = tokens[index + 1]
+        raw_markdown = "".join(lines[token.map[0]:token.map[1]])
+        _, footnotes = prepare_source_footnotes(raw_markdown, sources)
+        cited_sources = _source_entries(footnotes)
+        if cited_sources:
+            paragraphs.append(
+                {
+                    "text": " ".join(inline.content.split()),
+                    "sources": cited_sources,
+                }
+            )
+    return paragraphs
+
+
 def build_source_index(report_id: str, title: str, markdown: str, sources: list) -> dict:
-    """Return cited sources grouped by the Markdown section containing them."""
+    """Return cited sources grouped by section and paragraph."""
     source_list = sources if isinstance(sources, list) else []
     sections = []
     for section_title, section_level, section_markdown in _markdown_sections(markdown or ""):
         _, footnotes = prepare_source_footnotes(_without_indented_code(section_markdown), source_list)
-        cited_sources = [
+        sections.append(
             {
-                "source_index": int(footnote["id"].removeprefix("source-")),
-                "name": footnote["name"],
-                "url": footnote["url"],
+                "title": section_title,
+                "level": section_level,
+                "sources": _source_entries(footnotes),
+                "paragraphs": _cited_paragraphs(section_markdown, source_list),
             }
-            for footnote in footnotes
-        ]
-        sections.append({"title": section_title, "level": section_level, "sources": cited_sources})
+        )
     return {"report_id": report_id, "title": title, "sections": sections}
 
 
