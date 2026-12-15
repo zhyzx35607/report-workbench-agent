@@ -3042,40 +3042,110 @@ function safeReportSourceUrl(value) {
     return null;
   }
 }
-function renderReportSourceIndex(sections) {
+function safeReportSourceContentUrl(value, reportId, sourceIndex) {
+  const rawUrl = String(value || '').trim();
+  if (!rawUrl || !Number.isInteger(sourceIndex) || sourceIndex < 1) return null;
+  try {
+    const pageUrl = new URL(window.location.href);
+    const url = new URL(rawUrl, pageUrl);
+    const query = [...url.searchParams.entries()];
+    const expectedPath = `/api/jobs/${encodeURIComponent(reportId)}/sources/${sourceIndex}/content`;
+    if (url.origin !== pageUrl.origin || url.pathname !== expectedPath || url.hash || url.username || url.password ||
+        query.length !== 1 || query[0][0] !== 'workspace' || query[0][1] !== workspace) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+function appendReportSourceLinks(list, sources, reportId) {
+  for (const source of sources) {
+    const item = document.createElement('li');
+    const name = String(source.name || '').trim() || '未命名来源';
+    const sourceIndex = Number(source.source_index);
+    const label = Number.isInteger(sourceIndex) && sourceIndex > 0 ? `来源 ${sourceIndex}：${name}` : name;
+    const href = safeReportSourceUrl(source.url);
+    const contentHref = safeReportSourceContentUrl(source.content_url, reportId, sourceIndex);
+    if (href) {
+      const link = textNode('a', label, 'report-source-index-link');
+      link.href = href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      item.append(link);
+    } else {
+      item.append(textNode('span', label));
+    }
+    if (contentHref) {
+      const contentLink = textNode('a', '查看已保存原文', 'report-source-index-content-link');
+      contentLink.href = contentHref;
+      contentLink.target = '_blank';
+      contentLink.rel = 'noopener noreferrer';
+      item.append(contentLink);
+    }
+    list.append(item);
+  }
+}
+function renderReportSourceIndex(sections, reportId) {
   const renderedSections = [];
   let sourceCount = 0;
   for (const section of Array.isArray(sections) ? sections : []) {
     const sources = Array.isArray(section?.sources) ? section.sources.filter(source => source && typeof source === 'object') : [];
-    if (!sources.length) continue;
+    const paragraphs = Array.isArray(section?.paragraphs)
+      ? section.paragraphs.filter(paragraph => paragraph && typeof paragraph === 'object')
+      : [];
     const sectionCard = document.createElement('section');
     sectionCard.className = 'report-source-index-section';
     sectionCard.append(textNode('h4', String(section.title || '').trim() || '正文'));
-    const list = document.createElement('ul');
-    list.className = 'report-source-index-sources';
-    for (const source of sources) {
-      const item = document.createElement('li');
-      const name = String(source.name || '').trim() || '未命名来源';
-      const sourceIndex = Number(source.source_index);
-      const label = Number.isInteger(sourceIndex) && sourceIndex > 0 ? `来源 ${sourceIndex}：${name}` : name;
-      const href = safeReportSourceUrl(source.url);
-      if (href) {
-        const link = textNode('a', label, 'report-source-index-link');
-        link.href = href;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        item.append(link);
+    const paragraphSourceIndexes = new Set();
+    for (const paragraph of paragraphs) {
+      const paragraphCard = document.createElement('div');
+      paragraphCard.className = 'report-source-index-paragraph';
+      const paragraphText = String(paragraph.text || '').trim();
+      if (paragraphText) paragraphCard.append(textNode('p', paragraphText, 'report-source-index-paragraph-text'));
+      const paragraphSources = Array.isArray(paragraph.sources)
+        ? paragraph.sources.filter(source => source && typeof source === 'object')
+        : [];
+      for (const source of paragraphSources) paragraphSourceIndexes.add(String(source.source_index));
+      if (paragraphSources.length) {
+        const list = document.createElement('ul');
+        list.className = 'report-source-index-sources';
+        appendReportSourceLinks(list, paragraphSources, reportId);
+        paragraphCard.append(list);
       } else {
-        item.append(textNode('span', label));
+        paragraphCard.append(textNode('p', '本段暂无有效来源引用。', 'report-source-index-no-sources'));
       }
-      list.append(item);
+      sectionCard.append(paragraphCard);
     }
-    sourceCount += sources.length;
-    sectionCard.append(list);
+
+    const unassociatedSources = sources.filter(source => !paragraphSourceIndexes.has(String(source.source_index)));
+    if (!paragraphs.length && sources.length) {
+      const list = document.createElement('ul');
+      list.className = 'report-source-index-sources';
+      appendReportSourceLinks(list, sources, reportId);
+      sectionCard.append(list);
+    } else if (unassociatedSources.length) {
+      sectionCard.append(textNode('p', '其他章节来源', 'report-source-index-extra-sources-title'));
+      const list = document.createElement('ul');
+      list.className = 'report-source-index-sources';
+      appendReportSourceLinks(list, unassociatedSources, reportId);
+      sectionCard.append(list);
+    }
+
+    if (!sources.length && !paragraphs.some(paragraph => Array.isArray(paragraph.sources) && paragraph.sources.length)) {
+      sectionCard.append(textNode('p', '本章节暂无有效来源引用。', 'report-source-index-no-sources'));
+    }
+    sourceCount += sources.length || paragraphs.reduce((count, paragraph) => {
+      const paragraphSources = Array.isArray(paragraph.sources) ? paragraph.sources : [];
+      return count + paragraphSources.length;
+    }, 0);
     renderedSections.push(sectionCard);
   }
   $('report-source-index-sections').replaceChildren(...renderedSections);
-  return {sectionCount: renderedSections.length, sourceCount};
+  const citedSectionCount = (Array.isArray(sections) ? sections : []).filter(section => {
+    const sources = Array.isArray(section?.sources) ? section.sources : [];
+    return sources.length || (Array.isArray(section?.paragraphs) && section.paragraphs.some(paragraph =>
+      Array.isArray(paragraph?.sources) && paragraph.sources.length));
+  }).length;
+  return {sectionCount: citedSectionCount, sourceCount};
 }
 async function loadReportSourceIndex(id, markdownSnapshot = null) {
   const request = ++reportSourceIndexRequest, owner = workspace;
@@ -3091,7 +3161,7 @@ async function loadReportSourceIndex(id, markdownSnapshot = null) {
     const data = await (await api(`/api/jobs/${encodeURIComponent(id)}/source-index`)).json();
     if (!current()) return;
     if (data?.report_id && data.report_id !== id) throw new Error('返回的报告来源清单与当前报告不匹配。');
-    const {sectionCount, sourceCount} = renderReportSourceIndex(data?.sections);
+    const {sectionCount, sourceCount} = renderReportSourceIndex(data?.sections, id);
     $('report-source-index-status').textContent = sourceCount
       ? `${sectionCount} 个章节 · ${sourceCount} 条来源`
       : '报告暂无有效的来源引用。';

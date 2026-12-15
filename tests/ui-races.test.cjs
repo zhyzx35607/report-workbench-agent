@@ -175,8 +175,8 @@ test('报告来源清单按章节渲染，并安全呈现来源链接', async ()
     report_id: 'A',
     sections: [
       {title: '市场概况', level: 2, sources: [
-        {source_index: 1, name: '官方统计', url: 'https://example.com/stats'},
-        {source_index: 2, name: '无效链接', url: 'javascript:alert(1)'},
+        {source_index: 1, name: '官方统计', url: 'https://example.com/stats', content_url: '/api/jobs/A/sources/1/content?workspace=workspace-1'},
+        {source_index: 2, name: '无效链接', url: 'javascript:alert(1)', content_url: 'https://evil.example/source'},
       ]},
       {title: '建议', level: 2, sources: [
         {source_index: 3, name: '行业报告', url: 'http://example.com/report'},
@@ -196,9 +196,43 @@ test('报告来源清单按章节渲染，并安全呈现来源链接', async ()
   assert.equal(firstSectionSources[0].children[0].href, 'https://example.com/stats');
   assert.equal(firstSectionSources[0].children[0].target, '_blank');
   assert.equal(firstSectionSources[0].children[0].rel, 'noopener noreferrer');
+  assert.equal(firstSectionSources[0].children[1].tagName, 'A');
+  assert.equal(firstSectionSources[0].children[1].textContent, '查看已保存原文');
+  assert.equal(firstSectionSources[0].children[1].href, 'http://localhost/api/jobs/A/sources/1/content?workspace=workspace-1');
+  assert.equal(firstSectionSources[0].children[1].target, '_blank');
+  assert.equal(firstSectionSources[0].children[1].rel, 'noopener noreferrer');
   assert.equal(firstSectionSources[1].children[0].tagName, 'SPAN');
   assert.equal(firstSectionSources[1].children[0].textContent, '来源 2：无效链接');
+  assert.equal(firstSectionSources[1].children.length, 1);
   assert.equal(container.children[1].children[0].textContent, '建议');
+});
+
+test('报告详情来源清单呈现引用段落及无来源章节提示', async () => {
+  const h = await harness(), selecting = h.run("selectJob('A')");
+  h.respond('/api/jobs/A', {...report('A'), markdown: '# 报告\n\n## 市场概况\n\n## 建议'}); await selecting;
+  h.respond('/api/jobs/A/source-index', {
+    report_id: 'A',
+    sections: [
+      {title: '市场概况', level: 2, sources: [
+        {source_index: 1, name: '官方统计', url: 'https://example.com/stats'},
+      ], paragraphs: [{
+        text: '市场营收同比增长 12%。',
+        sources: [{source_index: 1, name: '官方统计', url: 'https://example.com/stats'}],
+      }]},
+      {title: '建议', level: 2, sources: [], paragraphs: []},
+    ],
+  });
+  await settle();
+
+  const container = h.el('report-source-index-sections');
+  assert.equal(h.el('report-source-index').hidden, false);
+  assert.equal(h.el('report-source-index-status').textContent, '1 个章节 · 1 条来源');
+  assert.equal(container.children.length, 2);
+  const paragraph = container.children[0].children[1];
+  assert.equal(paragraph.children[0].textContent, '市场营收同比增长 12%。');
+  assert.equal(paragraph.children[1].children[0].children[0].textContent, '来源 1：官方统计');
+  assert.equal(paragraph.children[1].children[0].children[0].href, 'https://example.com/stats');
+  assert.equal(container.children[1].children[1].textContent, '本章节暂无有效来源引用。');
 });
 
 test('报告来源清单导出 Markdown Blob，并丢弃切换报告后的过期响应', async () => {

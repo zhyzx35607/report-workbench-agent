@@ -1518,7 +1518,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             brand_kit = {"id": request.brand_kit_id, **owned_brand_kit(request.brand_kit_id, workspace)}
         app.state.store.create(job_id, workspace, request.title, request.mode,
                                [engine.metadata(s) for s in request.sources], request.template,
-                               brand_kit=brand_kit)
+                               brand_kit=brand_kit, original_sources=request.sources)
         enqueue(job_id, request, workspace)
         return {"id": job_id}
 
@@ -2301,10 +2301,46 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.get("/api/jobs/{job_id}/source-index")
     def report_source_index(job_id: str, x_workspace_id: str | None = Header(default=None)):
-        job = owned(job_id, normalize_workspace(x_workspace_id))
+        workspace = normalize_workspace(x_workspace_id)
+        job = owned(job_id, workspace)
         if job["status"] != "completed":
             raise HTTPException(409, "只有已完成的报告可以生成来源清单")
-        return build_source_index(job_id, job["title"], job["markdown"], job.get("sources", []))
+        source_index = build_source_index(job_id, job["title"], job["markdown"], job.get("sources", []))
+        content_availability = {}
+        for section in source_index["sections"]:
+            entries = [section["sources"]]
+            entries.extend(paragraph["sources"] for paragraph in section["paragraphs"])
+            for sources in entries:
+                for source in sources:
+                    index = source["source_index"]
+                    if index not in content_availability:
+                        content_availability[index] = (
+                            app.state.store.report_source_content(job_id, workspace, index) is not None
+                        )
+                    if content_availability[index]:
+                        source["content_url"] = (
+                            f"/api/jobs/{quote(job_id, safe='')}/sources/{index}/content"
+                            f"?workspace={quote(workspace, safe='')}"
+                        )
+        return source_index
+
+    @app.get("/api/jobs/{job_id}/sources/{source_index}/content")
+    def report_source_content(job_id: str, source_index: int, workspace: str):
+        workspace_id = normalize_workspace(workspace)
+        job = owned(job_id, workspace_id)
+        if job["status"] != "completed":
+            raise HTTPException(409, "只有已完成的报告可以读取来源原文")
+        source = app.state.store.report_source_content(job_id, workspace_id, source_index)
+        if source is None:
+            raise HTTPException(404, "找不到已保存的来源原文")
+        headers = {
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, no-store",
+        }
+        if source["kind"] == "sqlite":
+            headers["Content-Disposition"] = f'attachment; filename="source-{source_index}.sqlite"'
+            return Response(source["content"], media_type="application/octet-stream", headers=headers)
+        return Response(source["content"], media_type="text/plain; charset=utf-8", headers=headers)
 
     @app.get("/api/jobs/{job_id}/source-index.md")
     def export_report_source_index(job_id: str, x_workspace_id: str | None = Header(default=None)):
@@ -2915,7 +2951,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         check_capacity(workspace, 1, request.mode)
         new_id = str(uuid4())
         app.state.store.create(new_id, workspace, request.title, request.mode, previous["sources"], request.template,
-                               retry_of=job_id)
+                               retry_of=job_id, original_sources=request.sources)
         enqueue(new_id, request, workspace)
         return {"id": new_id}
 
