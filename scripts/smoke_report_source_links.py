@@ -121,7 +121,7 @@ def _run_browser(
 ) -> dict:
     page_errors: list[str] = []
     console_errors: list[str] = []
-    api_errors: list[int] = []
+    api_errors: list[str] = []
     stage = "open report workbench"
     browser = None
     context = None
@@ -132,6 +132,7 @@ def _run_browser(
                 executable_path=browser_path,
             )
             context = browser.new_context(viewport={"width": 1440, "height": 1000})
+            context.route("**/favicon.ico", lambda route: route.fulfill(status=204))
             context.add_init_script(
                 "if (window === window.top && location.origin === "
                 + json.dumps(base_url)
