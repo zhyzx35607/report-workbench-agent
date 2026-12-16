@@ -6413,6 +6413,7 @@ function groupedSummaryUpdateControls() {
   const canRun = Boolean(groupedSummaryFile && groupedSummaryColumns.length && $('grouped-summary-group').value && $('grouped-summary-metric').value);
   $('grouped-summary-run').disabled = !canRun || groupedSummaryBusy;
   $('grouped-summary-export').disabled = !groupedSummaryResult || groupedSummaryBusy;
+  $('grouped-summary-export-xlsx').disabled = !groupedSummaryResult || groupedSummaryBusy;
 }
 
 function groupedSummaryClearResult() {
@@ -6558,32 +6559,38 @@ $('grouped-summary-run').onclick = async () => {
   }
 };
 
-$('grouped-summary-export').onclick = async () => {
+async function groupedSummaryExport(format) {
   if (!groupedSummaryResult || !groupedSummaryFile) return;
+  const isXlsx = format === 'xlsx';
+  const label = isXlsx ? 'Excel' : 'CSV';
   const version = ++groupedSummaryRequestVersion;
   groupedSummaryBusy = true;
-  groupedSummarySetStatus('正在准备 CSV 下载…');
+  groupedSummarySetStatus(`正在准备 ${label} 下载…`);
   groupedSummaryUpdateControls();
   try {
-    const response = await api('/api/grouped-csv-summary/export', {method: 'POST', body: groupedSummaryForm()});
+    const path = isXlsx ? '/api/grouped-csv-summary/export.xlsx' : '/api/grouped-csv-summary/export';
+    const response = await api(path, {method: 'POST', body: groupedSummaryForm()});
     const blob = await response.blob();
     if (version !== groupedSummaryRequestVersion) return;
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'CSV分组汇总.csv';
+    link.download = `CSV分组汇总.${isXlsx ? 'xlsx' : 'csv'}`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    groupedSummarySetStatus('CSV 汇总文件已下载。');
+    groupedSummarySetStatus(`${label} 汇总文件已下载。`);
   } catch (error) {
-    if (version === groupedSummaryRequestVersion) groupedSummarySetStatus(`CSV 下载失败：${error.message || '请稍后重试。'}`, true);
+    if (version === groupedSummaryRequestVersion) groupedSummarySetStatus(`${label} 下载失败：${error.message || '请稍后重试。'}`, true);
   } finally {
     if (version === groupedSummaryRequestVersion) {
       groupedSummaryBusy = false;
       groupedSummaryUpdateControls();
     }
   }
-};
+}
+
+$('grouped-summary-export').onclick = () => groupedSummaryExport('csv');
+$('grouped-summary-export-xlsx').onclick = () => groupedSummaryExport('xlsx');
 
 groupedSummaryUpdateControls();
 

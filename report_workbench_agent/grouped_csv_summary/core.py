@@ -3,6 +3,9 @@ from __future__ import annotations
 import csv
 import io
 from decimal import Decimal, InvalidOperation, localcontext
+from openpyxl import Workbook
+from openpyxl.styles import Font
+from openpyxl.utils import get_column_letter
 from typing import Any
 
 
@@ -150,4 +153,57 @@ def render_csv(summary: dict[str, Any]) -> str:
         ):
             raise ValueError("汇总分组格式无效")
         writer.writerow([item["group"], item["count"], item["total"], item["average"]])
+    return output.getvalue()
+
+
+def render_xlsx(summary: dict[str, Any]) -> bytes:
+    if (
+        not isinstance(summary, dict)
+        or not isinstance(summary.get("groups"), list)
+        or not isinstance(summary.get("group_column"), str)
+    ):
+        raise ValueError("汇总结果格式无效")
+
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.title = "分组汇总"
+    workbook.properties.title = "CSV分组汇总"
+    workbook.properties.subject = "CSV分组汇总结果"
+
+    worksheet.cell(row=1, column=1, value="分组统计")
+    worksheet.merge_cells("A1:D1")
+    worksheet["A1"].font = Font(bold=True, size=14)
+    headers = [summary["group_column"], "记录数", "合计", "平均值"]
+    worksheet.append(headers)
+    for cell in worksheet[2]:
+        cell.font = Font(bold=True)
+        cell.data_type = "s"
+
+    for item in summary["groups"]:
+        if not isinstance(item, dict) or any(
+            key not in item for key in ("group", "count", "total", "average")
+        ):
+            raise ValueError("汇总分组格式无效")
+        try:
+            count = int(item["count"])
+            total = Decimal(str(item["total"]))
+            average = Decimal(str(item["average"]))
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise ValueError("汇总数值格式无效") from exc
+        row_number = worksheet.max_row + 1
+        worksheet.cell(row=row_number, column=1, value=str(item["group"])).data_type = "s"
+        worksheet.cell(row=row_number, column=2, value=count)
+        worksheet.cell(row=row_number, column=3, value=total)
+        worksheet.cell(row=row_number, column=4, value=average)
+
+    worksheet.freeze_panes = "A3"
+    worksheet.auto_filter.ref = f"A2:D{worksheet.max_row}"
+    for column in range(1, 5):
+        values = [str(worksheet.cell(row, column).value or "") for row in range(1, worksheet.max_row + 1)]
+        worksheet.column_dimensions[get_column_letter(column)].width = min(
+            42, max(12, max(map(len, values), default=0) + 2),
+        )
+
+    output = io.BytesIO()
+    workbook.save(output)
     return output.getvalue()
