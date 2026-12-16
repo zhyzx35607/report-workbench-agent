@@ -14,7 +14,7 @@
   <a class="brand" href="/" aria-label="纸页报告工作台"><span class="mark">▤</span><div>纸页<small>本地报告工作台</small></div></a>
   <button id="new-report" class="button secondary wide">＋ 新建报告</button>
   <nav class="primary-nav" aria-label="工作台导航"><a href="#client-packs">客户简报</a><a href="#report-templates">报告模板</a><a href="#reusable-blocks">常用片段</a><a href="#brand-kits">团队样式</a><a href="#edition-compare">比较报告版本</a></nav>
-  <nav class="workflow-nav" aria-label="分析工作流"><a href="#variance-brief">差异简报</a><a href="#budget-variance">预算与实际</a><a href="#weekly-brief">每周简报</a><a href="#scenario-forecast">情景预测</a></nav>
+  <nav class="workflow-nav" aria-label="分析工作流"><a href="#variance-brief">差异简报</a><a href="#budget-variance">预算与实际</a><a href="#period-comparison">期间 CSV 对比</a><a href="#weekly-brief">每周简报</a><a href="#scenario-forecast">情景预测</a></nav>
   <div class="history-label">最近报告 <button id="refresh" title="刷新历史" aria-label="刷新历史">↻</button></div>
   <div id="history" class="history"></div>
   <div class="history-label">多模板批次 <button id="refresh-batches" aria-label="刷新批次">↻</button></div>
@@ -109,6 +109,28 @@
       <section class="vb-drilldown"><h4 id="vb-drilldown-title">来源行明细</h4><div class="vb-drill-sides"><div><strong>基准期间</strong><div id="vb-baseline-rows" class="variance-table-wrap"></div></div><div><strong>当前期间</strong><div id="vb-current-rows" class="variance-table-wrap"></div></div></div></section>
       <label class="vb-commentary">数值评论（可编辑）<textarea id="vb-commentary" rows="5" maxlength="10000"></textarea></label><div class="vb-save-row"><button id="vb-save-commentary" class="button secondary" disabled>保存评论</button><span id="vb-save-status" aria-live="polite"></span></div>
       <p class="vb-cause-note">评论说明观察到的数值贡献；仅凭这两份数据无法证明业务原因。</p>
+    </div>
+  </section>
+  <section id="period-comparison" class="card period-comparison">
+    <div class="section-title"><h2>两个期间 CSV 对比</h2><span class="hint">按键列配对记录，比较数值列的变化</span></div>
+    <div class="period-comparison-files">
+      <label>上一期间 CSV<input id="period-previous-file" type="file" accept=".csv,text/csv"></label>
+      <label>当前期间 CSV<input id="period-current-file" type="file" accept=".csv,text/csv"></label>
+      <button id="period-load-columns" class="button secondary" disabled>读取列名</button>
+    </div>
+    <div class="period-comparison-file-meta"><span id="period-previous-name">尚未选择上一期间文件</span><span id="period-current-name">尚未选择当前期间文件</span></div>
+    <p class="period-comparison-note">结果会提示重复键及只出现在一侧的键。上一期间数值为 0 时，变化率无法计算。</p>
+    <p id="period-status" class="period-status" role="status" aria-live="polite"></p>
+    <div id="period-mapping" class="period-mapping" hidden>
+      <div class="period-fields">
+        <fieldset><legend>上一期间字段</legend><label>键列<select id="period-previous-key"></select></label><label>数值列<select id="period-previous-value"></select></label></fieldset>
+        <fieldset><legend>当前期间字段</legend><label>键列<select id="period-current-key"></select></label><label>数值列<select id="period-current-value"></select></label></fieldset>
+      </div>
+      <div class="period-run-row"><button id="period-compare" class="button primary" disabled>生成期间对比</button></div>
+    </div>
+    <div id="period-result" class="period-result" hidden>
+      <div class="period-result-heading"><h3>Markdown 预览</h3><div class="exports"><button id="period-export-md" class="button secondary" disabled>↓ Markdown</button><button id="period-export-csv" class="button secondary" disabled>↓ CSV</button></div></div>
+      <pre id="period-markdown-preview" class="period-markdown-preview" aria-label="期间对比 Markdown 内容"></pre>
     </div>
   </section>
   <section id="weekly-brief" class="card weekly-brief">

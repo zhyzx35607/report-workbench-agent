@@ -32,6 +32,12 @@ from pydantic import BaseModel, Field, ValidationError
 from report_workbench_agent.weekly_brief import build_brief
 from report_workbench_agent.email_digest import DEFAULT_SECTIONS, render_digest
 from report_workbench_agent.budget_variance import calculate_variance, inspect_csv
+from report_workbench_agent.period_comparison import (
+    compare_periods as compare_period_csvs,
+    inspect_csv as inspect_period_csv,
+    render_markdown as render_period_comparison_markdown,
+    render_review_csv as render_period_comparison_csv,
+)
 from report_workbench_agent.scenario_forecast import build_forecast, inspect_timeseries_csv
 from report_workbench_agent.variance_brief import build_variance_brief, with_commentary
 from report_workbench_agent.slide_export import export_pptx
@@ -358,6 +364,15 @@ async def read_variance_csv(file: UploadFile):
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     return filename, content
+
+
+async def read_period_comparison_csv(file: UploadFile):
+    try:
+        return await read_variance_csv(file)
+    except HTTPException as exc:
+        if exc.status_code == 422 and "UTF-8" not in str(exc.detail):
+            raise HTTPException(422, "CSV 格式无效，请检查表头、数据行及列数。") from exc
+        raise
 
 
 async def read_client_packs_csv(file: UploadFile):
@@ -1201,6 +1216,79 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         return {"filename": filename, **result}
+
+    @app.post("/api/period-comparison/columns")
+    async def period_comparison_columns(
+        previous_file: UploadFile | None = File(default=None),
+        current_file: UploadFile | None = File(default=None),
+        file: UploadFile | None = File(default=None),
+    ):
+        if file is not None:
+            if previous_file is not None or current_file is not None:
+                raise HTTPException(422, "请提供单个 file，或同时提供 previous_file 和 current_file。")
+            filename, csv_text = await read_period_comparison_csv(file)
+            try:
+                result = await asyncio.to_thread(inspect_period_csv, csv_text)
+            except ValueError as exc:
+                raise HTTPException(422, "CSV 格式无效，请检查表头、数据行及列数。") from exc
+            return {"filename": filename, **result}
+
+        if previous_file is None or current_file is None:
+            raise HTTPException(422, "请同时提供 previous_file 和 current_file。")
+        previous_filename, previous_text = await read_period_comparison_csv(previous_file)
+        current_filename, current_text = await read_period_comparison_csv(current_file)
+        try:
+            previous, current = await asyncio.gather(
+                asyncio.to_thread(inspect_period_csv, previous_text),
+                asyncio.to_thread(inspect_period_csv, current_text),
+            )
+        except ValueError as exc:
+            raise HTTPException(422, "CSV 格式无效，请检查表头、数据行及列数。") from exc
+        return {
+            "previous_filename": previous_filename,
+            "current_filename": current_filename,
+            "columns": {
+                "previous": previous["columns"],
+                "current": current["columns"],
+            },
+            "previous_preview": previous["preview"],
+            "current_preview": current["preview"],
+        }
+
+    @app.post("/api/period-comparison/compare")
+    async def create_period_comparison(
+        previous_file: UploadFile = File(...),
+        current_file: UploadFile = File(...),
+        previous_key_column: str | None = Form(default=None),
+        previous_value_column: str | None = Form(default=None),
+        current_key_column: str | None = Form(default=None),
+        current_value_column: str | None = Form(default=None),
+        key_column: str | None = Form(default=None),
+        value_column: str | None = Form(default=None),
+    ):
+        previous_filename, previous_text = await read_period_comparison_csv(previous_file)
+        current_filename, current_text = await read_period_comparison_csv(current_file)
+        try:
+            result = await asyncio.to_thread(
+                compare_period_csvs,
+                previous_text,
+                current_text,
+                previous_key_column=previous_key_column,
+                previous_value_column=previous_value_column,
+                current_key_column=current_key_column,
+                current_value_column=current_value_column,
+                key_column=key_column,
+                value_column=value_column,
+                previous_filename=previous_filename,
+                current_filename=current_filename,
+            )
+        except ValueError as exc:
+            raise HTTPException(422, "比较失败，请检查所选列、数值格式及 CSV 中的重复键值。") from exc
+        return {
+            **result,
+            "markdown": render_period_comparison_markdown(result),
+            "csv": render_period_comparison_csv(result),
+        }
 
     @app.post("/api/scenario-forecast/preview")
     async def create_scenario_forecast(

@@ -6215,3 +6215,179 @@ $('switch-workspace').onclick = () => {
   $('reusable-block-status').textContent = '常用片段按工作区分别保存。';
   refreshReusableBlocks().catch(error => $('reusable-block-status').textContent = error.message);
 };
+
+let periodPreviousFile = null;
+let periodCurrentFile = null;
+let periodColumns = null;
+let periodResult = null;
+let periodVersion = 0;
+
+function periodUpdateControls() {
+  $('period-load-columns').disabled = !periodPreviousFile || !periodCurrentFile;
+  const fieldsReady = Boolean(periodColumns && periodPreviousFile && periodCurrentFile);
+  $('period-compare').disabled = !fieldsReady || [
+    'period-previous-key', 'period-previous-value', 'period-current-key', 'period-current-value',
+  ].some(id => !$(id).value);
+  $('period-export-md').disabled = !periodResult || typeof periodResult.markdown !== 'string';
+  $('period-export-csv').disabled = !periodResult || typeof periodResult.csv !== 'string';
+}
+
+function periodSetStatus(message, isError = false) {
+  const status = $('period-status');
+  status.textContent = message;
+  status.dataset.error = isError ? 'true' : 'false';
+}
+
+function periodClearResult() {
+  periodResult = null;
+  $('period-result').hidden = true;
+  $('period-markdown-preview').textContent = '';
+  periodUpdateControls();
+}
+
+function periodInvalidate(message = '') {
+  periodVersion += 1;
+  const hadResult = Boolean(periodResult);
+  periodClearResult();
+  periodSetStatus(message || (hadResult ? '文件或字段已修改，请重新生成对比。' : ''));
+}
+
+function periodFillSelect(id, columns, selectedIndex) {
+  const select = $(id);
+  select.replaceChildren(...columns.map((column, index) => {
+    const option = textNode('option', column);
+    option.value = column;
+    option.selected = index === selectedIndex;
+    return option;
+  }));
+}
+
+function periodSuggestedIndex(columns, pattern, excludedIndex = -1) {
+  const match = columns.findIndex((column, index) => index !== excludedIndex && pattern.test(column));
+  if (match >= 0) return match;
+  return columns.findIndex((_, index) => index !== excludedIndex);
+}
+
+function periodColumnNames(data, side) {
+  const columns = data?.columns?.[side];
+  if (!Array.isArray(columns)) throw new Error('服务器未返回有效的列名。');
+  return columns.map(column => {
+    if (typeof column === 'string') return column;
+    return String(column?.name ?? column?.column ?? column?.label ?? '');
+  });
+}
+
+function periodMapColumns(data) {
+  periodColumns = data.columns;
+  for (const side of ['previous', 'current']) {
+    const columns = periodColumnNames(data, side);
+    if (columns.length === 0) throw new Error('有文件没有可用的列名，请检查 CSV 表头。');
+    const keyPattern = /(^|\b)(id|key|code|sku|name|date)(\b|$)|编号|编码|名称|日期|地区|产品/i;
+    const valuePattern = /amount|value|sales|revenue|total|count|metric|金额|数值|销售|收入|数量|总计/i;
+    const keyIndex = periodSuggestedIndex(columns, keyPattern);
+    const valueIndex = periodSuggestedIndex(columns, valuePattern, keyIndex);
+    periodFillSelect(`period-${side}-key`, columns, keyIndex < 0 ? 0 : keyIndex);
+    periodFillSelect(`period-${side}-value`, columns, valueIndex < 0 ? Math.min(1, columns.length - 1) : valueIndex);
+  }
+  $('period-mapping').hidden = false;
+  periodUpdateControls();
+}
+
+function periodFileLabel(file) {
+  return file ? `${file.name} · ${(file.size / 1024).toFixed(1)} KiB` : null;
+}
+
+function periodDownload(format) {
+  if (!periodResult) return;
+  const content = periodResult[format === 'md' ? 'markdown' : 'csv'];
+  if (typeof content !== 'string') {
+    periodSetStatus(`服务器没有返回 ${format.toUpperCase()} 文件内容。`, true);
+    return;
+  }
+  const extension = format === 'md' ? 'md' : 'csv';
+  const mimeType = format === 'md' ? 'text/markdown;charset=utf-8' : 'text/csv;charset=utf-8';
+  const url = URL.createObjectURL(new Blob([content], {type: mimeType}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `期间对比.${extension}`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  periodSetStatus(`${extension.toUpperCase()} 文件已下载。`);
+}
+
+$('period-previous-file').onchange = event => {
+  periodPreviousFile = event.target.files?.[0] || null;
+  $('period-previous-name').textContent = periodFileLabel(periodPreviousFile) || '尚未选择上一期间文件';
+  periodColumns = null;
+  $('period-mapping').hidden = true;
+  periodInvalidate();
+  periodUpdateControls();
+};
+$('period-current-file').onchange = event => {
+  periodCurrentFile = event.target.files?.[0] || null;
+  $('period-current-name').textContent = periodFileLabel(periodCurrentFile) || '尚未选择当前期间文件';
+  periodColumns = null;
+  $('period-mapping').hidden = true;
+  periodInvalidate();
+  periodUpdateControls();
+};
+$('period-load-columns').onclick = async () => {
+  if (!periodPreviousFile || !periodCurrentFile) return;
+  const version = ++periodVersion;
+  const form = new FormData();
+  form.append('previous_file', periodPreviousFile);
+  form.append('current_file', periodCurrentFile);
+  periodColumns = null;
+  $('period-mapping').hidden = true;
+  periodClearResult();
+  periodSetStatus('正在读取两份 CSV 的列名…');
+  periodUpdateControls();
+  try {
+    const response = await api('/api/period-comparison/columns', {method: 'POST', body: form});
+    const data = await response.json();
+    if (version !== periodVersion) return;
+    periodMapColumns(data);
+    periodSetStatus('已读取列名，请分别选择每份文件的键列和数值列。');
+  } catch (error) {
+    if (version === periodVersion) periodSetStatus(error.message, true);
+  } finally {
+    if (version === periodVersion) periodUpdateControls();
+  }
+};
+for (const id of ['period-previous-key', 'period-previous-value', 'period-current-key', 'period-current-value']) {
+  $(id).onchange = () => {
+    periodInvalidate();
+    periodUpdateControls();
+  };
+}
+$('period-compare').onclick = async () => {
+  if (!periodPreviousFile || !periodCurrentFile || !periodColumns) return;
+  const version = ++periodVersion;
+  const form = new FormData();
+  form.append('previous_file', periodPreviousFile);
+  form.append('current_file', periodCurrentFile);
+  form.append('previous_key_column', $('period-previous-key').value);
+  form.append('previous_value_column', $('period-previous-value').value);
+  form.append('current_key_column', $('period-current-key').value);
+  form.append('current_value_column', $('period-current-value').value);
+  periodClearResult();
+  periodSetStatus('正在生成期间对比…');
+  periodUpdateControls();
+  try {
+    const response = await api('/api/period-comparison/compare', {method: 'POST', body: form});
+    const data = await response.json();
+    if (version !== periodVersion) return;
+    if (typeof data.markdown !== 'string') throw new Error('服务器未返回 Markdown 对比内容。');
+    periodResult = data;
+    $('period-markdown-preview').textContent = data.markdown;
+    $('period-result').hidden = false;
+    periodSetStatus('期间对比已生成。');
+  } catch (error) {
+    if (version === periodVersion) periodSetStatus(error.message, true);
+  } finally {
+    if (version === periodVersion) periodUpdateControls();
+  }
+};
+$('period-export-md').onclick = () => periodDownload('md');
+$('period-export-csv').onclick = () => periodDownload('csv');
+periodUpdateControls();

@@ -758,3 +758,25 @@
 .shared-comment p{margin:7px 0 0;overflow-wrap:anywhere;font-size:12px;white-space:pre-wrap}
 .shared-comment-reply{margin:12px 0 0 12px;padding:10px 12px;border-left:2px solid #9bbeb3;background:#f3f8f5}
 @media(max-width:640px){.shared-review-main{width:calc(100% - 24px);padding-top:18px}.shared-review-header{grid-template-columns:1fr}.shared-review-header>p:last-of-type{grid-column:auto}.shared-report,.shared-comment-section,.shared-comment-list-section{padding:14px}.shared-comment-form{grid-template-columns:1fr}.shared-comment-form .shared-comment-body{grid-column:auto}#shared-report-frame{height:68vh;min-height:430px}}
+
+.period-comparison-files{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:end;gap:12px}
+.period-comparison-files label{min-width:0;font-size:11px}
+.period-comparison-files input{display:block;width:100%;margin-top:6px;padding:8px;border:1px solid var(--line);border-radius:6px;background:#fff;font:inherit;font-size:10px}
+.period-comparison-file-meta{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:9px 0 0;color:var(--muted);font-size:10px;overflow-wrap:anywhere}
+.period-comparison-note{margin:12px 0 4px;color:var(--muted);font-size:10px}
+.period-status{min-height:1.5em;margin:3px 0 10px;color:var(--muted);font-size:11px}
+.period-status[data-error="true"]{color:#9a4e38}
+.period-fields{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.period-fields fieldset{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0;padding:12px;border:1px solid var(--line);border-radius:8px;min-width:0}
+.period-fields legend{padding:0 5px;color:var(--teal);font-size:11px}
+.period-fields label{min-width:0;font-size:10px}
+.period-fields select{display:block;width:100%;margin-top:5px;font-size:11px}
+.period-run-row{display:flex;align-items:center;gap:12px;margin-top:12px}
+.period-result{margin-top:20px;padding-top:16px;border-top:1px solid var(--line)}
+.period-result-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
+.period-result-heading h3{margin:0;font-size:13px;font-weight:600}
+.period-result-heading .exports{display:flex;flex-wrap:wrap;gap:7px}
+.period-result-heading .button{padding:7px 10px;font-size:10px}
+.period-markdown-preview{max-height:560px;overflow:auto;margin:0;padding:14px;border:1px solid var(--line);border-radius:7px;background:#fbfdfc;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace}
+@media(max-width:900px){.period-fields{grid-template-columns:1fr}}
+@media(max-width:620px){.period-comparison-files{grid-template-columns:1fr}.period-comparison-file-meta{grid-template-columns:1fr;gap:3px}.period-fields fieldset{grid-template-columns:1fr}.period-run-row{align-items:stretch}.period-result-heading{align-items:flex-start;flex-direction:column}}
