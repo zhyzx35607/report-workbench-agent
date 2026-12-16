@@ -5161,6 +5161,7 @@ restoreBudgetVariance();
 
 let vbBaselineFile = null, vbCurrentFile = null, vbColumns = null, vbReport = null;
 let vbDirty = true, vbCommentaryDirty = false, vbCommentaryEdited = false, vbVersion = 0, vbWaterfallUrl = null;
+let vbSelectedSegment = null;
 const vbSelectIds = ['vb-baseline-metric', 'vb-baseline-group', 'vb-current-metric', 'vb-current-group'];
 function vbUpdateControls() {
   const ready = Boolean(vbColumns && vbBaselineFile && vbCurrentFile);
@@ -5168,6 +5169,7 @@ function vbUpdateControls() {
   $('vb-compare').disabled = !ready || vbSelectIds.some(id => !$(id).value);
   const current = Boolean(vbReport && !vbDirty);
   for (const format of ['md', 'html', 'csv']) $(`vb-export-${format}`).disabled = !current;
+  $('vb-export-source-rows').disabled = !current || vbSelectedSegment === null;
   $('vb-save-commentary').disabled = !vbReport || !vbCommentaryDirty;
 }
 function vbMarkDirty(message = '字段或文件已修改，请重新生成简报。') {
@@ -5285,12 +5287,15 @@ function vbRenderSourceRows(targetId, records, label) {
 }
 function vbSelectSegment(segment) {
   const name = String(segment ?? '');
+  vbSelectedSegment = name;
   $('vb-drilldown-title').textContent = `来源行明细 · ${name}`;
   const rows = vbReport?.source_rows || {};
   vbRenderSourceRows('vb-baseline-rows', (rows.baseline || []).filter(row => String(row.group) === name), name);
   vbRenderSourceRows('vb-current-rows', (rows.current || []).filter(row => String(row.group) === name), name);
+  vbUpdateControls();
 }
 function vbRender(data) {
+  vbSelectedSegment = null;
   const baseline = data.baseline || {}, current = data.current || {};
   const cards = [
     [`${baseline.source_name || '基准期间'} · KPI 合计`, baseline.total],
@@ -5385,6 +5390,19 @@ async function vbDownload(format) {
   finally { if (owner === workspace && vbReport?.id === reportId) vbUpdateControls(); }
 }
 for (const format of ['md', 'html', 'csv']) $(`vb-export-${format}`).onclick = () => vbDownload(format);
+async function vbDownloadSourceRows() {
+  if (!vbReport?.id || vbDirty || vbSelectedSegment === null) return;
+  const owner = workspace, reportId = vbReport.id, segment = vbSelectedSegment;
+  try {
+    const response = await api(`/api/variance-brief/${encodeURIComponent(reportId)}/source-rows.csv?group=${encodeURIComponent(segment)}`);
+    const blob = await response.blob();
+    if (owner !== workspace || vbReport?.id !== reportId) return;
+    const url = URL.createObjectURL(blob), link = document.createElement('a');
+    link.href = url; link.download = `差异简报来源行-${reportId.slice(0, 8)}.csv`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); notice();
+  } catch (error) { notice(error.message); }
+  finally { if (owner === workspace && vbReport?.id === reportId) vbUpdateControls(); }
+}
+$('vb-export-source-rows').onclick = vbDownloadSourceRows;
 async function vbRestoreReport() {
   const owner = workspace, reportId = localStorage.getItem(`variance-brief-report:${owner}`);
   if (!reportId) return;
@@ -5396,7 +5414,7 @@ async function vbRestoreReport() {
 }
 const priorVarianceBriefWorkspaceSwitch = $('switch-workspace').onclick;
 $('switch-workspace').onclick = () => {
-  priorVarianceBriefWorkspaceSwitch(); vbVersion += 1; vbBaselineFile = null; vbCurrentFile = null; vbColumns = null; vbReport = null;
+  priorVarianceBriefWorkspaceSwitch(); vbVersion += 1; vbBaselineFile = null; vbCurrentFile = null; vbColumns = null; vbReport = null; vbSelectedSegment = null;
   $('vb-baseline-file').value = ''; $('vb-current-file').value = '';
   $('vb-baseline-name').textContent = '尚未选择基准期间文件'; $('vb-current-name').textContent = '尚未选择当前期间文件';
   $('vb-mapping').hidden = true; $('vb-previews').replaceChildren(); $('vb-result').hidden = true;

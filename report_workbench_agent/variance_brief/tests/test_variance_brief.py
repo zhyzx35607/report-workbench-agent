@@ -1,7 +1,11 @@
+import csv
+import io
 from decimal import Decimal
 
 import pytest
+from fastapi.testclient import TestClient
 
+from report_workbench.app import create_app
 from report_workbench_agent.variance_brief import build_variance_brief, with_commentary
 
 
@@ -54,3 +58,53 @@ def test_edited_commentary_is_preserved_in_exports():
     assert "Analyst note:" not in brief["html"]
     assert "'=Analyst note:" not in brief["csv"]
     assert "contribution,baseline_rows,current_rows" in edited["csv"]
+
+
+def test_api_exports_source_rows_filtered_to_selected_group(tmp_path):
+    baseline = b"region,revenue,baseline_note\nA,10.00,old-a\nB,90,old-b\nA,12.0,old-a2\n"
+    current = b"region,revenue,current_note\nA,20.00,new-a\nB,80,new-b\n"
+    workspace = "c01a3ae6-27e3-4ce2-bd5f-5346390eb148"
+    headers = {"X-Workspace-Id": workspace}
+
+    with TestClient(create_app(tmp_path)) as client:
+        created = client.post(
+            "/api/variance-brief/compare",
+            data={
+                "baseline_metric": "revenue",
+                "baseline_group": "region",
+                "current_metric": "revenue",
+                "current_group": "region",
+                "aggregation": "sum",
+            },
+            files={
+                "baseline_file": ("baseline.csv", baseline, "text/csv"),
+                "current_file": ("current.csv", current, "text/csv"),
+            },
+            headers=headers,
+        )
+        assert created.status_code == 200, created.text
+        report_id = created.json()["id"]
+
+        exported = client.get(
+            f"/api/variance-brief/{report_id}/source-rows.csv",
+            params={"group": "A"},
+            headers=headers,
+        )
+
+        assert exported.status_code == 200, exported.text
+        assert exported.headers["content-type"].startswith("text/csv")
+        rows = list(csv.reader(io.StringIO(exported.text, newline="")))
+        assert rows == [
+            ["期间", "CSV 行", "分组", "指标原值", "region", "revenue", "baseline_note", "current_note"],
+            ["基准期间", "2", "A", "10", "A", "10.00", "old-a", ""],
+            ["基准期间", "4", "A", "12", "A", "12.0", "old-a2", ""],
+            ["当前期间", "2", "A", "20", "A", "20.00", "", "new-a"],
+        ]
+
+        foreign_workspace = {"X-Workspace-Id": "b01a3ae6-27e3-4ce2-bd5f-5346390eb148"}
+        inaccessible = client.get(
+            f"/api/variance-brief/{report_id}/source-rows.csv",
+            params={"group": "A"},
+            headers=foreign_workspace,
+        )
+        assert inaccessible.status_code == 404
