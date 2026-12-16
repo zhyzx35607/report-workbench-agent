@@ -35,6 +35,7 @@ from report_workbench_agent.budget_variance import calculate_variance, inspect_c
 from report_workbench_agent.grouped_csv_summary import (
     inspect_csv as inspect_grouped_csv,
     render_csv as render_grouped_csv,
+    render_xlsx as render_grouped_xlsx,
     summarize_csv as summarize_grouped_csv,
 )
 from report_workbench_agent.csv_crosstab import (
@@ -1371,6 +1372,35 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             headers={
                 "Content-Disposition": f'attachment; filename="{download_name}"',
                 "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    @app.post("/api/grouped-csv-summary/export.xlsx")
+    async def export_grouped_csv_summary_xlsx(
+        file: UploadFile | None = File(default=None),
+        group_column: str | None = Form(default=None),
+        metric_column: str | None = Form(default=None),
+    ):
+        if file is None:
+            raise HTTPException(400, "请上传 CSV 文件")
+        if not group_column or not group_column.strip() or not metric_column or not metric_column.strip():
+            raise HTTPException(400, "请选择分组列和指标列")
+        filename, csv_text = await read_grouped_csv(file)
+        try:
+            result = await asyncio.to_thread(
+                summarize_grouped_csv, csv_text, group_column, metric_column,
+            )
+            rendered = await asyncio.to_thread(render_grouped_xlsx, result)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        download_name = f"grouped-summary-{quote(Path(filename).stem, safe='')}.xlsx"
+        return Response(
+            rendered,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={
+                "Content-Disposition": f'attachment; filename="{download_name}"',
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, no-store",
             },
         )
 

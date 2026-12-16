@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import csv
 import io
+from io import BytesIO
 
 from fastapi.testclient import TestClient
+from openpyxl import load_workbook
 
 from report_workbench.app import create_app
 
@@ -63,6 +65,40 @@ def test_grouped_csv_summary_columns_aggregation_and_csv_export(tmp_path):
             "华东": {"group": "华东", "count": "2", "total": "30", "average": "15"},
             "华南": {"group": "华南", "count": "1", "total": "5", "average": "5"},
         }
+
+        xlsx_exported = client.post(
+            "/api/grouped-csv-summary/export.xlsx",
+            data=form,
+            files=_csv_file(),
+        )
+        assert xlsx_exported.status_code == 200, xlsx_exported.text
+        assert "spreadsheetml.sheet" in xlsx_exported.headers["content-type"]
+        assert 'filename="grouped-summary-sales.xlsx"' in xlsx_exported.headers[
+            "content-disposition"
+        ]
+        workbook = load_workbook(BytesIO(xlsx_exported.content), data_only=True)
+        assert workbook.sheetnames == ["分组汇总"]
+        sheet = workbook["分组汇总"]
+        assert sheet["A1"].value == "分组统计"
+        assert tuple(cell.value for cell in sheet[2]) == (
+            "区域",
+            "记录数",
+            "合计",
+            "平均值",
+        )
+        data_rows = [
+            tuple(cell.value for cell in row)
+            for row in sheet.iter_rows(min_row=3, max_row=4)
+        ]
+        assert data_rows == [
+            ("华东", 2, 30, 15),
+            ("华南", 1, 5, 5),
+        ]
+        for row_number in (3, 4):
+            assert all(
+                sheet.cell(row=row_number, column=column).data_type == "n"
+                for column in (2, 3, 4)
+            )
 
 
 def test_grouped_csv_summary_rejects_missing_column_and_no_numeric_rows_in_chinese(tmp_path):
