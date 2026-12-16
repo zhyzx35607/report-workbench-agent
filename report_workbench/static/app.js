@@ -6392,6 +6392,259 @@ $('period-export-md').onclick = () => periodDownload('md');
 $('period-export-csv').onclick = () => periodDownload('csv');
 periodUpdateControls();
 
+let groupedCsvComparisonPreviousFile = null;
+let groupedCsvComparisonCurrentFile = null;
+let groupedCsvComparisonColumns = null;
+let groupedCsvComparisonResult = null;
+let groupedCsvComparisonRequestVersion = 0;
+let groupedCsvComparisonBusy = false;
+
+function groupedCsvComparisonSetStatus(message, isError = false) {
+  const status = $('grouped-csv-comparison-status');
+  status.textContent = message;
+  status.dataset.error = isError ? 'true' : 'false';
+}
+
+function groupedCsvComparisonUpdateControls() {
+  const hasFiles = Boolean(groupedCsvComparisonPreviousFile && groupedCsvComparisonCurrentFile);
+  $('grouped-csv-comparison-load-columns').disabled = groupedCsvComparisonBusy || !hasFiles;
+  const fieldsReady = Boolean(groupedCsvComparisonColumns && hasFiles) && [
+    'grouped-csv-comparison-previous-group',
+    'grouped-csv-comparison-previous-metric',
+    'grouped-csv-comparison-current-group',
+    'grouped-csv-comparison-current-metric',
+  ].every(id => $(id).value);
+  $('grouped-csv-comparison-run').disabled = groupedCsvComparisonBusy || !fieldsReady;
+  $('grouped-csv-comparison-export').disabled = !groupedCsvComparisonResult || typeof groupedCsvComparisonResult.csv !== 'string';
+}
+
+function groupedCsvComparisonClearResult() {
+  groupedCsvComparisonResult = null;
+  $('grouped-csv-comparison-result').hidden = true;
+  $('grouped-csv-comparison-rows').replaceChildren();
+  $('grouped-csv-comparison-meta').textContent = '';
+  $('grouped-csv-comparison-open-report').hidden = true;
+  const previewLink = $('grouped-csv-comparison-preview-report');
+  previewLink.hidden = true;
+  previewLink.href = '';
+}
+
+function groupedCsvComparisonInvalidate(message = '') {
+  groupedCsvComparisonRequestVersion += 1;
+  const hadResult = Boolean(groupedCsvComparisonResult);
+  groupedCsvComparisonBusy = false;
+  groupedCsvComparisonClearResult();
+  groupedCsvComparisonSetStatus(message || (hadResult ? '文件、字段或报告标题已修改，请重新生成对比。' : ''));
+  groupedCsvComparisonUpdateControls();
+}
+
+function groupedCsvComparisonColumnNames(data, side) {
+  const columns = data?.columns?.[side];
+  if (!Array.isArray(columns)) throw new Error('服务器未返回有效的列名。');
+  return columns.map(column => {
+    if (typeof column === 'string') return column;
+    return String(column?.name ?? column?.column ?? column?.label ?? '');
+  });
+}
+
+function groupedCsvComparisonFillSelect(id, columns, selectedIndex) {
+  const select = $(id);
+  select.replaceChildren(...columns.map((column, index) => {
+    const option = textNode('option', column);
+    option.value = column;
+    option.selected = index === selectedIndex;
+    return option;
+  }));
+  select.disabled = columns.length === 0;
+}
+
+function groupedCsvComparisonMapColumns(data) {
+  const previousColumns = groupedCsvComparisonColumnNames(data, 'previous');
+  const currentColumns = groupedCsvComparisonColumnNames(data, 'current');
+  if (!previousColumns.length || !currentColumns.length) throw new Error('有文件没有可用的列名，请检查 CSV 表头。');
+  const groupPattern = /group|category|region|area|country|product|name|key|code|department|分组|类别|分类|地区|区域|国家|产品|名称|编码|编号|部门/i;
+  const metricPattern = /amount|value|sales|revenue|total|count|metric|price|cost|金额|数值|销售|收入|数量|总计|价格|成本/i;
+  for (const [side, columns] of [['previous', previousColumns], ['current', currentColumns]]) {
+    const metricIndex = columns.findIndex(column => metricPattern.test(column));
+    let groupIndex = columns.findIndex((column, index) => index !== metricIndex && groupPattern.test(column));
+    if (groupIndex < 0) groupIndex = columns.findIndex((_, index) => index !== metricIndex);
+    if (groupIndex < 0) groupIndex = 0;
+    const suggestedMetricIndex = metricIndex >= 0 ? metricIndex : columns.findIndex((_, index) => index !== groupIndex);
+    groupedCsvComparisonFillSelect(`grouped-csv-comparison-${side}-group`, columns, groupIndex);
+    groupedCsvComparisonFillSelect(`grouped-csv-comparison-${side}-metric`, columns, suggestedMetricIndex < 0 ? groupIndex : suggestedMetricIndex);
+  }
+  groupedCsvComparisonColumns = {previous: previousColumns, current: currentColumns};
+  $('grouped-csv-comparison-mapping').hidden = false;
+  groupedCsvComparisonUpdateControls();
+}
+
+function groupedCsvComparisonFormatNumber(value) {
+  if (value === null || value === undefined || value === '') return '未记录';
+  const match = /^(-?)(\d+)(\.\d+)?$/.exec(String(value));
+  if (!match) return String(value);
+  return `${match[1]}${match[2].replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${match[3] || ''}`;
+}
+
+function groupedCsvComparisonRender(result) {
+  if (!Array.isArray(result.rows)) throw new Error('服务器未返回有效的逐组对比结果。');
+  const statusLabels = {added: '新增', removed: '移除', changed: '有变化', unchanged: '无变化', incomplete: '数据不完整'};
+  const directionLabels = {increased: '上升', decreased: '下降', unchanged: '持平', not_comparable: '无法比较'};
+  const rows = result.rows.map(item => {
+    if (!item || typeof item !== 'object') throw new Error('服务器返回了无效的分组结果。');
+    const missing = [];
+    if (!item.previous_group_present) missing.push('基期');
+    if (!item.current_group_present) missing.push('对比期');
+    const skipped = `${groupedCsvComparisonFormatNumber(item.previous_skipped_rows ?? 0)} / ${groupedCsvComparisonFormatNumber(item.current_skipped_rows ?? 0)}`;
+    const row = document.createElement('tr');
+    row.append(
+      textNode('td', item.group === null || item.group === '' ? '（空白）' : String(item.group)),
+      textNode('td', groupedCsvComparisonFormatNumber(item.previous_total)),
+      textNode('td', groupedCsvComparisonFormatNumber(item.current_total)),
+      textNode('td', item.difference === null ? '无法比较' : groupedCsvComparisonFormatNumber(item.difference)),
+      textNode('td', directionLabels[item.direction] || '未知'),
+      textNode('td', statusLabels[item.status] || '未知'),
+      textNode('td', missing.join('、') || '—'),
+      textNode('td', skipped),
+    );
+    return row;
+  });
+  $('grouped-csv-comparison-rows').replaceChildren(...rows);
+  $('grouped-csv-comparison-meta').textContent = `基期跳过 ${groupedCsvComparisonFormatNumber(result.previous_skipped_rows ?? 0)} 行；对比期跳过 ${groupedCsvComparisonFormatNumber(result.current_skipped_rows ?? 0)} 行。跳过项包括空分组及无效或非有限指标；缺失组的差值按 0 计算。`;
+  const reportId = String(result.report_id || '');
+  if (!reportId) throw new Error('对比结果已生成，但服务器未返回已保存报告编号。');
+  $('grouped-csv-comparison-open-report').hidden = false;
+  const previewLink = $('grouped-csv-comparison-preview-report');
+  previewLink.href = `/api/jobs/${encodeURIComponent(reportId)}/preview?workspace=${encodeURIComponent(workspace)}`;
+  previewLink.hidden = false;
+  $('grouped-csv-comparison-result').hidden = false;
+}
+
+function groupedCsvComparisonForm() {
+  const form = new FormData();
+  form.append('previous_file', groupedCsvComparisonPreviousFile);
+  form.append('current_file', groupedCsvComparisonCurrentFile);
+  form.append('previous_group_column', $('grouped-csv-comparison-previous-group').value);
+  form.append('previous_metric_column', $('grouped-csv-comparison-previous-metric').value);
+  form.append('current_group_column', $('grouped-csv-comparison-current-group').value);
+  form.append('current_metric_column', $('grouped-csv-comparison-current-metric').value);
+  form.append('title', $('grouped-csv-comparison-title').value.trim());
+  return form;
+}
+
+function groupedCsvComparisonFileLabel(file) {
+  return file ? `${file.name} · ${(file.size / 1024).toFixed(1)} KiB` : null;
+}
+
+for (const [side, label] of [['previous', '基期'], ['current', '对比期']]) {
+  $(`grouped-csv-comparison-${side}-file`).onchange = event => {
+    if (side === 'previous') groupedCsvComparisonPreviousFile = event.target.files?.[0] || null;
+    else groupedCsvComparisonCurrentFile = event.target.files?.[0] || null;
+    $(`grouped-csv-comparison-${side}-name`).textContent = groupedCsvComparisonFileLabel(side === 'previous' ? groupedCsvComparisonPreviousFile : groupedCsvComparisonCurrentFile) || `尚未选择${label}文件`;
+    groupedCsvComparisonColumns = null;
+    $('grouped-csv-comparison-mapping').hidden = true;
+    for (const id of ['grouped-csv-comparison-previous-group', 'grouped-csv-comparison-previous-metric', 'grouped-csv-comparison-current-group', 'grouped-csv-comparison-current-metric']) {
+      $(id).replaceChildren(textNode('option', '请先读取列名'));
+      $(id).disabled = true;
+    }
+    groupedCsvComparisonInvalidate(groupedCsvComparisonPreviousFile && groupedCsvComparisonCurrentFile ? '文件已更新，请读取列名后选择字段。' : '选择两份 CSV 后读取列名。');
+  };
+}
+
+$('grouped-csv-comparison-load-columns').onclick = async () => {
+  if (!groupedCsvComparisonPreviousFile || !groupedCsvComparisonCurrentFile) return;
+  const version = ++groupedCsvComparisonRequestVersion;
+  const owner = workspace;
+  const form = new FormData();
+  form.append('previous_file', groupedCsvComparisonPreviousFile);
+  form.append('current_file', groupedCsvComparisonCurrentFile);
+  groupedCsvComparisonColumns = null;
+  $('grouped-csv-comparison-mapping').hidden = true;
+  groupedCsvComparisonClearResult();
+  groupedCsvComparisonBusy = true;
+  groupedCsvComparisonSetStatus('正在读取两份 CSV 的列名…');
+  groupedCsvComparisonUpdateControls();
+  try {
+    const response = await api('/api/grouped-csv-comparison/columns', {method: 'POST', body: form});
+    const data = await response.json();
+    if (version !== groupedCsvComparisonRequestVersion || owner !== workspace) return;
+    groupedCsvComparisonMapColumns(data);
+    groupedCsvComparisonSetStatus('已读取列名，请分别选择每份文件的分组列和数值列。');
+  } catch (error) {
+    if (version === groupedCsvComparisonRequestVersion && owner === workspace) groupedCsvComparisonSetStatus(`CSV 列名读取失败：${error.message || '请检查文件格式后重试。'}`, true);
+  } finally {
+    if (version === groupedCsvComparisonRequestVersion) {
+      groupedCsvComparisonBusy = false;
+      groupedCsvComparisonUpdateControls();
+    }
+  }
+};
+
+for (const id of ['grouped-csv-comparison-previous-group', 'grouped-csv-comparison-previous-metric', 'grouped-csv-comparison-current-group', 'grouped-csv-comparison-current-metric']) {
+  $(id).onchange = () => groupedCsvComparisonInvalidate();
+}
+$('grouped-csv-comparison-title').oninput = () => groupedCsvComparisonInvalidate();
+
+$('grouped-csv-comparison-run').onclick = async () => {
+  if (!groupedCsvComparisonPreviousFile || !groupedCsvComparisonCurrentFile || !groupedCsvComparisonColumns) return;
+  const version = ++groupedCsvComparisonRequestVersion;
+  const owner = workspace;
+  groupedCsvComparisonClearResult();
+  groupedCsvComparisonBusy = true;
+  groupedCsvComparisonSetStatus('正在生成分组对比并保存报告…');
+  groupedCsvComparisonUpdateControls();
+  try {
+    const response = await api('/api/grouped-csv-comparison', {method: 'POST', body: groupedCsvComparisonForm()});
+    const result = await response.json();
+    if (version !== groupedCsvComparisonRequestVersion || owner !== workspace) return;
+    if (typeof result.csv !== 'string') throw new Error('服务器未返回 CSV 下载内容。');
+    groupedCsvComparisonRender(result);
+    groupedCsvComparisonResult = result;
+    groupedCsvComparisonSetStatus('分组对比已生成，报告已保存到当前工作区。');
+  } catch (error) {
+    if (version === groupedCsvComparisonRequestVersion && owner === workspace) groupedCsvComparisonSetStatus(`分组对比失败：${error.message || '请检查所选字段及 CSV 数据。'}`, true);
+  } finally {
+    if (version === groupedCsvComparisonRequestVersion) {
+      groupedCsvComparisonBusy = false;
+      groupedCsvComparisonUpdateControls();
+    }
+  }
+};
+
+$('grouped-csv-comparison-export').onclick = () => {
+  if (!groupedCsvComparisonResult || typeof groupedCsvComparisonResult.csv !== 'string') return;
+  const url = URL.createObjectURL(new Blob([groupedCsvComparisonResult.csv], {type: 'text/csv;charset=utf-8'}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = '期间分组汇总对比.csv';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  groupedCsvComparisonSetStatus('CSV 对比文件已下载；报告已保存在当前工作区。');
+};
+
+$('grouped-csv-comparison-open-report').onclick = async () => {
+  const result = groupedCsvComparisonResult;
+  const reportId = result?.report_id;
+  if (!reportId) return;
+  const owner = workspace;
+  try {
+    await selectJob(reportId);
+    if (owner !== workspace || groupedCsvComparisonResult !== result || activeId !== reportId) return;
+    location.hash = '#editor';
+    $('editor').scrollIntoView({behavior: 'smooth', block: 'start'});
+  } catch (error) {
+    if (owner === workspace && groupedCsvComparisonResult === result) groupedCsvComparisonSetStatus(`打开已保存报告失败：${error.message}`, true);
+  }
+};
+
+const priorGroupedCsvComparisonWorkspaceSwitch = $('switch-workspace').onclick;
+$('switch-workspace').onclick = () => {
+  const previousWorkspace = workspace;
+  priorGroupedCsvComparisonWorkspaceSwitch();
+  if (workspace !== previousWorkspace) groupedCsvComparisonInvalidate('工作区已切换，请重新生成报告。');
+};
+
+groupedCsvComparisonUpdateControls();
+
 let groupedSummaryFile = null;
 let groupedSummaryColumns = [];
 let groupedSummaryResult = null;

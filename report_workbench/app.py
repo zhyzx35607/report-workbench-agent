@@ -38,6 +38,9 @@ from report_workbench_agent.grouped_csv_summary import (
     render_xlsx as render_grouped_xlsx,
     summarize_csv as summarize_grouped_csv,
 )
+from report_workbench_agent.grouped_csv_summary.comparison import (
+    compare_grouped_csvs,
+)
 from report_workbench_agent.csv_crosstab import (
     cross_tabulate as cross_tabulate_csv,
     inspect_csv as inspect_crosstab_csv,
@@ -1346,6 +1349,85 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         return {"filename": filename, **result}
+
+    @app.post("/api/grouped-csv-comparison/columns")
+    async def grouped_csv_comparison_columns(
+        previous_file: UploadFile | None = File(default=None),
+        current_file: UploadFile | None = File(default=None),
+    ):
+        if previous_file is None or current_file is None:
+            raise HTTPException(400, "请同时上传 previous_file 和 current_file")
+        previous_filename, previous_text = await read_grouped_csv(previous_file)
+        current_filename, current_text = await read_grouped_csv(current_file)
+        try:
+            previous, current = await asyncio.gather(
+                asyncio.to_thread(inspect_grouped_csv, previous_text),
+                asyncio.to_thread(inspect_grouped_csv, current_text),
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {
+            "previous_filename": previous_filename,
+            "current_filename": current_filename,
+            "columns": {
+                "previous": previous["columns"],
+                "current": current["columns"],
+            },
+            "previous_preview": previous["preview"],
+            "current_preview": current["preview"],
+        }
+
+    @app.post("/api/grouped-csv-comparison")
+    async def create_grouped_csv_comparison(
+        previous_file: UploadFile = File(...),
+        current_file: UploadFile = File(...),
+        previous_group_column: str | None = Form(default=None),
+        previous_metric_column: str | None = Form(default=None),
+        current_group_column: str | None = Form(default=None),
+        current_metric_column: str | None = Form(default=None),
+        title: str | None = Form(default=None),
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        if any(
+            not value or not value.strip()
+            for value in (
+                previous_group_column,
+                previous_metric_column,
+                current_group_column,
+                current_metric_column,
+            )
+        ):
+            raise HTTPException(400, "请选择较早和较新 CSV 的分组列及指标列")
+        workspace = normalize_workspace(x_workspace_id)
+        previous_filename, previous_text = await read_grouped_csv(previous_file)
+        current_filename, current_text = await read_grouped_csv(current_file)
+        try:
+            result = await asyncio.to_thread(
+                compare_grouped_csvs,
+                previous_text,
+                current_text,
+                previous_group_column=previous_group_column,
+                previous_metric_column=previous_metric_column,
+                current_group_column=current_group_column,
+                current_metric_column=current_metric_column,
+                previous_filename=previous_filename,
+                current_filename=current_filename,
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+        report_title = (title or "").strip() or "分组 CSV 对比报告"
+        if len(report_title) > 120:
+            raise HTTPException(400, "报告标题不能超过 120 个字符")
+        report_id = str(uuid4())
+        app.state.store.create_template_report(
+            report_id,
+            workspace,
+            report_title,
+            result["markdown"],
+            "grouped-csv-comparison",
+        )
+        return {**result, "report_id": report_id, "title": report_title}
 
     @app.post("/api/grouped-csv-summary/export")
     async def export_grouped_csv_summary(
