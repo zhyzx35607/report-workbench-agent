@@ -6586,3 +6586,212 @@ $('grouped-summary-export').onclick = async () => {
 };
 
 groupedSummaryUpdateControls();
+
+let csvCrosstabFile = null;
+let csvCrosstabColumns = [];
+let csvCrosstabResult = null;
+let csvCrosstabRequestVersion = 0;
+let csvCrosstabBusy = false;
+
+function csvCrosstabSetStatus(message, isError = false) {
+  const status = $('csv-crosstab-status');
+  status.textContent = message;
+  status.dataset.error = isError ? 'true' : 'false';
+}
+
+function csvCrosstabFillValueColumn(selectedColumn = '') {
+  const selectedIndex = csvCrosstabColumns.indexOf(selectedColumn);
+  groupedSummaryFillSelect('csv-crosstab-value-column', csvCrosstabColumns, selectedIndex < 0 ? Math.min(2, csvCrosstabColumns.length - 1) : selectedIndex);
+  if (!csvCrosstabColumns.length) {
+    $('csv-crosstab-value-column').replaceChildren(textNode('option', '没有可用字段'));
+    $('csv-crosstab-value-column').disabled = true;
+  }
+}
+
+function csvCrosstabUpdateControls() {
+  const rowColumn = $('csv-crosstab-row-column').value;
+  const columnColumn = $('csv-crosstab-column-column').value;
+  const isSum = $('csv-crosstab-aggregation').value === 'sum';
+  const hasFields = Boolean(csvCrosstabFile && csvCrosstabColumns.length && rowColumn && columnColumn && rowColumn !== columnColumn);
+  const hasValueColumn = !isSum || Boolean($('csv-crosstab-value-column').value);
+  $('csv-crosstab-value-column').disabled = !isSum || !csvCrosstabColumns.length;
+  $('csv-crosstab-run').disabled = !hasFields || !hasValueColumn || csvCrosstabBusy;
+  $('csv-crosstab-export').disabled = !csvCrosstabResult || csvCrosstabBusy;
+}
+
+function csvCrosstabClearResult() {
+  csvCrosstabResult = null;
+  $('csv-crosstab-result').hidden = true;
+  $('csv-crosstab-meta').textContent = '';
+  $('csv-crosstab-head').replaceChildren();
+  $('csv-crosstab-rows').replaceChildren();
+  csvCrosstabUpdateControls();
+}
+
+function csvCrosstabInvalidate(message = '') {
+  csvCrosstabRequestVersion++;
+  csvCrosstabBusy = false;
+  const hadResult = Boolean(csvCrosstabResult);
+  csvCrosstabClearResult();
+  csvCrosstabSetStatus(message || (hadResult ? '文件或字段已修改，请重新生成交叉汇总。' : ''));
+}
+
+function csvCrosstabForm() {
+  const form = new FormData();
+  form.append('file', csvCrosstabFile);
+  form.append('row_column', $('csv-crosstab-row-column').value);
+  form.append('column_column', $('csv-crosstab-column-column').value);
+  form.append('aggregation', $('csv-crosstab-aggregation').value);
+  form.append('value_column', $('csv-crosstab-value-column').value);
+  return form;
+}
+
+function csvCrosstabDisplayValue(value) {
+  if (value === null || value === undefined || value === '') return '0';
+  return typeof value === 'number' ? groupedSummaryFormatNumber(value) : String(value);
+}
+
+function csvCrosstabRender(result) {
+  if (!Array.isArray(result.column_values) || !Array.isArray(result.rows)) {
+    throw new Error('服务器未返回有效的交叉汇总结果。');
+  }
+  const heading = document.createElement('tr');
+  heading.append(textNode('th', `${result.row_column} / ${result.column_column}`));
+  result.column_values.forEach(value => heading.append(textNode('th', value === '' ? '（空白）' : String(value))));
+  heading.append(textNode('th', '总计'));
+  $('csv-crosstab-head').replaceChildren(heading);
+
+  const bodyRows = result.rows.map(item => {
+    const row = document.createElement('tr');
+    row.append(textNode('td', item.row_value === null || item.row_value === '' ? '（空白）' : String(item.row_value)));
+    item.cells.forEach(value => row.append(textNode('td', csvCrosstabDisplayValue(value))));
+    row.append(textNode('td', csvCrosstabDisplayValue(item.total)));
+    return row;
+  });
+  const totalsRow = document.createElement('tr');
+  totalsRow.className = 'csv-crosstab-total-row';
+  totalsRow.append(textNode('th', '总计'));
+  result.column_totals.forEach(value => totalsRow.append(textNode('td', csvCrosstabDisplayValue(value))));
+  totalsRow.append(textNode('td', csvCrosstabDisplayValue(result.grand_total)));
+  $('csv-crosstab-rows').replaceChildren(...bodyRows, totalsRow);
+  const rowCount = Number(result.row_count) || 0;
+  const skippedRows = Number(result.skipped_rows) || 0;
+  const method = $('csv-crosstab-aggregation').value === 'sum' ? `合计 · ${$('csv-crosstab-value-column').value}` : '数量';
+  $('csv-crosstab-meta').textContent = `${method} · ${rowCount.toLocaleString()} 行 · 跳过 ${skippedRows.toLocaleString()} 行`;
+  $('csv-crosstab-result').hidden = false;
+}
+
+$('csv-crosstab-file').onchange = async event => {
+  csvCrosstabFile = event.target.files?.[0] || null;
+  csvCrosstabColumns = [];
+  csvCrosstabInvalidate(csvCrosstabFile ? '正在读取 CSV 列名…' : '选择 CSV 后读取列名。');
+  for (const id of ['csv-crosstab-row-column', 'csv-crosstab-column-column']) {
+    $(id).replaceChildren(textNode('option', '先选择 CSV'));
+    $(id).disabled = true;
+  }
+  $('csv-crosstab-value-column').replaceChildren(textNode('option', '数量模式无需选择'));
+  $('csv-crosstab-value-column').disabled = true;
+  csvCrosstabUpdateControls();
+  if (!csvCrosstabFile) return;
+
+  const version = csvCrosstabRequestVersion;
+  csvCrosstabBusy = true;
+  csvCrosstabUpdateControls();
+  try {
+    const form = new FormData();
+    form.append('file', csvCrosstabFile);
+    const response = await api('/api/csv-crosstab/columns', {method: 'POST', body: form});
+    const data = await response.json();
+    if (version !== csvCrosstabRequestVersion) return;
+    if (!Array.isArray(data.columns) || !data.columns.length) throw new Error('CSV 中没有可用的列名，请检查表头。');
+    csvCrosstabColumns = data.columns;
+    groupedSummaryFillSelect('csv-crosstab-row-column', csvCrosstabColumns, 0);
+    groupedSummaryFillSelect('csv-crosstab-column-column', csvCrosstabColumns, Math.min(1, csvCrosstabColumns.length - 1));
+    csvCrosstabFillValueColumn();
+    csvCrosstabSetStatus(`已读取 ${csvCrosstabColumns.length} 个字段，请选择行、列和汇总方式。`);
+  } catch (error) {
+    if (version === csvCrosstabRequestVersion) {
+      csvCrosstabColumns = [];
+      $('csv-crosstab-row-column').replaceChildren(textNode('option', '读取失败'));
+      $('csv-crosstab-column-column').replaceChildren(textNode('option', '读取失败'));
+      csvCrosstabSetStatus(`CSV 列名读取失败：${error.message || '请检查文件格式后重试。'}`, true);
+    }
+  } finally {
+    if (version === csvCrosstabRequestVersion) {
+      csvCrosstabBusy = false;
+      csvCrosstabUpdateControls();
+    }
+  }
+};
+
+for (const id of ['csv-crosstab-row-column', 'csv-crosstab-column-column']) {
+  $(id).onchange = () => {
+    csvCrosstabInvalidate();
+    csvCrosstabUpdateControls();
+  };
+}
+
+$('csv-crosstab-aggregation').onchange = () => {
+  csvCrosstabInvalidate();
+  const selectedValueColumn = $('csv-crosstab-value-column').value;
+  csvCrosstabFillValueColumn(selectedValueColumn);
+  csvCrosstabUpdateControls();
+};
+
+$('csv-crosstab-value-column').onchange = () => {
+  csvCrosstabInvalidate();
+  csvCrosstabUpdateControls();
+};
+
+$('csv-crosstab-run').onclick = async () => {
+  if (!csvCrosstabFile || !csvCrosstabColumns.length) return;
+  const version = ++csvCrosstabRequestVersion;
+  csvCrosstabBusy = true;
+  csvCrosstabClearResult();
+  csvCrosstabSetStatus('正在生成交叉汇总…');
+  csvCrosstabUpdateControls();
+  try {
+    const response = await api('/api/csv-crosstab', {method: 'POST', body: csvCrosstabForm()});
+    const result = await response.json();
+    if (version !== csvCrosstabRequestVersion) return;
+    csvCrosstabRender(result);
+    csvCrosstabResult = result;
+    csvCrosstabSetStatus('交叉汇总已生成。');
+  } catch (error) {
+    if (version === csvCrosstabRequestVersion) csvCrosstabSetStatus(`交叉汇总失败：${error.message || '请检查所选字段及 CSV 数据。'}`, true);
+  } finally {
+    if (version === csvCrosstabRequestVersion) {
+      csvCrosstabBusy = false;
+      csvCrosstabUpdateControls();
+    }
+  }
+};
+
+$('csv-crosstab-export').onclick = async () => {
+  if (!csvCrosstabResult || !csvCrosstabFile) return;
+  const version = ++csvCrosstabRequestVersion;
+  csvCrosstabBusy = true;
+  csvCrosstabSetStatus('正在准备 CSV 下载…');
+  csvCrosstabUpdateControls();
+  try {
+    const response = await api('/api/csv-crosstab/export', {method: 'POST', body: csvCrosstabForm()});
+    const blob = await response.blob();
+    if (version !== csvCrosstabRequestVersion) return;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'CSV交叉汇总.csv';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    csvCrosstabSetStatus('CSV 交叉汇总文件已下载。');
+  } catch (error) {
+    if (version === csvCrosstabRequestVersion) csvCrosstabSetStatus(`CSV 下载失败：${error.message || '请稍后重试。'}`, true);
+  } finally {
+    if (version === csvCrosstabRequestVersion) {
+      csvCrosstabBusy = false;
+      csvCrosstabUpdateControls();
+    }
+  }
+};
+
+csvCrosstabUpdateControls();

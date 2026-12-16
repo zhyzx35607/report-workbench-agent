@@ -801,3 +801,25 @@
 .grouped-summary-table th:not(:first-child),.grouped-summary-table td:not(:first-child){text-align:right}
 @media(max-width:900px){.grouped-summary-layout{grid-template-columns:1fr}}
 @media(max-width:620px){.grouped-summary-fields{grid-template-columns:1fr}.grouped-summary-actions .button{flex:1}.grouped-summary-heading{align-items:flex-start;flex-direction:column;gap:3px}.grouped-summary-heading span{text-align:left}.grouped-summary-table-wrap{max-height:300px}}
+
+.csv-crosstab-layout{display:grid;grid-template-columns:minmax(245px,.75fr) minmax(0,1.25fr);gap:22px;align-items:start}
+.csv-crosstab-controls{display:grid;gap:12px;min-width:0}
+.csv-crosstab-upload{padding:12px;border:1px dashed #bdcfc8;border-radius:8px;background:#f8fbf9}
+.csv-crosstab-upload input{display:block;width:100%;margin-top:7px;border:0;padding:0;font-size:11px}
+.csv-crosstab-fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.csv-crosstab-fields label{min-width:0;font-size:10px}
+.csv-crosstab-fields select{display:block;width:100%;margin-top:5px;font-size:11px}
+.csv-crosstab-actions{display:flex;flex-wrap:wrap;gap:8px}
+.csv-crosstab-actions .button{padding:8px 11px;font-size:10px;min-width:0}
+.csv-crosstab-status{min-height:1.5em;margin:0;color:var(--muted);font-size:10px;overflow-wrap:anywhere}
+.csv-crosstab-status[data-error="true"]{color:#9a4e38}
+.csv-crosstab-result{min-width:0}
+.csv-crosstab-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0 0 8px}
+.csv-crosstab-heading h3{margin:0;font-size:13px;font-weight:600}
+.csv-crosstab-heading span{color:var(--muted);font-size:10px;text-align:right}
+.csv-crosstab-table-wrap{max-height:360px}
+.csv-crosstab-table{width:100%;min-width:520px}
+.csv-crosstab-table th:not(:first-child),.csv-crosstab-table td:not(:first-child){text-align:right}
+.csv-crosstab-table .csv-crosstab-total-row{font-weight:600;background:#f2f7f4}
+@media(max-width:900px){.csv-crosstab-layout{grid-template-columns:1fr}}
+@media(max-width:620px){.csv-crosstab-fields{grid-template-columns:1fr}.csv-crosstab-actions .button{flex:1}.csv-crosstab-heading{align-items:flex-start;flex-direction:column;gap:3px}.csv-crosstab-heading span{text-align:left}.csv-crosstab-table-wrap{max-height:300px}}

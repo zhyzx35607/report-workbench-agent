@@ -37,6 +37,11 @@ from report_workbench_agent.grouped_csv_summary import (
     render_csv as render_grouped_csv,
     summarize_csv as summarize_grouped_csv,
 )
+from report_workbench_agent.csv_crosstab import (
+    cross_tabulate as cross_tabulate_csv,
+    inspect_csv as inspect_crosstab_csv,
+    render_csv as render_crosstab_csv,
+)
 from report_workbench_agent.period_comparison import (
     compare_periods as compare_period_csvs,
     inspect_csv as inspect_period_csv,
@@ -1360,6 +1365,90 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         download_name = f"grouped-summary-{quote(Path(filename).stem, safe='')}.csv"
+        return Response(
+            rendered,
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{download_name}"',
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    @app.post("/api/csv-crosstab/columns")
+    async def csv_crosstab_columns(file: UploadFile | None = File(default=None)):
+        if file is None:
+            raise HTTPException(400, "请上传 CSV 文件")
+        filename, csv_text = await read_grouped_csv(file)
+        try:
+            result = await asyncio.to_thread(inspect_crosstab_csv, csv_text)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"filename": filename, **result}
+
+    @app.post("/api/csv-crosstab")
+    async def create_csv_crosstab(
+        file: UploadFile | None = File(default=None),
+        row_column: str | None = Form(default=None),
+        column_column: str | None = Form(default=None),
+        aggregation: str = Form(default="count"),
+        value_column: str | None = Form(default=None),
+    ):
+        if file is None:
+            raise HTTPException(400, "请上传 CSV 文件")
+        if not row_column or not row_column.strip() or not column_column or not column_column.strip():
+            raise HTTPException(400, "请选择行字段和列字段")
+        if row_column.strip() == column_column.strip():
+            raise HTTPException(400, "行字段和列字段不能相同")
+        if aggregation not in {"count", "sum"}:
+            raise HTTPException(400, "请选择数量或合计")
+        if aggregation == "sum" and (not value_column or not value_column.strip()):
+            raise HTTPException(400, "请选择数值字段")
+        filename, csv_text = await read_grouped_csv(file)
+        try:
+            result = await asyncio.to_thread(
+                cross_tabulate_csv,
+                csv_text,
+                row_column=row_column,
+                column_column=column_column,
+                aggregation=aggregation,
+                value_column=value_column,
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"filename": filename, **result}
+
+    @app.post("/api/csv-crosstab/export")
+    async def export_csv_crosstab(
+        file: UploadFile | None = File(default=None),
+        row_column: str | None = Form(default=None),
+        column_column: str | None = Form(default=None),
+        aggregation: str = Form(default="count"),
+        value_column: str | None = Form(default=None),
+    ):
+        if file is None:
+            raise HTTPException(400, "请上传 CSV 文件")
+        if not row_column or not row_column.strip() or not column_column or not column_column.strip():
+            raise HTTPException(400, "请选择行字段和列字段")
+        if row_column.strip() == column_column.strip():
+            raise HTTPException(400, "行字段和列字段不能相同")
+        if aggregation not in {"count", "sum"}:
+            raise HTTPException(400, "请选择数量或合计")
+        if aggregation == "sum" and (not value_column or not value_column.strip()):
+            raise HTTPException(400, "请选择数值字段")
+        filename, csv_text = await read_grouped_csv(file)
+        try:
+            result = await asyncio.to_thread(
+                cross_tabulate_csv,
+                csv_text,
+                row_column=row_column,
+                column_column=column_column,
+                aggregation=aggregation,
+                value_column=value_column,
+            )
+            rendered = await asyncio.to_thread(render_crosstab_csv, result)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        download_name = f"csv-crosstab-{quote(Path(filename).stem, safe='')}.csv"
         return Response(
             rendered,
             media_type="text/csv; charset=utf-8",
