@@ -6391,3 +6391,198 @@ $('period-compare').onclick = async () => {
 $('period-export-md').onclick = () => periodDownload('md');
 $('period-export-csv').onclick = () => periodDownload('csv');
 periodUpdateControls();
+
+let groupedSummaryFile = null;
+let groupedSummaryColumns = [];
+let groupedSummaryResult = null;
+let groupedSummaryRequestVersion = 0;
+let groupedSummaryBusy = false;
+
+function groupedSummaryFormatNumber(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number.toLocaleString(undefined, {maximumFractionDigits: 20}) : String(value ?? '—');
+}
+
+function groupedSummarySetStatus(message, isError = false) {
+  const status = $('grouped-summary-status');
+  status.textContent = message;
+  status.dataset.error = isError ? 'true' : 'false';
+}
+
+function groupedSummaryUpdateControls() {
+  const canRun = Boolean(groupedSummaryFile && groupedSummaryColumns.length && $('grouped-summary-group').value && $('grouped-summary-metric').value);
+  $('grouped-summary-run').disabled = !canRun || groupedSummaryBusy;
+  $('grouped-summary-export').disabled = !groupedSummaryResult || groupedSummaryBusy;
+}
+
+function groupedSummaryClearResult() {
+  groupedSummaryResult = null;
+  $('grouped-summary-result').hidden = true;
+  $('grouped-summary-meta').textContent = '';
+  $('grouped-summary-rows').replaceChildren();
+  groupedSummaryUpdateControls();
+}
+
+function groupedSummaryInvalidate(message = '') {
+  groupedSummaryRequestVersion++;
+  groupedSummaryBusy = false;
+  const hadResult = Boolean(groupedSummaryResult);
+  groupedSummaryClearResult();
+  groupedSummarySetStatus(message || (hadResult ? '文件或字段已修改，请重新生成汇总。' : ''));
+}
+
+function groupedSummaryColumnNames(data) {
+  if (!Array.isArray(data?.columns)) throw new Error('服务器未返回有效的 CSV 列名。');
+  return data.columns.map(column => typeof column === 'string'
+    ? column
+    : String(column?.name ?? column?.column ?? column?.label ?? '')).filter(Boolean);
+}
+
+function groupedSummaryFillSelect(id, columns, selectedIndex) {
+  const select = $(id);
+  select.replaceChildren(...columns.map((column, index) => {
+    const option = textNode('option', column);
+    option.value = column;
+    option.selected = index === selectedIndex;
+    return option;
+  }));
+  select.disabled = columns.length === 0;
+}
+
+function groupedSummarySuggestedColumns(columns) {
+  const metricPattern = /amount|value|sales|revenue|total|count|metric|price|cost|金额|数值|销售|收入|数量|总计|价格|成本/i;
+  const metricIndex = columns.findIndex(column => metricPattern.test(column));
+  const groupIndex = columns.findIndex((column, index) => index !== metricIndex);
+  return {
+    groupIndex: groupIndex < 0 ? 0 : groupIndex,
+    metricIndex: metricIndex < 0 ? Math.min(1, columns.length - 1) : metricIndex,
+  };
+}
+
+function groupedSummaryForm() {
+  const form = new FormData();
+  form.append('file', groupedSummaryFile);
+  form.append('group_column', $('grouped-summary-group').value);
+  form.append('metric_column', $('grouped-summary-metric').value);
+  return form;
+}
+
+function groupedSummaryRender(result) {
+  const groups = Array.isArray(result.groups) ? result.groups : null;
+  if (!groups) throw new Error('服务器未返回有效的分组统计结果。');
+  $('grouped-summary-group-heading').textContent = result.group_column || $('grouped-summary-group').value || '分组';
+  $('grouped-summary-rows').replaceChildren(...groups.map(item => {
+    const row = document.createElement('tr');
+    row.append(
+      textNode('td', item.group === null || item.group === '' ? '（空白）' : String(item.group)),
+      textNode('td', groupedSummaryFormatNumber(item.count)),
+      textNode('td', groupedSummaryFormatNumber(item.total)),
+      textNode('td', groupedSummaryFormatNumber(item.average)),
+    );
+    return row;
+  }));
+  const skippedRows = Number(result.skipped_rows) || 0;
+  $('grouped-summary-meta').textContent = `CSV 共 ${groupedSummaryFormatNumber(result.row_count)} 行 · 汇总 ${groups.length} 组 · 跳过 ${groupedSummaryFormatNumber(skippedRows)} 行`;
+  $('grouped-summary-result').hidden = false;
+}
+
+$('grouped-summary-file').onchange = async event => {
+  groupedSummaryFile = event.target.files?.[0] || null;
+  groupedSummaryColumns = [];
+  groupedSummaryInvalidate(groupedSummaryFile ? '正在读取 CSV 列名…' : '选择 CSV 后读取列名。');
+  $('grouped-summary-group').replaceChildren(textNode('option', '先选择 CSV'));
+  $('grouped-summary-metric').replaceChildren(textNode('option', '先选择 CSV'));
+  $('grouped-summary-group').disabled = true;
+  $('grouped-summary-metric').disabled = true;
+  groupedSummaryUpdateControls();
+  if (!groupedSummaryFile) return;
+
+  const version = groupedSummaryRequestVersion;
+  groupedSummaryBusy = true;
+  groupedSummaryUpdateControls();
+  try {
+    const form = new FormData();
+    form.append('file', groupedSummaryFile);
+    const response = await api('/api/grouped-csv-summary/columns', {method: 'POST', body: form});
+    const data = await response.json();
+    if (version !== groupedSummaryRequestVersion) return;
+    groupedSummaryColumns = groupedSummaryColumnNames(data);
+    if (!groupedSummaryColumns.length) throw new Error('CSV 中没有可用的列名，请检查表头。');
+    const suggested = groupedSummarySuggestedColumns(groupedSummaryColumns);
+    groupedSummaryFillSelect('grouped-summary-group', groupedSummaryColumns, suggested.groupIndex);
+    groupedSummaryFillSelect('grouped-summary-metric', groupedSummaryColumns, suggested.metricIndex);
+    groupedSummarySetStatus(`已读取 ${groupedSummaryColumns.length} 个字段，请选择分组和数值字段。`);
+  } catch (error) {
+    if (version === groupedSummaryRequestVersion) {
+      groupedSummaryColumns = [];
+      $('grouped-summary-group').replaceChildren(textNode('option', '读取失败'));
+      $('grouped-summary-metric').replaceChildren(textNode('option', '读取失败'));
+      groupedSummarySetStatus(`CSV 列名读取失败：${error.message || '请检查文件格式后重试。'}`, true);
+    }
+  } finally {
+    if (version === groupedSummaryRequestVersion) {
+      groupedSummaryBusy = false;
+      groupedSummaryUpdateControls();
+    }
+  }
+};
+
+for (const id of ['grouped-summary-group', 'grouped-summary-metric']) {
+  $(id).onchange = () => {
+    groupedSummaryInvalidate();
+    groupedSummaryUpdateControls();
+  };
+}
+
+$('grouped-summary-run').onclick = async () => {
+  if (!groupedSummaryFile || !groupedSummaryColumns.length) return;
+  const version = ++groupedSummaryRequestVersion;
+  groupedSummaryBusy = true;
+  groupedSummaryClearResult();
+  groupedSummarySetStatus('正在生成分组汇总…');
+  groupedSummaryUpdateControls();
+  try {
+    const response = await api('/api/grouped-csv-summary', {method: 'POST', body: groupedSummaryForm()});
+    const result = await response.json();
+    if (version !== groupedSummaryRequestVersion) return;
+    groupedSummaryRender(result);
+    groupedSummaryResult = result;
+    groupedSummarySetStatus('分组汇总已生成。');
+  } catch (error) {
+    if (version === groupedSummaryRequestVersion) groupedSummarySetStatus(`分组汇总失败：${error.message || '请检查所选字段及 CSV 数据。'}`, true);
+  } finally {
+    if (version === groupedSummaryRequestVersion) {
+      groupedSummaryBusy = false;
+      groupedSummaryUpdateControls();
+    }
+  }
+};
+
+$('grouped-summary-export').onclick = async () => {
+  if (!groupedSummaryResult || !groupedSummaryFile) return;
+  const version = ++groupedSummaryRequestVersion;
+  groupedSummaryBusy = true;
+  groupedSummarySetStatus('正在准备 CSV 下载…');
+  groupedSummaryUpdateControls();
+  try {
+    const response = await api('/api/grouped-csv-summary/export', {method: 'POST', body: groupedSummaryForm()});
+    const blob = await response.blob();
+    if (version !== groupedSummaryRequestVersion) return;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'CSV分组汇总.csv';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    groupedSummarySetStatus('CSV 汇总文件已下载。');
+  } catch (error) {
+    if (version === groupedSummaryRequestVersion) groupedSummarySetStatus(`CSV 下载失败：${error.message || '请稍后重试。'}`, true);
+  } finally {
+    if (version === groupedSummaryRequestVersion) {
+      groupedSummaryBusy = false;
+      groupedSummaryUpdateControls();
+    }
+  }
+};
+
+groupedSummaryUpdateControls();

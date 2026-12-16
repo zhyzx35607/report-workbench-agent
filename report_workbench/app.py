@@ -32,6 +32,11 @@ from pydantic import BaseModel, Field, ValidationError
 from report_workbench_agent.weekly_brief import build_brief
 from report_workbench_agent.email_digest import DEFAULT_SECTIONS, render_digest
 from report_workbench_agent.budget_variance import calculate_variance, inspect_csv
+from report_workbench_agent.grouped_csv_summary import (
+    inspect_csv as inspect_grouped_csv,
+    render_csv as render_grouped_csv,
+    summarize_csv as summarize_grouped_csv,
+)
 from report_workbench_agent.period_comparison import (
     compare_periods as compare_period_csvs,
     inspect_csv as inspect_period_csv,
@@ -363,6 +368,22 @@ async def read_variance_csv(file: UploadFile):
         raise HTTPException(422, "CSV 必须使用 UTF-8 编码") from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    return filename, content
+
+
+async def read_grouped_csv(file: UploadFile):
+    filename = (file.filename or "").replace("\\", "/").split("/")[-1]
+    if Path(filename).suffix.lower() != ".csv":
+        await file.close()
+        raise HTTPException(400, "请选择 CSV 文件")
+    raw = await file.read(engine.MAX_SOURCE_BYTES + 1)
+    await file.close()
+    if len(raw) > engine.MAX_SOURCE_BYTES:
+        raise HTTPException(400, "CSV 文件不得超过 1 MiB")
+    try:
+        content = raw.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(400, "CSV 必须使用 UTF-8 编码") from exc
     return filename, content
 
 
@@ -1289,6 +1310,64 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             "markdown": render_period_comparison_markdown(result),
             "csv": render_period_comparison_csv(result),
         }
+
+    @app.post("/api/grouped-csv-summary/columns")
+    async def grouped_csv_summary_columns(file: UploadFile | None = File(default=None)):
+        if file is None:
+            raise HTTPException(400, "请上传 CSV 文件")
+        filename, csv_text = await read_grouped_csv(file)
+        try:
+            result = await asyncio.to_thread(inspect_grouped_csv, csv_text)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"filename": filename, **result}
+
+    @app.post("/api/grouped-csv-summary")
+    async def create_grouped_csv_summary(
+        file: UploadFile | None = File(default=None),
+        group_column: str | None = Form(default=None),
+        metric_column: str | None = Form(default=None),
+    ):
+        if file is None:
+            raise HTTPException(400, "请上传 CSV 文件")
+        if not group_column or not group_column.strip() or not metric_column or not metric_column.strip():
+            raise HTTPException(400, "请选择分组列和指标列")
+        filename, csv_text = await read_grouped_csv(file)
+        try:
+            result = await asyncio.to_thread(
+                summarize_grouped_csv, csv_text, group_column, metric_column,
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"filename": filename, **result}
+
+    @app.post("/api/grouped-csv-summary/export")
+    async def export_grouped_csv_summary(
+        file: UploadFile | None = File(default=None),
+        group_column: str | None = Form(default=None),
+        metric_column: str | None = Form(default=None),
+    ):
+        if file is None:
+            raise HTTPException(400, "请上传 CSV 文件")
+        if not group_column or not group_column.strip() or not metric_column or not metric_column.strip():
+            raise HTTPException(400, "请选择分组列和指标列")
+        filename, csv_text = await read_grouped_csv(file)
+        try:
+            result = await asyncio.to_thread(
+                summarize_grouped_csv, csv_text, group_column, metric_column,
+            )
+            rendered = await asyncio.to_thread(render_grouped_csv, result)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        download_name = f"grouped-summary-{quote(Path(filename).stem, safe='')}.csv"
+        return Response(
+            rendered,
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{download_name}"',
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     @app.post("/api/scenario-forecast/preview")
     async def create_scenario_forecast(

@@ -780,3 +780,24 @@
 .period-markdown-preview{max-height:560px;overflow:auto;margin:0;padding:14px;border:1px solid var(--line);border-radius:7px;background:#fbfdfc;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace}
 @media(max-width:900px){.period-fields{grid-template-columns:1fr}}
 @media(max-width:620px){.period-comparison-files{grid-template-columns:1fr}.period-comparison-file-meta{grid-template-columns:1fr;gap:3px}.period-fields fieldset{grid-template-columns:1fr}.period-run-row{align-items:stretch}.period-result-heading{align-items:flex-start;flex-direction:column}}
+
+.grouped-summary-layout{display:grid;grid-template-columns:minmax(245px,.75fr) minmax(0,1.25fr);gap:22px;align-items:start}
+.grouped-summary-controls{display:grid;gap:12px;min-width:0}
+.grouped-summary-upload{padding:12px;border:1px dashed #bdcfc8;border-radius:8px;background:#f8fbf9}
+.grouped-summary-upload input{display:block;width:100%;margin-top:7px;border:0;padding:0;font-size:11px}
+.grouped-summary-fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.grouped-summary-fields label{min-width:0;font-size:10px}
+.grouped-summary-fields select{display:block;width:100%;margin-top:5px;font-size:11px}
+.grouped-summary-actions{display:flex;flex-wrap:wrap;gap:8px}
+.grouped-summary-actions .button{padding:8px 11px;font-size:10px;min-width:0}
+.grouped-summary-status{min-height:1.5em;margin:0;color:var(--muted);font-size:10px;overflow-wrap:anywhere}
+.grouped-summary-status[data-error="true"]{color:#9a4e38}
+.grouped-summary-result{min-width:0}
+.grouped-summary-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0 0 8px}
+.grouped-summary-heading h3{margin:0;font-size:13px;font-weight:600}
+.grouped-summary-heading span{color:var(--muted);font-size:10px;text-align:right}
+.grouped-summary-table-wrap{max-height:360px}
+.grouped-summary-table{width:100%;min-width:490px}
+.grouped-summary-table th:not(:first-child),.grouped-summary-table td:not(:first-child){text-align:right}
+@media(max-width:900px){.grouped-summary-layout{grid-template-columns:1fr}}
+@media(max-width:620px){.grouped-summary-fields{grid-template-columns:1fr}.grouped-summary-actions .button{flex:1}.grouped-summary-heading{align-items:flex-start;flex-direction:column;gap:3px}.grouped-summary-heading span{text-align:left}.grouped-summary-table-wrap{max-height:300px}}
