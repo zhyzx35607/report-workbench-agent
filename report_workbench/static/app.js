@@ -5170,6 +5170,7 @@ function vbUpdateControls() {
   const current = Boolean(vbReport && !vbDirty);
   for (const format of ['md', 'html', 'csv']) $(`vb-export-${format}`).disabled = !current;
   $('vb-export-source-rows').disabled = !current || vbSelectedSegment === null;
+  $('vb-export-selected-group-html').disabled = !current || vbSelectedSegment === null;
   $('vb-save-commentary').disabled = !vbReport || !vbCommentaryDirty;
 }
 function vbMarkDirty(message = '字段或文件已修改，请重新生成简报。') {
@@ -5403,6 +5404,21 @@ async function vbDownloadSourceRows() {
   finally { if (owner === workspace && vbReport?.id === reportId) vbUpdateControls(); }
 }
 $('vb-export-source-rows').onclick = vbDownloadSourceRows;
+async function vbDownloadSelectedGroupHtml() {
+  if (!vbReport?.id || vbDirty || vbSelectedSegment === null) return;
+  const owner = workspace, reportId = vbReport.id, segment = vbSelectedSegment;
+  try {
+    await vbPersistCommentary();
+    if (owner !== workspace || vbReport?.id !== reportId) return;
+    const response = await api(`/api/variance-brief/${encodeURIComponent(reportId)}/export.html?group=${encodeURIComponent(segment)}`);
+    const blob = await response.blob();
+    if (owner !== workspace || vbReport?.id !== reportId) return;
+    const url = URL.createObjectURL(blob), link = document.createElement('a');
+    link.href = url; link.download = `差异简报所选分组-${reportId.slice(0, 8)}.html`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); notice();
+  } catch (error) { notice(error.message); }
+  finally { if (owner === workspace && vbReport?.id === reportId) vbUpdateControls(); }
+}
+$('vb-export-selected-group-html').onclick = vbDownloadSelectedGroupHtml;
 async function vbRestoreReport() {
   const owner = workspace, reportId = localStorage.getItem(`variance-brief-report:${owner}`);
   if (!reportId) return;

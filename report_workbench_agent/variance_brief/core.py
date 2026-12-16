@@ -285,6 +285,123 @@ table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:9px;bord
 </body></html>"""
 
 
+def render_group_html(result: dict[str, Any], group: str) -> str:
+    """Render a standalone HTML report for one selected group."""
+    def escape(value: object) -> str:
+        return html.escape(str(value), quote=True)
+
+    source_rows = result.get("source_rows", {})
+    period_rows = {
+        period: [
+            row for row in source_rows.get(period, [])
+            if row.get("group") == group
+        ]
+        for period in ("baseline", "current")
+    }
+    segment = next(
+        (item for item in result.get("segments", []) if item.get("segment") == group),
+        None,
+    )
+    has_rows = any(period_rows.values())
+    raw_fields = list(dict.fromkeys(
+        field
+        for period in ("baseline", "current")
+        for row in period_rows[period]
+        for field in (row.get("values", {}) if isinstance(row.get("values", {}), dict) else {})
+    ))
+    if not raw_fields:
+        raw_fields = ["分组", "指标值"]
+
+    def detail_table(period: str, label: str) -> str:
+        rows = period_rows[period]
+        headers = "".join(f"<th scope=\"col\">{escape(field)}</th>" for field in raw_fields)
+        body: list[str] = []
+        for row in rows:
+            values = row.get("values", {})
+            if not isinstance(values, dict):
+                values = {}
+            if raw_fields == ["group", "metric"] and not values:
+                cells = (row.get("group", ""), row.get("metric", ""))
+            else:
+                cells = tuple(values.get(field, "") for field in raw_fields)
+            body.append(
+                f"<tr><td>{escape(row.get('row', ''))}</td>"
+                + "".join(f"<td>{escape(value)}</td>" for value in cells)
+                + "</tr>"
+            )
+        if not body:
+            body.append(
+                f"<tr><td colspan=\"{len(raw_fields) + 1}\" class=\"muted\">"
+                "此期间没有该分组的来源行。</td></tr>"
+            )
+        return (
+            f"<section><h2>{escape(label)} · {escape(result[period]['source_name'])}</h2>"
+            f"<div class=\"table-wrap\"><table><thead><tr><th scope=\"col\">CSV 行号</th>{headers}</tr></thead>"
+            f"<tbody>{''.join(body)}</tbody></table></div></section>"
+        )
+
+    styles = """
+body{max-width:1100px;margin:32px auto;padding:0 20px;font:15px/1.55 system-ui,sans-serif;color:#1b302e;background:#f4f8f6}
+header,section{background:white;border:1px solid #dce7e1;border-radius:14px;padding:22px;margin:14px 0}
+h1{margin:0}.muted{color:#657a73;font-size:.9rem}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}.metric{padding:14px;background:#f3f7f5;border-radius:9px}.metric span{display:block;color:#657a73}.metric strong{font-size:1.4rem}
+.table-wrap{overflow-x:auto}table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:9px;border-bottom:1px solid #e4ebe7;overflow-wrap:anywhere}.notice{border-color:#e2b869;background:#fff9e9}.commentary{white-space:pre-wrap}
+@media print{body{margin:0;background:white}header,section{break-inside:avoid;border-color:#bbb}}
+"""
+    escaped_group = escape(group)
+    title = escape(f"KPI 差异简报 · {group}")
+    metadata = f"{escape(result['metric'])} · {escape(result['aggregation'])} · 按 {escape(result['group_by'])} 分组"
+    baseline_total = _display(Decimal(result["baseline"]["total"]))
+    current_total = _display(Decimal(result["current"]["total"]))
+    change = _display(Decimal(result["change"]), signed=True)
+    change_percent = (
+        f"{_display(Decimal(result['change_percent']))}%"
+        if result.get("change_percent") is not None else "基准值为 0，无法计算"
+    )
+    overall_summary = (
+        "<section><h2>简报总体指标</h2><div class=\"metrics\">"
+        f"<div class=\"metric\"><span>基准期间 · {escape(result['baseline']['source_name'])}</span>"
+        f"<strong>{escape(baseline_total)}</strong><span>{escape(result['baseline']['rows'])} 条记录</span></div>"
+        f"<div class=\"metric\"><span>当前期间 · {escape(result['current']['source_name'])}</span>"
+        f"<strong>{escape(current_total)}</strong><span>{escape(result['current']['rows'])} 条记录</span></div>"
+        f"<div class=\"metric\"><span>总变化</span><strong>{escape(change)}</strong>"
+        f"<span>变化率：{escape(change_percent)}</span></div></div></section>"
+    )
+    commentary = result.get("commentary", "")
+    commentary_section = (
+        f"<section><h2>简报说明</h2><p class=\"commentary\">{escape(commentary)}</p></section>"
+        if commentary else ""
+    )
+    if segment is None:
+        summary = (
+            f'<section class="notice" role="status"><h2>没有匹配结果</h2>'
+            f'<p>所选分组 <strong>{escaped_group}</strong> 在基准期间和当前期间均没有匹配数据。</p></section>'
+        )
+    else:
+        baseline_value = segment.get("baseline_value")
+        current_value = segment.get("current_value")
+        baseline_display = _display(Decimal(baseline_value)) if baseline_value is not None else "—"
+        current_display = _display(Decimal(current_value)) if current_value is not None else "—"
+        contribution_display = _display(Decimal(segment["contribution"]), signed=True)
+        summary = (
+            f"<section><h2>所选分组汇总 · {escaped_group}</h2><div class=\"metrics\">"
+            f"<div class=\"metric\"><span>基准期间 · {escape(result['baseline']['source_name'])}</span>"
+            f"<strong>{escape(baseline_display)}</strong><span>{escape(segment['baseline_rows'])} 条来源行</span></div>"
+            f"<div class=\"metric\"><span>当前期间 · {escape(result['current']['source_name'])}</span>"
+            f"<strong>{escape(current_display)}</strong><span>{escape(segment['current_rows'])} 条来源行</span></div>"
+            f"<div class=\"metric\"><span>分组贡献</span><strong>{escape(contribution_display)}</strong></div>"
+            "</div></section>"
+        )
+
+    no_rows_notice = "" if has_rows or segment is None else (
+        f'<section class="notice" role="status"><p>所选分组 <strong>{escaped_group}</strong> 在两期均没有来源明细。</p></section>'
+    )
+    return f"""<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>{title}</title><style>{styles}</style></head><body>
+<header><h1>KPI 差异简报</h1><div class="muted">{metadata}</div><p>筛选分组：<strong>{escaped_group}</strong></p></header>
+{overall_summary}{commentary_section}{summary}{no_rows_notice}{detail_table('baseline', '基准期间明细')}{detail_table('current', '当前期间明细')}
+</body></html>"""
+
+
 def _csv_text(value: object) -> str:
     text = str(value)
     dangerous = text.lstrip().startswith(("=", "+", "-", "@"))

@@ -54,6 +54,7 @@ from report_workbench_agent.period_comparison import (
 )
 from report_workbench_agent.scenario_forecast import build_forecast, inspect_timeseries_csv
 from report_workbench_agent.variance_brief import build_variance_brief, with_commentary
+from report_workbench_agent.variance_brief.core import render_group_html
 from report_workbench_agent.slide_export import export_pptx
 from report_workbench_agent.report_templates import (
     built_in_templates, capture_sections, create_template, export_template,
@@ -1847,7 +1848,8 @@ tbody tr {{ break-inside: avoid; }}
         return {"id": report_id, "commentary": updated.get("commentary", "")}
 
     @app.get("/api/variance-brief/{report_id}/export.{format}")
-    def export_variance_brief(report_id: str, format: str, x_workspace_id: str | None = Header(default=None)):
+    def export_variance_brief(report_id: str, format: str, group: str | None = Query(default=None),
+                              x_workspace_id: str | None = Header(default=None)):
         result = app.state.store.variance_brief(report_id, normalize_workspace(x_workspace_id))
         if result is None:
             raise HTTPException(404, "找不到该工作区的 Variance Brief")
@@ -1857,6 +1859,10 @@ tbody tr {{ break-inside: avoid; }}
         if format not in exports:
             raise HTTPException(404, "只支持 HTML、Markdown 与 CSV 导出")
         media_type, content = exports[format]
+        if format == "html" and group is not None:
+            content = render_group_html(result, group)
+        elif group is not None:
+            raise HTTPException(422, "所选分组参数仅适用于 HTML 导出")
         return Response(content, media_type=media_type,
                         headers={"Content-Disposition": f'attachment; filename="variance-brief-{report_id[:8]}.{format}"',
                                  "X-Content-Type-Options": "nosniff"})
