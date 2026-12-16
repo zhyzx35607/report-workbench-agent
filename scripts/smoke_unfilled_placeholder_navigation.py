@@ -28,6 +28,8 @@ MARKDOWN = f"""# {REPORT_TITLE}
 
 ## {SECTION_TITLE}
 
+测试偏移前缀：😀
+
 本轮服务对象：{PLACEHOLDER}
 
 {ADD_PLACEHOLDER}
@@ -185,33 +187,36 @@ def run_browser(
         page.screenshot(path=str(unfilled_screenshot), full_page=True)
         generated_artifacts.append(unfilled_screenshot.name)
 
-        stage = "点击导航并核对编辑器选择区间及 UTF-16 偏移"
+        stage = "点击每条导航并核对编辑器选择区间及 UTF-16 偏移"
         editor = page.locator("#report-markdown-editor")
-        expected_range = editor.evaluate(
-            "(element, token) => { const start = element.value.indexOf(token); "
-            "return {start, end: start + token.length}; }",
-            PLACEHOLDER,
-        )
-        assert expected_range["start"] >= 0, "验收字段标记未出现在编辑器 Markdown 中"
-        data_start = int(placeholder_button.get_attribute("data-placeholder-start"))
-        data_end = int(placeholder_button.get_attribute("data-placeholder-end"))
-        assert (data_start, data_end) == (expected_range["start"], expected_range["end"]), (
-            f"导航偏移错误：按钮 {(data_start, data_end)}，预期 "
-            f"{(expected_range['start'], expected_range['end'])}"
-        )
-        placeholder_button.click()
-        actual_range = editor.evaluate(
-            "element => ({start: element.selectionStart, end: element.selectionEnd, "
-            "text: element.value.slice(element.selectionStart, element.selectionEnd)})"
-        )
-        assert (actual_range["start"], actual_range["end"]) == (
-            expected_range["start"], expected_range["end"]
-        ), f"点击后编辑器选区不匹配：{actual_range}"
-        assert actual_range["text"] == PLACEHOLDER, f"选区文本错误：{actual_range['text']!r}"
+        navigation_evidence = []
+        for button, token in zip(placeholder_buttons.all(), (PLACEHOLDER, ADD_PLACEHOLDER)):
+            expected_range = editor.evaluate(
+                "(element, token) => { const start = element.value.indexOf(token); "
+                "return {start, end: start + token.length}; }",
+                token,
+            )
+            assert expected_range["start"] >= 0, f"验收占位内容未出现在编辑器 Markdown 中：{token}"
+            data_start = int(button.get_attribute("data-placeholder-start"))
+            data_end = int(button.get_attribute("data-placeholder-end"))
+            assert (data_start, data_end) == (expected_range["start"], expected_range["end"]), (
+                f"导航偏移错误：按钮 {(data_start, data_end)}，预期 "
+                f"{(expected_range['start'], expected_range['end'])}"
+            )
+            button.click()
+            actual_range = editor.evaluate(
+                "element => ({start: element.selectionStart, end: element.selectionEnd, "
+                "text: element.value.slice(element.selectionStart, element.selectionEnd)})"
+            )
+            assert (actual_range["start"], actual_range["end"]) == (
+                expected_range["start"], expected_range["end"]
+            ), f"点击后编辑器选区不匹配：{actual_range}"
+            assert actual_range["text"] == token, f"选区文本错误：{actual_range['text']!r}"
+            navigation_evidence.append(
+                {"占位内容": token, "起点": data_start, "终点": data_end, "选区文本": actual_range["text"]}
+            )
         evidence["导航偏移"] = {
-            "起点": data_start,
-            "终点": data_end,
-            "编辑器实际选区文本": actual_range["text"],
+            "包含非 BMP 字符的双条目导航": navigation_evidence,
         }
 
         stage = "核对未填写项导出警告并继续下载"
@@ -228,8 +233,6 @@ def run_browser(
             f"{unfilled_citation_check.value.text()}"
         )
         expect(page.locator("#citation-check-continue")).to_be_visible()
-        expect(export_warning).to_be_visible()
-        expect(export_warning_count).to_have_text("2")
         with page.expect_download(timeout=30_000) as unfilled_markdown_download:
             with page.expect_response(
                 lambda response: response.request.method == "GET"
@@ -241,6 +244,8 @@ def run_browser(
         unfilled_download_path = output_dir / "含未填写项的报告.md"
         unfilled_markdown_download.value.save_as(unfilled_download_path)
         generated_artifacts.append(unfilled_download_path.name)
+        expect(export_warning).to_be_visible()
+        expect(export_warning_count).to_have_text("2")
         unfilled_exported_markdown = unfilled_download_path.read_text(encoding="utf-8")
         assert PLACEHOLDER in unfilled_exported_markdown, "未填写项警告后仍可导出，且导出保留待填写字段标记"
         assert ADD_PLACEHOLDER in unfilled_exported_markdown, "未填写项警告后仍可导出，且导出保留模板风格占位符"
@@ -261,8 +266,8 @@ def run_browser(
         saved_report_response = context.request.get(
             f"{base_url}/api/jobs/{report_id}", headers={"X-Workspace-Id": workspace}
         )
-        assert saved_report_response.is_success, (
-            f"重新读取报告失败：HTTP {saved_report_response.status_code}"
+        assert saved_report_response.ok, (
+            f"重新读取报告失败：HTTP {saved_report_response.status}"
         )
         saved_report = saved_report_response.json()
         assert saved_report["markdown"] == filled_markdown, "保存后的报告 Markdown 与预期不一致"
@@ -272,8 +277,8 @@ def run_browser(
             f"{base_url}/api/jobs/{report_id}/preview?workspace={workspace}",
             headers={"X-Workspace-Id": workspace},
         )
-        assert preview_response.is_success, f"预览失败：HTTP {preview_response.status_code}"
-        assert REPLACEMENT in preview_response.text, "报告预览没有显示已填写的虚构客户名称"
+        assert preview_response.ok, f"预览失败：HTTP {preview_response.status}"
+        assert REPLACEMENT in preview_response.text(), "报告预览没有显示已填写的虚构客户名称"
 
         with page.expect_response(
             lambda response: response.request.method == "POST"
@@ -315,7 +320,7 @@ def run_browser(
             "数据性质": "虚构资料，仅用于本地浏览器验收",
             "未填写条目数": 2,
             "章节定位": SECTION_TITLE,
-            "导航偏移": {"起点": data_start, "终点": data_end, "编辑器实际选区文本": actual_range["text"]},
+            "导航偏移": evidence["导航偏移"],
             "误报排除": ["行内代码字段标记", "反斜杠转义字段标记", "代码块字段标记"],
             "未填写项导出警告": "显示数量 2；警告后仍成功下载并保留两种占位符",
             "填写后未完成条目数": 0,
@@ -368,10 +373,10 @@ def render_acceptance_record(evidence: dict) -> str:
         "",
         "| 项目 | 预期 | 结果 |",
         "| --- | --- | --- |",
-        f"| 未填写字段识别 | 正文内 1 个 `{{field:client}}` 和 1 个 `[Add ...]`，代码、代码块和转义标记不计入 | {evidence.get('未填写条目数', '未完成')} |",
+        f"| 未填写字段识别 | 正文内 1 个 `{{{{field:client}}}}` 和 1 个 `[Add ...]`，代码、代码块和转义标记不计入 | {evidence.get('未填写条目数', '未完成')} |",
         f"| 误报排除 | 行内代码、转义文本和代码块中的标记不计入 | {json.dumps(evidence.get('误报排除', '未完成'), ensure_ascii=False)} |",
         f"| 章节定位 | 导航条目显示“{SECTION_TITLE}” | {evidence.get('章节定位', '未完成')} |",
-        f"| 精确选区 | 点击后选中完整 `{PLACEHOLDER}`，起止偏移一致 | {json.dumps(evidence.get('导航偏移', '未完成'), ensure_ascii=False)} |",
+        f"| 精确选区 | 点击每个条目后选中完整占位内容，非 BMP 字符前缀下起止偏移一致 | {json.dumps(evidence.get('导航偏移', '未完成'), ensure_ascii=False)} |",
         f"| 未填写项导出 | 显示 2 项警告且仍可下载；下载内容保留占位符 | {evidence.get('未填写项导出警告', '未完成')} |",
         f"| 填写并保存 | 替换为“{REPLACEMENT}”并保存后未完成条目清零 | {evidence.get('填写后未完成条目数', '未完成')} |",
         f"| 保存与重新读取 | 读取回来的 Markdown 与预期完全一致 | {evidence.get('保存与重新读取', '未完成')} |",
