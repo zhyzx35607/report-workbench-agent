@@ -1404,6 +1404,90 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             },
         )
 
+    @app.post("/api/grouped-csv-summary/export.pdf")
+    async def export_grouped_csv_summary_pdf(
+        file: UploadFile | None = File(default=None),
+        group_column: str | None = Form(default=None),
+        metric_column: str | None = Form(default=None),
+    ):
+        if file is None:
+            raise HTTPException(400, "请上传 CSV 文件")
+        if not group_column or not group_column.strip() or not metric_column or not metric_column.strip():
+            raise HTTPException(400, "请选择分组列和指标列")
+        filename, csv_text = await read_grouped_csv(file)
+        try:
+            result = await asyncio.to_thread(
+                summarize_grouped_csv, csv_text, group_column, metric_column,
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+        groups = result.get("groups")
+        totals = result.get("totals")
+        if not groups or not isinstance(totals, dict) or any(
+            key not in totals for key in ("count", "total", "average")
+        ):
+            raise HTTPException(400, "没有可导出的汇总数据")
+
+        def escaped(value: object) -> str:
+            return html.escape(str(value), quote=True)
+
+        table_rows = "".join(
+            "<tr>"
+            f"<td>{escaped(item['group'])}</td>"
+            f"<td class=\"numeric\">{escaped(item['count'])}</td>"
+            f"<td class=\"numeric\">{escaped(item['total'])}</td>"
+            f"<td class=\"numeric\">{escaped(item['average'])}</td>"
+            "</tr>"
+            for item in groups
+        )
+        document = f"""<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>CSV 分组汇总报告</title>
+<style>
+@page {{ size: A4; margin: 18mm 16mm; }}
+body {{ color: #202a35; font-family: sans-serif; font-size: 11pt; }}
+h1 {{ color: #173b57; font-size: 22pt; margin: 0 0 8mm; }}
+.source, .columns {{ color: #536575; margin: 0 0 3mm; }}
+table {{ border-collapse: collapse; margin-top: 8mm; width: 100%; }}
+thead {{ display: table-header-group; }}
+th, td {{ border: 1px solid #cbd5df; padding: 8px 10px; text-align: left; }}
+th {{ background: #eaf1f6; color: #173b57; }}
+tbody tr {{ break-inside: avoid; }}
+.numeric {{ text-align: right; font-variant-numeric: tabular-nums; }}
+.total {{ background: #f1f5f8; font-weight: bold; }}
+</style>
+</head>
+<body>
+<h1>CSV 分组汇总报告</h1>
+<p class="source">来源文件：{escaped(filename)}</p>
+<p class="columns">分组列：{escaped(result['group_column'])}　指标列：{escaped(result['metric_column'])}</p>
+<table>
+<thead><tr><th>{escaped(result['group_column'])}</th><th>记录数</th><th>合计</th><th>平均值</th></tr></thead>
+<tbody>
+{table_rows}
+<tr class="total"><th scope="row">总计</th><td class="numeric">{escaped(totals['count'])}</td><td class="numeric">{escaped(totals['total'])}</td><td class="numeric">{escaped(totals['average'])}</td></tr>
+</tbody>
+</table>
+</body>
+</html>"""
+        pdf = await asyncio.to_thread(export_pdf, document)
+        download_name = f"分组汇总-{Path(filename).stem}.pdf"
+        return Response(
+            pdf,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": (
+                    f"attachment; filename*=UTF-8''{quote(download_name, safe='')}; "
+                    'filename="grouped-summary.pdf"'
+                ),
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, no-store",
+            },
+        )
+
     @app.post("/api/csv-crosstab/columns")
     async def csv_crosstab_columns(file: UploadFile | None = File(default=None)):
         if file is None:
