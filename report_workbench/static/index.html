@@ -14,7 +14,7 @@
   <a class="brand" href="/" aria-label="纸页报告工作台"><span class="mark">▤</span><div>纸页<small>本地报告工作台</small></div></a>
   <button id="new-report" class="button secondary wide">＋ 新建报告</button>
   <nav class="primary-nav" aria-label="工作台导航"><a href="#client-packs">客户简报</a><a href="#report-templates">报告模板</a><a href="#reusable-blocks">常用片段</a><a href="#brand-kits">团队样式</a><a href="#edition-compare">比较报告版本</a></nav>
-  <nav class="workflow-nav" aria-label="分析工作流"><a href="#variance-brief">差异简报</a><a href="#budget-variance">预算与实际</a><a href="#period-comparison">期间 CSV 对比</a><a href="#grouped-csv-summary">CSV 分组汇总</a><a href="#csv-crosstab">CSV 交叉汇总</a><a href="#weekly-brief">每周简报</a><a href="#scenario-forecast">情景预测</a></nav>
+  <nav class="workflow-nav" aria-label="分析工作流"><a href="#variance-brief">差异简报</a><a href="#budget-variance">预算与实际</a><a href="#period-comparison">期间 CSV 对比</a><a href="#grouped-csv-comparison">期间分组汇总对比</a><a href="#grouped-csv-summary">CSV 分组汇总</a><a href="#csv-crosstab">CSV 交叉汇总</a><a href="#weekly-brief">每周简报</a><a href="#scenario-forecast">情景预测</a></nav>
   <div class="history-label">最近报告 <button id="refresh" title="刷新历史" aria-label="刷新历史">↻</button></div>
   <div id="history" class="history"></div>
   <div class="history-label">多模板批次 <button id="refresh-batches" aria-label="刷新批次">↻</button></div>
@@ -131,6 +131,28 @@
     <div id="period-result" class="period-result" hidden>
       <div class="period-result-heading"><h3>Markdown 预览</h3><div class="exports"><button id="period-export-md" class="button secondary" disabled>↓ Markdown</button><button id="period-export-csv" class="button secondary" disabled>↓ CSV</button></div></div>
       <pre id="period-markdown-preview" class="period-markdown-preview" aria-label="期间对比 Markdown 内容"></pre>
+    </div>
+  </section>
+  <section id="grouped-csv-comparison" class="card grouped-csv-comparison">
+    <div class="section-title"><h2>期间分组汇总对比</h2><span class="hint">上传两份 CSV，分别选择分组和数值字段，比较每组汇总变化</span></div>
+    <div class="grouped-csv-comparison-files">
+      <label>基期 CSV<input id="grouped-csv-comparison-previous-file" type="file" accept=".csv,text/csv"></label>
+      <label>对比期 CSV<input id="grouped-csv-comparison-current-file" type="file" accept=".csv,text/csv"></label>
+      <button id="grouped-csv-comparison-load-columns" class="button secondary" type="button" disabled>读取列名</button>
+    </div>
+    <div class="grouped-csv-comparison-file-meta"><span id="grouped-csv-comparison-previous-name">尚未选择基期文件</span><span id="grouped-csv-comparison-current-name">尚未选择对比期文件</span></div>
+    <p id="grouped-csv-comparison-status" class="grouped-csv-comparison-status" role="status" aria-live="polite">选择两份 CSV 后读取列名。</p>
+    <div id="grouped-csv-comparison-mapping" class="grouped-csv-comparison-mapping" hidden>
+      <div class="grouped-csv-comparison-fields">
+        <fieldset><legend>基期字段</legend><label>分组列<select id="grouped-csv-comparison-previous-group"></select></label><label>数值列<select id="grouped-csv-comparison-previous-metric"></select></label></fieldset>
+        <fieldset><legend>对比期字段</legend><label>分组列<select id="grouped-csv-comparison-current-group"></select></label><label>数值列<select id="grouped-csv-comparison-current-metric"></select></label></fieldset>
+      </div>
+      <div class="grouped-csv-comparison-run-row"><label>报告标题（可选）<input id="grouped-csv-comparison-title" type="text" maxlength="120" placeholder="分组 CSV 对比报告"></label><button id="grouped-csv-comparison-run" class="button primary" type="button" disabled>生成分组对比</button></div>
+    </div>
+    <div id="grouped-csv-comparison-result" class="grouped-csv-comparison-result" hidden>
+      <div class="grouped-csv-comparison-result-heading"><div><h3>逐组汇总对比</h3><p>“未记录”表示该组在对应期间没有有效数值记录。</p></div><div class="exports"><button id="grouped-csv-comparison-export" class="button secondary" type="button" disabled>↓ 下载 CSV</button><button id="grouped-csv-comparison-open-report" class="button secondary" type="button" hidden>在编辑区查看 / 编辑报告</button><a id="grouped-csv-comparison-preview-report" class="button secondary" target="_blank" rel="noopener" hidden>打开报告预览</a></div></div>
+      <div class="variance-table-wrap grouped-csv-comparison-table-wrap"><table class="variance-table grouped-csv-comparison-table"><thead><tr><th>分组</th><th>基期合计</th><th>对比期合计</th><th>差值</th><th>方向</th><th>状态</th><th>缺失项</th><th>跳过行（基期 / 对比期）</th></tr></thead><tbody id="grouped-csv-comparison-rows"></tbody></table></div>
+      <p id="grouped-csv-comparison-meta" class="grouped-csv-comparison-status"></p>
     </div>
   </section>
   <section id="grouped-csv-summary" class="card grouped-csv-summary">

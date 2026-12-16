@@ -781,6 +781,30 @@
 @media(max-width:900px){.period-fields{grid-template-columns:1fr}}
 @media(max-width:620px){.period-comparison-files{grid-template-columns:1fr}.period-comparison-file-meta{grid-template-columns:1fr;gap:3px}.period-fields fieldset{grid-template-columns:1fr}.period-run-row{align-items:stretch}.period-result-heading{align-items:flex-start;flex-direction:column}}
 
+.grouped-csv-comparison-files{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:end;gap:12px}
+.grouped-csv-comparison-files label{min-width:0;font-size:11px}
+.grouped-csv-comparison-files input{display:block;width:100%;margin-top:6px;padding:8px;border:1px solid var(--line);border-radius:6px;background:#fff;font:inherit;font-size:10px}
+.grouped-csv-comparison-file-meta{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:9px 0 0;color:var(--muted);font-size:10px;overflow-wrap:anywhere}
+.grouped-csv-comparison-status{min-height:1.5em;margin:8px 0 10px;color:var(--muted);font-size:11px}
+.grouped-csv-comparison-status[data-error="true"]{color:#9a4e38}
+.grouped-csv-comparison-fields{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.grouped-csv-comparison-fields fieldset{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0;padding:12px;border:1px solid var(--line);border-radius:8px;min-width:0}
+.grouped-csv-comparison-fields legend{padding:0 5px;color:var(--teal);font-size:11px}
+.grouped-csv-comparison-fields label{min-width:0;font-size:10px}
+.grouped-csv-comparison-fields select{display:block;width:100%;margin-top:5px;font-size:11px}
+.grouped-csv-comparison-run-row{display:flex;align-items:end;gap:12px;margin-top:12px}
+.grouped-csv-comparison-run-row label{width:min(360px,60%);font-size:10px}
+.grouped-csv-comparison-run-row input{display:block;width:100%;margin-top:5px;padding:8px;border:1px solid var(--line);border-radius:6px;background:#fff;font:inherit;font-size:11px}
+.grouped-csv-comparison-result{margin-top:20px;padding-top:16px;border-top:1px solid var(--line)}
+.grouped-csv-comparison-result-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:8px}
+.grouped-csv-comparison-result-heading h3{margin:0;font-size:13px;font-weight:600}
+.grouped-csv-comparison-result-heading p{margin:4px 0 0;color:var(--muted);font-size:10px}
+.grouped-csv-comparison-result-heading .exports{display:flex;flex-wrap:wrap;gap:7px}
+.grouped-csv-comparison-result-heading .button{padding:7px 10px;font-size:10px}
+.grouped-csv-comparison-table{min-width:980px}
+@media(max-width:900px){.grouped-csv-comparison-fields{grid-template-columns:1fr}}
+@media(max-width:620px){.grouped-csv-comparison-files{grid-template-columns:1fr}.grouped-csv-comparison-file-meta{grid-template-columns:1fr;gap:3px}.grouped-csv-comparison-fields fieldset{grid-template-columns:1fr}.grouped-csv-comparison-run-row{align-items:stretch;flex-direction:column}.grouped-csv-comparison-run-row label{width:100%}.grouped-csv-comparison-result-heading{flex-direction:column}}
+
 .grouped-summary-layout{display:grid;grid-template-columns:minmax(245px,.75fr) minmax(0,1.25fr);gap:22px;align-items:start}
 .grouped-summary-controls{display:grid;gap:12px;min-width:0}
 .grouped-summary-upload{padding:12px;border:1px dashed #bdcfc8;border-radius:8px;background:#f8fbf9}
