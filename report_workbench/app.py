@@ -1861,6 +1861,61 @@ tbody tr {{ break-inside: avoid; }}
                         headers={"Content-Disposition": f'attachment; filename="variance-brief-{report_id[:8]}.{format}"',
                                  "X-Content-Type-Options": "nosniff"})
 
+    @app.get("/api/variance-brief/{report_id}/source-rows.csv")
+    def export_variance_brief_source_rows(
+        report_id: str,
+        group: str = Query(...),
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        result = app.state.store.variance_brief(report_id, normalize_workspace(x_workspace_id))
+        if result is None:
+            raise HTTPException(404, "找不到该工作区的 Variance Brief")
+
+        source_rows = result.get("source_rows", {})
+        periods = (("baseline", "基准期间"), ("current", "当前期间"))
+        raw_fields = list(dict.fromkeys(
+            field
+            for period, _ in periods
+            for row in source_rows.get(period, [])
+            for field in row.get("values", {})
+        ))
+        headers = ["期间", "CSV 行", "分组", "指标原值"]
+        used_headers = set(headers)
+        raw_headers = []
+        for field in raw_fields:
+            label = field
+            if label in used_headers:
+                label = f"{field}（原始）"
+                suffix = 2
+                while label in used_headers:
+                    label = f"{field}（原始 {suffix}）"
+                    suffix += 1
+            raw_headers.append(label)
+            used_headers.add(label)
+        stream = io.StringIO(newline="")
+        writer = csv.writer(stream)
+        writer.writerow([*headers, *raw_headers])
+        for period, period_label in periods:
+            for row in source_rows.get(period, []):
+                if row.get("group") != group:
+                    continue
+                values = row.get("values", {})
+                writer.writerow([
+                    period_label,
+                    row.get("row", ""),
+                    row.get("group", ""),
+                    row.get("metric", ""),
+                    *(values.get(field, "") for field in raw_fields),
+                ])
+        return Response(
+            stream.getvalue(),
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="variance-brief-{report_id[:8]}-source-rows.csv"',
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
     @app.get("/api/variance-brief/{report_id}")
     def get_variance_brief(report_id: str, x_workspace_id: str | None = Header(default=None)):
         result = app.state.store.variance_brief(report_id, normalize_workspace(x_workspace_id))
