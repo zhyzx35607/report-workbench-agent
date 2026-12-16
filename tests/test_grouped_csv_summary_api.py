@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import io
 from io import BytesIO
+from urllib.parse import quote
 
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
@@ -48,6 +49,11 @@ def test_grouped_csv_summary_columns_aggregation_and_csv_export(tmp_path):
         result = summary.json()
         assert result["row_count"] == 4
         assert result["skipped_rows"] == 1
+        assert result["totals"] == {
+            "count": 3,
+            "total": "35",
+            "average": "11.66666666666666666666666667",
+        }
         groups = {row["group"]: row for row in result["groups"]}
         assert groups == {
             "华东": {"group": "华东", "count": 2, "total": "30", "average": "15"},
@@ -117,3 +123,56 @@ def test_grouped_csv_summary_rejects_missing_column_and_no_numeric_rows_in_chine
             files=_csv_file(no_numeric_values),
         )
         _assert_chinese_error(no_numeric_rows)
+
+
+def test_grouped_csv_summary_pdf_export_renders_chinese_totals_and_attachment(tmp_path, monkeypatch):
+    pdf_documents = []
+    monkeypatch.setattr(
+        "report_workbench.app.export_pdf",
+        lambda document: pdf_documents.append(document) or b"%PDF-test",
+    )
+    with TestClient(create_app(tmp_path)) as client:
+        response = client.post(
+            "/api/grouped-csv-summary/export.pdf",
+            data={"group_column": "区域", "metric_column": "销售额"},
+            files=_csv_file(),
+        )
+
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"] == "application/pdf"
+    content_disposition = response.headers["content-disposition"]
+    assert f"filename*=UTF-8''{quote('分组汇总-sales.pdf', safe='')}" in content_disposition
+    assert 'filename="grouped-summary.pdf"' in content_disposition
+    assert response.content == b"%PDF-test"
+    assert len(pdf_documents) == 1
+    for expected in (
+        "CSV 分组汇总报告",
+        "华东",
+        "华南",
+        "30",
+        "5",
+        "总计",
+        "35",
+        "11.66666666666666666666666667",
+    ):
+        assert expected in pdf_documents[0]
+
+
+def test_grouped_csv_summary_pdf_export_rejects_invalid_and_non_numeric_data(tmp_path):
+    no_numeric_values = "区域,销售额\n华东,无效\n华南,\n".encode("utf-8")
+    with TestClient(create_app(tmp_path)) as client:
+        invalid_column = client.post(
+            "/api/grouped-csv-summary/export.pdf",
+            data={"group_column": "不存在的列", "metric_column": "销售额"},
+            files=_csv_file(),
+        )
+        _assert_chinese_error(invalid_column)
+        assert "不存在的列" in invalid_column.json()["detail"]
+
+        no_numeric_rows = client.post(
+            "/api/grouped-csv-summary/export.pdf",
+            data={"group_column": "区域", "metric_column": "销售额"},
+            files=_csv_file(no_numeric_values),
+        )
+        _assert_chinese_error(no_numeric_rows)
+        assert "数值" in no_numeric_rows.json()["detail"]

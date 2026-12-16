@@ -132,10 +132,22 @@ def summarize_csv(
             "average": _decimal_text(average),
         })
 
+    overall_values = [value for values in grouped_values.values() for value in values]
+    overall_count = len(overall_values)
+    overall_total = _exact_sum(overall_values)
+    with localcontext() as context:
+        context.prec = 28
+        overall_average = overall_total / Decimal(overall_count)
+
     return {
         "group_column": group_column,
         "metric_column": metric_column,
         "groups": groups,
+        "totals": {
+            "count": overall_count,
+            "total": _decimal_text(overall_total),
+            "average": _decimal_text(overall_average),
+        },
         "row_count": len(rows),
         "skipped_rows": skipped_rows,
     }
