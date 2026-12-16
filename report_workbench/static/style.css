@@ -656,6 +656,20 @@
 .report-source-index-content-link{margin-inline-start:8px}
 @media(max-width:560px){.report-source-index{padding:12px}.report-source-index-heading{align-items:flex-start}.report-source-index-heading .button{width:100%}}
 
+.unfilled-export-warning{margin:-11px 0 16px;padding:9px 12px;border:1px solid #ecd9b5;border-radius:7px;background:#fff8ed;color:#765b31;font-size:11px}
+.unfilled-export-warning strong{font-weight:700}
+.unfilled-placeholders{margin:14px 0 12px;padding:14px 16px;border:1px solid #dce6e5;border-radius:9px;background:#fbfdfc}
+.unfilled-placeholder-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.unfilled-placeholder-heading h3{margin:0;font-size:13px;font-weight:600}
+.unfilled-placeholder-heading p{margin:3px 0 0;color:var(--muted);font-size:10px}
+.unfilled-placeholder-heading .unfilled-placeholder-summary{margin:0;padding:4px 8px;border-radius:999px;background:#f6eee0;color:#80653b;font-size:10px;font-weight:600;white-space:nowrap}
+.unfilled-placeholder-list{margin:8px 0 0;padding:0;list-style:none}
+.unfilled-placeholder-list li{border-top:1px solid #edf1ef}
+.unfilled-placeholder-list button{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:8px 2px;color:var(--teal);font-size:11px;text-align:left;overflow-wrap:anywhere}
+.unfilled-placeholder-list button small{flex:0 0 auto;color:var(--muted);font-size:10px}
+.unfilled-placeholder-list button:hover{text-decoration:underline;text-underline-offset:3px}
+@media(max-width:560px){.unfilled-placeholders{padding:12px}.unfilled-placeholder-heading{align-items:flex-start}.unfilled-placeholder-heading .unfilled-placeholder-summary{white-space:normal}.unfilled-placeholder-list button{align-items:flex-start;flex-direction:column;gap:3px}}
+
 .report-table-workbook{margin:14px 0 18px;padding:16px;border:1px solid var(--line);border-radius:9px;background:#fbfdfc}
 .report-table-workbook-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
 .report-table-workbook-heading h3{margin:0;font-size:13px;font-weight:600}

@@ -541,6 +541,85 @@ function reportSourceCitationIndices(markdown, sourceCount) {
   }
   return indices;
 }
+function reportUnfilledPlaceholders(markdown) {
+  const codeRanges = reportMarkdownCodeRanges(markdown);
+  const headings = [];
+  let offset = 0, rangeIndex = 0;
+  for (const line of markdown.split(/(?<=\n)/)) {
+    const content = line.replace(/\r?\n$/, '');
+    const headingMatch = content.match(/^ {0,3}#{1,6}[ \t]+(.+?)\s*#*\s*$/);
+    while (rangeIndex < codeRanges.length && codeRanges[rangeIndex][1] <= offset) rangeIndex++;
+    const headingIsCode = rangeIndex < codeRanges.length &&
+      codeRanges[rangeIndex][0] <= offset && offset < codeRanges[rangeIndex][1];
+    if (headingMatch && !headingIsCode) {
+      const title = headingMatch[1]
+        .replace(/\\([\\`*_{}\[\]<>#|])/g, '$1')
+        .replace(/([*_`~])([^*_`~]+)\1/g, '$2')
+        .trim();
+      if (title) headings.push({start: offset, title});
+    }
+    offset += line.length;
+  }
+
+  const placeholders = [];
+  const pattern = /\{\{field:[a-z][a-z0-9_]{0,39}\}\}|\[(?:Add|Describe|State|Summarize)\s+[^\]\r\n]*\]/gi;
+  let headingIndex = 0, sectionTitle = '报告正文';
+  let codeRangeIndex = 0;
+  for (const match of markdown.matchAll(pattern)) {
+    while (headingIndex < headings.length && headings[headingIndex].start <= match.index) {
+      sectionTitle = headings[headingIndex].title;
+      headingIndex++;
+    }
+    while (codeRangeIndex < codeRanges.length && codeRanges[codeRangeIndex][1] <= match.index) codeRangeIndex++;
+    if (codeRangeIndex < codeRanges.length && codeRanges[codeRangeIndex][0] <= match.index && match.index < codeRanges[codeRangeIndex][1]) continue;
+    if (isReportMarkdownPositionEscaped(markdown, match.index)) continue;
+    placeholders.push({text: match[0], start: match.index, end: match.index + match[0].length, sectionTitle});
+  }
+  return placeholders;
+}
+function renderUnfilledPlaceholderNavigator(markdown = $('report-markdown-editor').value || '') {
+  const panel = $('unfilled-placeholders');
+  const list = $('unfilled-placeholder-list');
+  const summary = $('unfilled-placeholder-summary');
+  if (!panel || !list || !summary) return;
+  list.replaceChildren();
+  const placeholders = reportUnfilledPlaceholders(markdown);
+  const isCompletedReport = activeJob?.id === activeId && activeJob.status === 'completed';
+  panel.hidden = !isCompletedReport || placeholders.length === 0;
+  summary.textContent = placeholders.length ? `${placeholders.length} 个未填写项` : '';
+  if (!isCompletedReport) return;
+
+  for (const placeholder of placeholders) {
+    const item = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.placeholderStart = String(placeholder.start);
+    button.dataset.placeholderEnd = String(placeholder.end);
+    button.append(textNode('span', placeholder.text), textNode('small', placeholder.sectionTitle));
+    button.addEventListener('click', () => {
+      const editor = $('report-markdown-editor');
+      editor.focus();
+      editor.setSelectionRange(placeholder.start, placeholder.end);
+    });
+    item.append(button);
+    list.append(item);
+  }
+}
+function clearUnfilledExportWarning() {
+  const warning = $('unfilled-export-warning');
+  const count = $('unfilled-export-warning-count');
+  if (!warning || !count) return;
+  warning.hidden = true;
+  count.textContent = '0';
+}
+function updateUnfilledExportWarning(markdown) {
+  const warning = $('unfilled-export-warning');
+  const count = $('unfilled-export-warning-count');
+  if (!warning || !count) return;
+  const placeholderCount = reportUnfilledPlaceholders(markdown).length;
+  count.textContent = String(placeholderCount);
+  warning.hidden = placeholderCount === 0;
+}
 function renderReportSourceCitationList(markdown = $('report-markdown-editor').value || '') {
   const list = $('report-cited-source-list');
   const status = $('report-source-citation-status');
@@ -2444,6 +2523,7 @@ function renderJob(job) {
   }
   activeJob=job;
   const running=["queued","running"].includes(job.status), done=job.status==="completed";
+  if (newReport || !done) clearUnfilledExportWarning();
   if (done && reusableBlocksWorkspace !== workspace) refreshReusableBlocks();
   if (!reportBrandDirty && !reportBrandSelectionDirty) showReportBrandKit(job.brand_kit || null);
   $('report-brand-kit-apply').disabled = !done || !$('report-brand-kit-select').value;
@@ -2471,6 +2551,7 @@ function renderJob(job) {
     reportChartBlockEditor.setBlocks(reportChartBlocks);
   }
   renderReportSourceCitationTools();
+  renderUnfilledPlaceholderNavigator();
   refreshReportChecklistSections();
   renderReportChecklists();
   if (done) {
@@ -3607,6 +3688,10 @@ async function download(format, extension = format) {
   try {
     const response=await api(`/api/jobs/${id}/export/${format}${includeTocQuery('?')}${reviewCommentsQuery('&')}`), blob=await response.blob();
     if(workspace!==requestedWorkspace)return;
+    if (format === 'md' && activeId === id) {
+      try { updateUnfilledExportWarning(await blob.text()); }
+      catch (error) { /* The export remains available if its warning cannot be updated. */ }
+    }
     const url=URL.createObjectURL(blob), link=document.createElement("a");link.href=url;link.download=`报告-${id.slice(0,8)}.${extension}`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }catch(e){if(workspace===requestedWorkspace)notice(e.message);}
 }
@@ -5965,6 +6050,7 @@ $('template-report-title').oninput = () => { if (selectedReportTemplate) $('temp
 $('report-markdown-editor').oninput = () => {
   refreshReportChecklistSections();
   refreshReportEditorDirty();
+  renderUnfilledPlaceholderNavigator();
   refreshReviewCommentAnchors();
   scheduleChapterReorderRefresh();
 };

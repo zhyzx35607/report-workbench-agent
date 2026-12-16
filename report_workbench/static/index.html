@@ -248,6 +248,7 @@
   <section id="batch-panel" class="card" hidden><div class="section-title"><h2>批次进度 <span id="batch-status"></span></h2><button id="export-batch" class="button secondary" disabled>下载完成报告 ZIP</button></div><h3 id="batch-title"></h3><div id="batch-jobs" class="batch-jobs"></div></section>
   <section class="card result">
     <div class="section-title"><h2><span>02</span> 报告与证据</h2><div class="exports"><button id="save-report-template" disabled>保存为模板</button><button id="compare-active-edition" disabled>比较版本</button><button id="export-md" disabled>↓ Markdown</button><button id="export-html" disabled>↓ HTML</button><button id="export-offline-html" title="单个 HTML 文件，无需登录即可离线阅读。来源链接需联网访问。" aria-describedby="offline-html-hint" disabled>下载离线 HTML</button><button id="export-pdf" disabled>↓ PDF</button><button id="export-pptx" title="选择章节与图表，整理成可编辑演示文稿" disabled>制作演示文稿</button><button id="print" disabled>打印预览</button><button id="retry" hidden>重试报告</button></div></div>
+    <p id="unfilled-export-warning" class="unfilled-export-warning" role="status" aria-live="polite" hidden>导出报告仍包含 <strong id="unfilled-export-warning-count">0</strong> 个未填写项。</p>
     <p id="offline-html-hint" class="offline-html-hint" hidden>离线 HTML 为单个文件，无需登录即可阅读。来源链接需联网访问。</p>
     <label id="export-toc-wrap" class="export-review-comments" hidden><input id="include-toc" type="checkbox" checked> 显示章节目录 <span>应用于预览和支持目录的导出/打印版；章节调整保存后生效。</span></label>
     <label id="export-review-comments-wrap" class="export-review-comments" hidden><input id="export-review-comments" type="checkbox"> 在导出和打印版中附加审阅意见</label>
@@ -462,6 +463,10 @@
     </dialog>
     <details id="claim-panel" hidden><summary>模型数值核验 <span id="claim-count"></span></summary><ul id="claim-list"></ul></details>
     <div class="chart-toolbar" id="chart-toolbar" hidden><label>图表主题<select id="chart-theme"><option value="light">浅色</option><option value="dark">深色</option></select></label><button id="load-charts" class="button secondary">列出可导出的 SVG</button><label>独立图表<select id="chart-choice" disabled><option value="">选择图表</option></select></label><button id="export-svg" class="button secondary" disabled>下载 SVG</button></div>
+    <section id="unfilled-placeholders" class="unfilled-placeholders" hidden aria-labelledby="unfilled-placeholder-title">
+      <div class="unfilled-placeholder-heading"><div><h3 id="unfilled-placeholder-title">未填写项</h3><p>点击条目可定位到报告 Markdown 中对应的占位符。</p></div><p id="unfilled-placeholder-summary" class="unfilled-placeholder-summary" role="status" aria-live="polite"></p></div>
+      <ul id="unfilled-placeholder-list" class="unfilled-placeholder-list"></ul>
+    </section>
     <iframe id="preview" title="报告预览" sandbox="" hidden></iframe>
     <div id="failure" role="status" hidden></div>
   </section>

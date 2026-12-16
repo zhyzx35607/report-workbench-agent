@@ -94,9 +94,16 @@ def save_markdown(page, report_id: str, markdown: str, version_name: str) -> Non
     expect(page.locator("#report-editor-status")).to_have_text("报告已保存。")
 
 
-def run_browser(base_url: str, browser_path: str | None, output_dir: Path, evidence: dict) -> dict:
+def run_browser(
+    base_url: str,
+    browser_path: str | None,
+    output_dir: Path,
+    evidence: dict,
+    generated_artifacts: list[str],
+) -> dict:
     workspace = str(uuid4())
     page_errors: list[str] = []
+    console_errors: list[str] = []
     api_errors: list[str] = []
     browser = context = page = None
     stage = "打开报告工作台"
@@ -104,6 +111,7 @@ def run_browser(base_url: str, browser_path: str | None, output_dir: Path, evide
     playwright = controller.start()
     try:
         browser = launch_browser(playwright, browser_path)
+        evidence["浏览器"] = browser.version
         context = browser.new_context(
             viewport={"width": 1440, "height": 1050},
             accept_downloads=True,
@@ -115,6 +123,10 @@ def run_browser(base_url: str, browser_path: str | None, output_dir: Path, evide
         page = context.new_page()
         page.set_default_timeout(30_000)
         page.on("pageerror", lambda error: page_errors.append(str(error)))
+        page.on(
+            "console",
+            lambda message: console_errors.append(message.text) if message.type == "error" else None,
+        )
         page.on(
             "response",
             lambda response: api_errors.append(f"HTTP {response.status} {response.url}")
@@ -162,7 +174,16 @@ def run_browser(base_url: str, browser_path: str | None, output_dir: Path, evide
         placeholder_button = placeholder_buttons.nth(0)
         expect(placeholder_button).to_contain_text(SECTION_TITLE)
         expect(placeholder_buttons.nth(1)).to_contain_text("Add the next action")
-        page.screenshot(path=str(output_dir / "未填写占位符导航.png"), full_page=True)
+        evidence.update(
+            {
+                "未填写条目数": 2,
+                "章节定位": SECTION_TITLE,
+                "误报排除": ["行内代码字段标记", "反斜杠转义字段标记", "代码块字段标记"],
+            }
+        )
+        unfilled_screenshot = output_dir / "未填写占位符导航.png"
+        page.screenshot(path=str(unfilled_screenshot), full_page=True)
+        generated_artifacts.append(unfilled_screenshot.name)
 
         stage = "点击导航并核对编辑器选择区间及 UTF-16 偏移"
         editor = page.locator("#report-markdown-editor")
@@ -187,10 +208,28 @@ def run_browser(base_url: str, browser_path: str | None, output_dir: Path, evide
             expected_range["start"], expected_range["end"]
         ), f"点击后编辑器选区不匹配：{actual_range}"
         assert actual_range["text"] == PLACEHOLDER, f"选区文本错误：{actual_range['text']!r}"
+        evidence["导航偏移"] = {
+            "起点": data_start,
+            "终点": data_end,
+            "编辑器实际选区文本": actual_range["text"],
+        }
 
         stage = "核对未填写项导出警告并继续下载"
         export_warning = page.locator("#unfilled-export-warning")
         export_warning_count = page.locator("#unfilled-export-warning-count")
+        with page.expect_response(
+            lambda response: response.request.method == "POST"
+            and response.url.endswith(f"/api/jobs/{report_id}/citation-check"),
+            timeout=30_000,
+        ) as unfilled_citation_check:
+            page.locator("#export-md").click()
+        assert unfilled_citation_check.value.ok, (
+            f"导出前引用检查失败：HTTP {unfilled_citation_check.value.status} "
+            f"{unfilled_citation_check.value.text()}"
+        )
+        expect(page.locator("#citation-check-continue")).to_be_visible()
+        expect(export_warning).to_be_visible()
+        expect(export_warning_count).to_have_text("2")
         with page.expect_download(timeout=30_000) as unfilled_markdown_download:
             with page.expect_response(
                 lambda response: response.request.method == "GET"
@@ -198,14 +237,14 @@ def run_browser(base_url: str, browser_path: str | None, output_dir: Path, evide
                 and response.ok,
                 timeout=30_000,
             ):
-                page.locator("#export-md").click()
-            expect(export_warning).to_be_visible()
-            expect(export_warning_count).to_have_text("2")
+                page.locator("#citation-check-continue").click()
         unfilled_download_path = output_dir / "含未填写项的报告.md"
         unfilled_markdown_download.value.save_as(unfilled_download_path)
+        generated_artifacts.append(unfilled_download_path.name)
         unfilled_exported_markdown = unfilled_download_path.read_text(encoding="utf-8")
         assert PLACEHOLDER in unfilled_exported_markdown, "未填写项警告后仍可导出，且导出保留待填写字段标记"
         assert ADD_PLACEHOLDER in unfilled_exported_markdown, "未填写项警告后仍可导出，且导出保留模板风格占位符"
+        evidence["未填写项导出警告"] = "显示数量 2；警告后仍成功下载并保留两种占位符"
 
         stage = "填写两种占位符并保存"
         filled_markdown = MARKDOWN.replace(PLACEHOLDER, REPLACEMENT, 1).replace(
@@ -213,7 +252,10 @@ def run_browser(base_url: str, browser_path: str | None, output_dir: Path, evide
         )
         save_markdown(page, report_id, filled_markdown, "已填写字段验证版")
         expect(placeholder_buttons).to_have_count(0)
-        page.screenshot(path=str(output_dir / "已填写后无未完成字段.png"), full_page=True)
+        evidence["填写后未完成条目数"] = 0
+        filled_screenshot = output_dir / "已填写后无未完成字段.png"
+        page.screenshot(path=str(filled_screenshot), full_page=True)
+        generated_artifacts.append(filled_screenshot.name)
 
         stage = "确认保存内容、预览及 Markdown 导出同步保留字段值"
         saved_report_response = context.request.get(
@@ -224,6 +266,7 @@ def run_browser(base_url: str, browser_path: str | None, output_dir: Path, evide
         )
         saved_report = saved_report_response.json()
         assert saved_report["markdown"] == filled_markdown, "保存后的报告 Markdown 与预期不一致"
+        evidence["保存与重新读取"] = "Markdown 完全一致"
 
         preview_response = context.request.get(
             f"{base_url}/api/jobs/{report_id}/preview?workspace={workspace}",
@@ -232,6 +275,17 @@ def run_browser(base_url: str, browser_path: str | None, output_dir: Path, evide
         assert preview_response.is_success, f"预览失败：HTTP {preview_response.status_code}"
         assert REPLACEMENT in preview_response.text, "报告预览没有显示已填写的虚构客户名称"
 
+        with page.expect_response(
+            lambda response: response.request.method == "POST"
+            and response.url.endswith(f"/api/jobs/{report_id}/citation-check"),
+            timeout=30_000,
+        ) as filled_citation_check:
+            page.locator("#export-md").click()
+        assert filled_citation_check.value.ok, (
+            f"导出前引用检查失败：HTTP {filled_citation_check.value.status} "
+            f"{filled_citation_check.value.text()}"
+        )
+        expect(page.locator("#citation-check-continue")).to_be_visible()
         with page.expect_download(timeout=30_000) as markdown_download:
             with page.expect_response(
                 lambda response: response.request.method == "GET"
@@ -239,14 +293,19 @@ def run_browser(base_url: str, browser_path: str | None, output_dir: Path, evide
                 and response.ok,
                 timeout=30_000,
             ):
-                page.locator("#export-md").click()
+                page.locator("#citation-check-continue").click()
         download_path = output_dir / "已填写报告.md"
         markdown_download.value.save_as(download_path)
+        generated_artifacts.append(download_path.name)
         exported_markdown = download_path.read_text(encoding="utf-8")
         assert REPLACEMENT in exported_markdown, "Markdown 导出没有保留已填写的虚构客户名称"
         assert PLACEHOLDER not in exported_markdown, "Markdown 导出仍含待填写的目标字段标记"
         assert ADD_PLACEHOLDER not in exported_markdown, "Markdown 导出仍含待填写的模板风格占位符"
+        evidence["预览及 Markdown 导出"] = (
+            "预览和导出包含填写值，Markdown 导出不含两种目标占位符"
+        )
         assert not page_errors, page_errors
+        assert not console_errors, console_errors
         assert not api_errors, api_errors
 
         result = {
@@ -261,8 +320,9 @@ def run_browser(base_url: str, browser_path: str | None, output_dir: Path, evide
             "未填写项导出警告": "显示数量 2；警告后仍成功下载并保留两种占位符",
             "填写后未完成条目数": 0,
             "保存与重新读取": "Markdown 完全一致",
-            "预览及 Markdown 导出": "均保留已填写的虚构字段值",
+            "预览及 Markdown 导出": "预览和导出包含填写值，Markdown 导出不含两种目标占位符",
             "页面异常": page_errors,
+            "控制台错误": console_errors,
             "接口错误": api_errors,
         }
         evidence.update(result)
@@ -273,12 +333,15 @@ def run_browser(base_url: str, browser_path: str | None, output_dir: Path, evide
                 "失败阶段": stage,
                 "失败原因": f"{type(error).__name__}: {error}",
                 "页面异常": page_errors,
+                "控制台错误": console_errors,
                 "接口错误": api_errors,
             }
         )
         if page is not None:
             try:
-                page.screenshot(path=str(output_dir / "失败页面.png"), full_page=True, timeout=5_000)
+                failure_screenshot = output_dir / "失败页面.png"
+                page.screenshot(path=str(failure_screenshot), full_page=True, timeout=5_000)
+                generated_artifacts.append(failure_screenshot.name)
             except Exception as screenshot_error:
                 evidence["失败截图错误"] = str(screenshot_error)
         raise
@@ -299,26 +362,44 @@ def render_acceptance_record(evidence: dict) -> str:
         f"- **报告：** {REPORT_TITLE}",
         "- **数据：** 全部为脚本临时生成的虚构资料；应用数据目录位于系统临时目录。",
         "- **执行方式：** 启动本地 FastAPI 服务，并通过 Playwright 驱动 Chromium 完成真实页面交互。",
+        f"- **浏览器：** {evidence.get('浏览器', '未完成')}",
         "",
         "## 验收项",
         "",
         "| 项目 | 预期 | 结果 |",
         "| --- | --- | --- |",
         f"| 未填写字段识别 | 正文内 1 个 `{{field:client}}` 和 1 个 `[Add ...]`，代码、代码块和转义标记不计入 | {evidence.get('未填写条目数', '未完成')} |",
+        f"| 误报排除 | 行内代码、转义文本和代码块中的标记不计入 | {json.dumps(evidence.get('误报排除', '未完成'), ensure_ascii=False)} |",
         f"| 章节定位 | 导航条目显示“{SECTION_TITLE}” | {evidence.get('章节定位', '未完成')} |",
         f"| 精确选区 | 点击后选中完整 `{PLACEHOLDER}`，起止偏移一致 | {json.dumps(evidence.get('导航偏移', '未完成'), ensure_ascii=False)} |",
         f"| 未填写项导出 | 显示 2 项警告且仍可下载；下载内容保留占位符 | {evidence.get('未填写项导出警告', '未完成')} |",
         f"| 填写并保存 | 替换为“{REPLACEMENT}”并保存后未完成条目清零 | {evidence.get('填写后未完成条目数', '未完成')} |",
-        f"| 结果一致性 | 已保存内容、预览和 Markdown 导出均含新值 | {evidence.get('预览及 Markdown 导出', '未完成')} |",
+        f"| 保存与重新读取 | 读取回来的 Markdown 与预期完全一致 | {evidence.get('保存与重新读取', '未完成')} |",
+        f"| 预览及 Markdown 导出 | 预览显示填写值，Markdown 导出显示填写值且不含两种目标占位符 | {evidence.get('预览及 Markdown 导出', '未完成')} |",
+        f"| 浏览器控制台 | 页面流程不产生 `console.error` | {json.dumps(evidence.get('控制台错误', '未完成'), ensure_ascii=False)} |",
+        "",
+        "## 页面、控制台与接口错误记录",
+        "",
+        "```json",
+        json.dumps(
+            {
+                "页面异常": evidence.get("页面异常", "未完成"),
+                "控制台错误": evidence.get("控制台错误", "未完成"),
+                "接口错误": evidence.get("接口错误", "未完成"),
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        "```",
         "",
         "## 证据",
         "",
-        "- `未填写占位符导航.png`：首次显示待填写字段时的页面截图。",
-        "- `已填写后无未完成字段.png`：完成填写并保存后的页面截图。",
-        "- `已填写报告.md`：浏览器下载的 Markdown 导出。",
-        "- `验证结果.json`：完整结构化验收结果。",
-        "- `应用日志.txt`：临时本地服务日志。",
     ]
+    generated_artifacts = evidence.get("生成产物", [])
+    if generated_artifacts:
+        lines.extend(f"- `{artifact}`" for artifact in generated_artifacts)
+    else:
+        lines.append("- 本次运行未生成截图、下载文件或应用日志。")
     if evidence.get("失败原因"):
         lines.extend(["", "## 失败详情", "", f"- 阶段：{evidence.get('失败阶段', '启动或初始化')}",
                       f"- 原因：{evidence['失败原因']}"])
@@ -348,62 +429,86 @@ def main() -> int:
         "报告": REPORT_TITLE,
         "数据性质": "虚构资料，仅用于本地浏览器验收",
     }
+    generated_artifacts: list[str] = []
     result_code = 1
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        port = listener.getsockname()[1]
-    base_url = f"http://127.0.0.1:{port}"
-    with tempfile.TemporaryDirectory(prefix="report-unfilled-placeholder-data-", dir=temporary_root) as data_dir:
-        environment = {
-            key: value for key, value in os.environ.items() if not key.startswith("REPORT_MODEL_")
-        }
-        environment["REPORT_DATA_DIR"] = data_dir
-        with (output_dir / "应用日志.txt").open("w", encoding="utf-8") as log:
-            process = subprocess.Popen(
-                [
-                    sys.executable,
-                    "-m",
-                    "uvicorn",
-                    "report_workbench.app:app",
-                    "--host",
-                    "127.0.0.1",
-                    "--port",
-                    str(port),
-                    "--log-level",
-                    "warning",
-                ],
-                cwd=ROOT,
-                env=environment,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-            )
-            try:
-                deadline = time.monotonic() + 60
-                while True:
-                    if process.poll() is not None:
-                        raise RuntimeError(f"应用启动失败，参见 {output_dir / '应用日志.txt'}")
-                    try:
-                        if httpx.get(base_url + "/api/config", timeout=1).is_success:
-                            break
-                    except httpx.HTTPError:
-                        pass
-                    if time.monotonic() >= deadline:
-                        raise RuntimeError("等待应用启动超时")
-                    time.sleep(0.2)
-                run_browser(base_url, args.browser, output_dir, evidence)
-                evidence["结果"] = "通过"
-                result_code = 0
-            except Exception as error:
-                evidence.setdefault("失败阶段", "启动本地应用或执行浏览器流程")
-                evidence.setdefault("失败原因", f"{type(error).__name__}: {error}")
-            finally:
-                stop_server(process)
+    try:
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        base_url = f"http://127.0.0.1:{port}"
+        with tempfile.TemporaryDirectory(
+            prefix="report-unfilled-placeholder-data-", dir=temporary_root
+        ) as data_dir:
+            environment = {
+                key: value for key, value in os.environ.items() if not key.startswith("REPORT_MODEL_")
+            }
+            environment["REPORT_DATA_DIR"] = data_dir
+            log_path = output_dir / "应用日志.txt"
+            with log_path.open("w", encoding="utf-8") as log:
+                generated_artifacts.append(log_path.name)
+                evidence["应用日志"] = str(log_path)
+                process = None
+                try:
+                    process = subprocess.Popen(
+                        [
+                            sys.executable,
+                            "-m",
+                            "uvicorn",
+                            "report_workbench.app:app",
+                            "--host",
+                            "127.0.0.1",
+                            "--port",
+                            str(port),
+                            "--log-level",
+                            "warning",
+                        ],
+                        cwd=ROOT,
+                        env=environment,
+                        stdout=log,
+                        stderr=subprocess.STDOUT,
+                    )
+                    deadline = time.monotonic() + 60
+                    while True:
+                        if process.poll() is not None:
+                            raise RuntimeError(f"应用启动失败，参见 {log_path}")
+                        try:
+                            if httpx.get(base_url + "/api/config", timeout=1).is_success:
+                                break
+                        except httpx.HTTPError:
+                            pass
+                        if time.monotonic() >= deadline:
+                            raise RuntimeError("等待应用启动超时")
+                        time.sleep(0.2)
+                    run_browser(base_url, args.browser, output_dir, evidence, generated_artifacts)
+                    evidence["结果"] = "通过"
+                    result_code = 0
+                except Exception as error:
+                    evidence.setdefault("失败阶段", "启动本地应用或执行浏览器流程")
+                    evidence.setdefault("失败原因", f"{type(error).__name__}: {error}")
+                finally:
+                    if process is not None:
+                        stop_server(process)
+    except Exception as error:
+        evidence.setdefault("失败阶段", "启动本地应用或执行浏览器流程")
+        evidence.setdefault("失败原因", f"{type(error).__name__}: {error}")
 
-    evidence["应用日志"] = str(output_dir / "应用日志.txt")
+    evidence["生成产物"] = list(generated_artifacts)
     evidence_path = output_dir / "验证结果.json"
-    evidence_path.write_text(json.dumps(evidence, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     record_path = output_dir / "验收记录.md"
-    record_path.write_text(render_acceptance_record(evidence), encoding="utf-8")
+    record_write_errors = []
+    try:
+        evidence_path.write_text(
+            json.dumps(evidence, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+    except OSError as error:
+        record_write_errors.append(f"{evidence_path.name}: {error}")
+    try:
+        record_path.write_text(render_acceptance_record(evidence), encoding="utf-8")
+    except OSError as error:
+        record_write_errors.append(f"{record_path.name}: {error}")
+    if record_write_errors:
+        result_code = 1
+        print("无法写入验收记录：" + "; ".join(record_write_errors), file=sys.stderr)
     print(json.dumps({"证据目录": str(output_dir), **evidence}, ensure_ascii=False, indent=2))
     return result_code
 
