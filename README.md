@@ -291,13 +291,33 @@ Windows PowerShell 可用 `$env:REPORT_MODEL_BASE_URL = '...'` 等语法设置�
 
 ## 开发与测试
 
-安装测试依赖并运行主要测试：
+运行 Python 测试需要 Python 3.11 或更高版本；JavaScript 界面测试需要 Node.js 22。以下命令与 GitHub Actions 中的主要验证步骤一致：
 
 ```bash
 python -m pip install -e '.[test]'
 python -m pytest -q
 python -m pytest -q report_workbench_agent/variance_brief/tests
 node --test tests/ui-races.test.cjs
+```
+
+只运行 Python 测试时，可跳过最后一条 Node.js 命令。需要验证具体浏览器交互或导出流程时，再按下文准备 Playwright 和 Chromium，并运行对应的冒烟脚本。
+
+### 方差简报命令行实跑
+
+安装项目依赖后，可用示例 CSV 通过真实命令行入口生成 HTML、Markdown 和贡献明细 CSV。输出目录放在临时目录中，不会污染仓库：
+
+```bash
+python -m report_workbench_agent.variance_brief compare \
+  examples/variance_brief/baseline.csv \
+  examples/variance_brief/current.csv \
+  --metric revenue --group-by region --aggregation sum \
+  --out "${TMPDIR:-/tmp}/variance-brief"
+```
+
+此示例的基准总额为 350、当前总额为 415、变化为 +65；各区域贡献合计也应为 +65。输出目录包含 `brief.html`、`brief.md` 和 `contributions.csv`。专项测试覆盖汇总、平均值、计数、贡献对账、输入校验及 API 导出：
+
+```bash
+python -m pytest -q report_workbench_agent/variance_brief/tests
 ```
 
 ### 浏览器依赖准备

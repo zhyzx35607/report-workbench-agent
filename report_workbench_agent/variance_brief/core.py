@@ -5,7 +5,7 @@ import html
 import io
 import re
 from collections import defaultdict
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 from typing import Any
 
 
@@ -17,7 +17,8 @@ def _number(value: Decimal | None) -> str | None:
         return None
     if value == 0:
         return "0"
-    return format(value.normalize(), "f")
+    text = format(value, "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
 
 
 def _display(value: Decimal | None, *, signed: bool = False) -> str:
@@ -336,6 +337,44 @@ def build_variance_brief(
 
     baseline, baseline_rows = _read_period(baseline_text, columns["baseline"], "Baseline", aggregation)
     current, current_rows = _read_period(current_text, columns["current"], "Current", aggregation)
+    all_values = [value for groups in (baseline, current) for values in groups.values() for value in values if value]
+    precision = 28
+    if all_values:
+        precision = max(
+            precision,
+            max(value.adjusted() for value in all_values)
+            + len(str(len(all_values)))
+            - min(value.as_tuple().exponent for value in all_values)
+            + 2,
+        )
+    if aggregation == "average" and precision > 28:
+        precision += len(str(max(len(baseline_rows), len(current_rows))))
+    with localcontext() as context:
+        context.prec = max(context.prec, precision)
+        return _build_variance_brief_result(
+            baseline,
+            current,
+            baseline_rows,
+            current_rows,
+            columns,
+            aggregation,
+            baseline_name,
+            current_name,
+            narrative,
+        )
+
+
+def _build_variance_brief_result(
+    baseline: dict[str, list[Decimal]],
+    current: dict[str, list[Decimal]],
+    baseline_rows: list[dict[str, Any]],
+    current_rows: list[dict[str, Any]],
+    columns: dict[str, dict[str, str]],
+    aggregation: str,
+    baseline_name: str,
+    current_name: str,
+    narrative: str | None,
+) -> dict[str, Any]:
     metric = columns["current"]["metric"]
     group_by = columns["current"]["group"]
     baseline_total = _period_total(baseline, aggregation)

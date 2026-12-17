@@ -1,6 +1,6 @@
 import csv
 import io
-from decimal import Decimal
+from decimal import Decimal, localcontext
 
 import pytest
 from fastapi.testclient import TestClient
@@ -30,6 +30,48 @@ def test_sum_contributions_reconcile_with_added_and_removed_segments():
         build_variance_brief('region,revenue\nNorth,"1,2"\n', "region,revenue\nNorth,1\n", _columns())
     with pytest.raises(ValueError, match="supported precision"):
         build_variance_brief("region,revenue\nNorth,1e999999999\n", "region,revenue\nNorth,1\n", _columns())
+
+
+def test_wide_metric_range_preserves_small_variance_and_contributions():
+    brief = build_variance_brief(
+        "region,revenue\nA,1e38\n",
+        "region,revenue\nA,1e38\nA,1e-38\n",
+        _columns(),
+    )
+
+    smallest_change = f"0.{'0' * 37}1"
+    assert brief["change"] == smallest_change
+    assert brief["contribution_total"] == smallest_change
+    assert brief["segments"][0]["contribution"] == smallest_change
+    assert brief["current"]["total"] == f"{'1' + '0' * 38}.{'0' * 37}1"
+
+
+def test_average_preserves_variance_across_large_periods_with_different_row_counts():
+    high_value = str(10**38 + 1)
+    baseline = "region,revenue\n" + "\n".join([f"A,{high_value}"] + ["A,1e38"] * 999) + "\n"
+    current = "region,revenue\n" + "\n".join([f"A,{high_value}"] + ["A,1e38"] * 1000) + "\n"
+
+    brief = build_variance_brief(baseline, current, _columns(), "average")
+
+    change = Decimal(brief["change"])
+    contributions = [Decimal(row["contribution"]) for row in brief["segments"]]
+    assert change < 0
+    assert change != 0
+    assert sum(contributions) == change
+    assert Decimal(brief["contribution_total"]) == change
+
+
+def test_average_respects_callers_decimal_precision():
+    with localcontext() as context:
+        context.prec = 51
+        brief = build_variance_brief(
+            "region,revenue\nA,0\n",
+            "region,revenue\nA,1\nA,0\nA,0\n",
+            _columns(),
+            "average",
+        )
+
+    assert brief["current"]["total"] == f"0.{'3' * 51}"
 
 
 def test_average_and_count_aggregation_reconcile():
