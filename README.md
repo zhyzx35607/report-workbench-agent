@@ -310,6 +310,29 @@ node --test tests/ui-races.test.cjs
 
 只运行 Python 测试时，可跳过最后一条 Node.js 命令。需要验证具体浏览器交互或导出流程时，再按下文准备 Playwright 和 Chromium，并运行对应的冒烟脚本。
 
+### 本次 CI 故障复现与真实报告生成验证
+
+在仓库根目录使用与 CI 相同的完整 Python 测试命令复现或核对测试结果：
+
+```bash
+python -m pytest -q
+```
+
+如需分别核对 CI 使用的 Python 3.11 和 3.12，可改用对应解释器（Windows PowerShell 可使用 `py -3.11`、`py -3.12`）：
+
+```bash
+python3.11 -m pytest -q
+python3.12 -m pytest -q
+```
+
+安装好项目及测试依赖后，运行下列脚本通过真实报告生成流程实跑并验证结果：
+
+```bash
+python scripts/smoke_current_head_ci_recovery.py
+```
+
+脚本使用隔离的样例数据执行报告生成；样例数据位于系统临时目录，不会写入仓库中的业务数据。
+
 ### 方差简报命令行实跑
 
 安装项目依赖后，可用示例 CSV 通过真实命令行入口生成 HTML、Markdown 和贡献明细 CSV。输出目录放在临时目录中，不会污染仓库：
