@@ -59,14 +59,19 @@ def _commit(
     return _git(repository, "rev-parse", "HEAD")
 
 
-def _run_cli(*arguments: str) -> subprocess.CompletedProcess[str]:
+def _run_cli(*arguments: str, cwd: Path = ROOT) -> subprocess.CompletedProcess[str]:
+    environment = os.environ.copy()
+    environment["PYTHONPATH"] = os.pathsep.join(
+        filter(None, (str(ROOT), environment.get("PYTHONPATH", "")))
+    )
     return subprocess.run(
         [sys.executable, "-m", "report_workbench", *arguments],
-        cwd=ROOT,
+        cwd=cwd,
         check=False,
         capture_output=True,
         text=True,
         encoding="utf-8",
+        env=environment,
     )
 
 
@@ -271,6 +276,24 @@ def test_cli_exports_matching_activity_in_all_formats(activity_history, tmp_path
         assert row["committed_at"] == committed_at
         assert row["author"] == author
         assert row["subject"] == subject
+
+
+def test_cli_uses_current_repository_and_default_output_directory(activity_history):
+    repository_path, commits = activity_history
+
+    result = _run_cli("activity", cwd=repository_path)
+
+    output = repository_path / "activity-report"
+    assert result.returncode == 0, result.stderr
+    assert "日期范围：全部日期" in result.stdout
+    assert "提交数：5" in result.stdout
+    assert "作者数：3" in result.stdout
+    assert "活动天数：4" in result.stdout
+    assert all((output / f"activity.{suffix}").is_file() for suffix in ("html", "md", "csv"))
+    with (output / "activity.csv").open(encoding="utf-8-sig", newline="") as report_file:
+        rows = list(csv.DictReader(report_file))
+    assert {row["sha"] for row in rows} == set(commits.values())
+    assert all(row["date_range"] == "全部日期" for row in rows)
 
 
 @pytest.mark.parametrize(
