@@ -96,6 +96,7 @@ def check_report(prefix: list[str], repository: Path, output: Path,
     if not expected:
         assert rows[0]["status"] == NO_ACTIVITY, rows[0]
         assert all(rows[0][field] == "" for field in ("sha", "committed_at", "author", "subject"))
+        assert NO_ACTIVITY in result.stdout, result.stdout
         assert all(NO_ACTIVITY in content for content in documents)
     print(f"  {output.name}: 提交数={counts['commit_count']}，作者数={counts['author_count']}，"
           f"活动天数={counts['active_days']}；HTML/Markdown/CSV 已核对")

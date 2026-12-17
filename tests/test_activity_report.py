@@ -179,6 +179,19 @@ def test_empty_repository_has_zero_activity(repository):
     assert report["active_days"] == 0
 
 
+def test_commit_dates_beyond_datetime_range_are_reported_and_filtered(repository):
+    _commit(repository, "公元一万年的提交", "@253402300800 +0000")
+
+    complete_report = build_activity_report(repository)
+    bounded_report = build_activity_report(repository, end_date="9999-12-31")
+
+    assert complete_report["commit_count"] == 1
+    assert complete_report["active_days"] == 1
+    assert complete_report["commits"][0]["committed_at"].startswith("10000-01-01T")
+    assert bounded_report["commits"] == []
+    assert bounded_report["commit_count"] == 0
+
+
 def test_non_git_directory_is_rejected(repository, tmp_path):
     non_git = tmp_path / "普通目录"
     non_git.mkdir()

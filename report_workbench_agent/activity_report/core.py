@@ -42,6 +42,8 @@ def build_activity_report(
     end = _parse_date(end_date, "结束日期")
     if start is not None and end is not None and start > end:
         raise ValueError("开始日期不能晚于结束日期")
+    start_key = (start.year, start.month, start.day) if start is not None else None
+    end_key = (end.year, end.month, end.day) if end is not None else None
 
     repository = Path(repo).resolve()
     if _git(repository, "rev-parse", "--git-dir").returncode:
@@ -69,10 +71,12 @@ def build_activity_report(
         fields = history.stdout.removesuffix("\0").split("\0")
         for index in range(0, len(fields), 4):
             sha, committed_at, author, subject = fields[index:index + 4]
-            committed_date = date.fromisoformat(committed_at[:10])
-            if start is not None and committed_date < start:
+            committed_day = tuple(
+                int(part) for part in committed_at.partition("T")[0].split("-")
+            )
+            if start_key is not None and committed_day < start_key:
                 continue
-            if end is not None and committed_date > end:
+            if end_key is not None and committed_day > end_key:
                 continue
             commits.append({
                 "sha": sha,
@@ -80,7 +84,7 @@ def build_activity_report(
                 "author": author,
                 "subject": subject,
             })
-            active_days.add(committed_date)
+            active_days.add(committed_day)
 
     period_label = (
         f"{start_date or '不限'} 至 {end_date or '不限'}"
