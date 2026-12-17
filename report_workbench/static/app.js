@@ -5161,8 +5161,12 @@ restoreBudgetVariance();
 
 let vbBaselineFile = null, vbCurrentFile = null, vbColumns = null, vbReport = null;
 let vbDirty = true, vbCommentaryDirty = false, vbCommentaryEdited = false, vbVersion = 0, vbWaterfallUrl = null;
-let vbSelectedSegment = null;
+let vbSelectedSegment = null, vbSelectionVersion = 0;
 const vbSelectIds = ['vb-baseline-metric', 'vb-baseline-group', 'vb-current-metric', 'vb-current-group'];
+function vbHasSelectedRows() {
+  return ['baseline', 'current'].some(period =>
+    (vbReport?.source_rows?.[period] || []).some(row => String(row.group) === vbSelectedSegment));
+}
 function vbUpdateControls() {
   const ready = Boolean(vbColumns && vbBaselineFile && vbCurrentFile);
   $('vb-load-columns').disabled = !vbBaselineFile || !vbCurrentFile;
@@ -5170,6 +5174,11 @@ function vbUpdateControls() {
   const current = Boolean(vbReport && !vbDirty);
   for (const format of ['md', 'html', 'csv']) $(`vb-export-${format}`).disabled = !current;
   $('vb-export-source-rows').disabled = !current || vbSelectedSegment === null;
+  $('vb-export-source-html').disabled = !current || !vbHasSelectedRows();
+  $('vb-source-export-status').textContent = !current ? '请先生成简报，再选择分组导出。'
+    : vbSelectedSegment === null ? '请选择要导出的分组。'
+    : !vbHasSelectedRows() ? '当前筛选无结果，请选择其他分组后导出。'
+    : '仅导出当前分组的汇总指标与两期明细，可离线打开。';
   $('vb-save-commentary').disabled = !vbReport || !vbCommentaryDirty;
 }
 function vbMarkDirty(message = '字段或文件已修改，请重新生成简报。') {
@@ -5287,6 +5296,7 @@ function vbRenderSourceRows(targetId, records, label) {
 }
 function vbSelectSegment(segment) {
   const name = String(segment ?? '');
+  vbSelectionVersion += 1;
   vbSelectedSegment = name;
   $('vb-drilldown-title').textContent = `来源行明细 · ${name}`;
   const rows = vbReport?.source_rows || {};
@@ -5390,19 +5400,26 @@ async function vbDownload(format) {
   finally { if (owner === workspace && vbReport?.id === reportId) vbUpdateControls(); }
 }
 for (const format of ['md', 'html', 'csv']) $(`vb-export-${format}`).onclick = () => vbDownload(format);
-async function vbDownloadSourceRows() {
+async function vbDownloadSourceRows(format = 'csv') {
   if (!vbReport?.id || vbDirty || vbSelectedSegment === null) return;
+  if (format === 'html' && !vbHasSelectedRows()) { notice('当前筛选无结果，请选择其他分组后导出。'); return; }
   const owner = workspace, reportId = vbReport.id, segment = vbSelectedSegment;
+  const version = vbVersion, selectionVersion = vbSelectionVersion;
   try {
-    const response = await api(`/api/variance-brief/${encodeURIComponent(reportId)}/source-rows.csv?group=${encodeURIComponent(segment)}`);
+    const response = await api(`/api/variance-brief/${encodeURIComponent(reportId)}/source-rows.${format}?group=${encodeURIComponent(segment)}`);
     const blob = await response.blob();
-    if (owner !== workspace || vbReport?.id !== reportId) return;
+    if (owner !== workspace || vbReport?.id !== reportId || version !== vbVersion
+        || selectionVersion !== vbSelectionVersion || segment !== vbSelectedSegment || vbDirty) return;
     const url = URL.createObjectURL(blob), link = document.createElement('a');
-    link.href = url; link.download = `差异简报来源行-${reportId.slice(0, 8)}.csv`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); notice();
-  } catch (error) { notice(error.message); }
+    link.href = url; link.download = `差异简报来源行-${reportId.slice(0, 8)}.${format}`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); notice();
+  } catch (error) {
+    if (owner === workspace && vbReport?.id === reportId && version === vbVersion
+        && selectionVersion === vbSelectionVersion && segment === vbSelectedSegment) notice(error.message);
+  }
   finally { if (owner === workspace && vbReport?.id === reportId) vbUpdateControls(); }
 }
-$('vb-export-source-rows').onclick = vbDownloadSourceRows;
+$('vb-export-source-rows').onclick = () => vbDownloadSourceRows('csv');
+$('vb-export-source-html').onclick = () => vbDownloadSourceRows('html');
 async function vbRestoreReport() {
   const owner = workspace, reportId = localStorage.getItem(`variance-brief-report:${owner}`);
   if (!reportId) return;

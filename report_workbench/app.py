@@ -53,7 +53,7 @@ from report_workbench_agent.period_comparison import (
     render_review_csv as render_period_comparison_csv,
 )
 from report_workbench_agent.scenario_forecast import build_forecast, inspect_timeseries_csv
-from report_workbench_agent.variance_brief import build_variance_brief, with_commentary
+from report_workbench_agent.variance_brief import build_variance_brief, render_filtered_html, with_commentary
 from report_workbench_agent.slide_export import export_pptx
 from report_workbench_agent.report_templates import (
     built_in_templates, capture_sections, create_template, export_template,
@@ -1860,6 +1860,24 @@ tbody tr {{ break-inside: avoid; }}
         return Response(content, media_type=media_type,
                         headers={"Content-Disposition": f'attachment; filename="variance-brief-{report_id[:8]}.{format}"',
                                  "X-Content-Type-Options": "nosniff"})
+
+    @app.get("/api/variance-brief/{report_id}/source-rows.html")
+    def export_variance_brief_filtered_html(
+        report_id: str,
+        group: str = Query(...),
+        x_workspace_id: str | None = Header(default=None),
+    ):
+        result = app.state.store.variance_brief(report_id, normalize_workspace(x_workspace_id))
+        if result is None:
+            raise HTTPException(404, "找不到该工作区的 KPI 差异简报")
+        return Response(
+            render_filtered_html(result, group),
+            media_type="text/html; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="variance-brief-{report_id[:8]}-source-rows.html"',
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     @app.get("/api/variance-brief/{report_id}/source-rows.csv")
     def export_variance_brief_source_rows(
