@@ -271,6 +271,21 @@ python scripts/smoke_report_version_compare.py
 3. 按需填写“版本名称”，点击“预览成稿”，核对“调整前目录”“调整后目录”和草稿正文。点击“返回继续调整”可保留草稿继续编辑；检查无误后点击“确认并保存”，保存为一个新版本。
 4. 拖拽、撤销和成稿预览均不会自动保存。确认保存后重新打开报告，核对新顺序和层级，再通过“章节大纲”、报告预览及 Markdown/HTML 导出检查目录和正文内部跳转。报告预览和导出读取的是已保存内容，不会提前应用未确认的调整。
 
+### 导出 HTML 自动生成章节目录
+
+从 Markdown 报告导出 HTML 时，默认会根据章节标题生成可点击的目录，目录项跳转到 HTML 正文中的对应标题。普通 HTML 和单文件离线 HTML 都支持目录跳转，离线文件在本地浏览器中打开时也可使用。
+
+```bash
+python -m report_workbench export-report 报告.md
+python -m report_workbench export-report 报告.md --format offline-html
+```
+
+如需省略目录，可添加 `--no-toc`；如果 Markdown 中没有章节标题，导出文件会保留正文且不生成空目录。可用 `--output 导出目录/分享版.html` 指定输出位置。
+
+```bash
+python -m report_workbench export-report 报告.md --no-toc
+```
+
 ### 引用报告资料来源
 
 1. 打开已完成的报告，展开“编辑报告 Markdown”。在正文中选中要添加引用的文字，或将光标放到要插入引用的位置。

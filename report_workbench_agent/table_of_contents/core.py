@@ -67,13 +67,13 @@ def _toc_headings(
     headings: list[dict[str, str | int]], max_level: int
 ) -> list[dict[str, str | int]]:
     eligible = [heading for heading in headings if int(heading["level"]) <= max_level]
-    if len(eligible) > 1 and int(eligible[0]["level"]) == 1:
+    if eligible and int(eligible[0]["level"]) == 1:
         eligible.pop(0)
     return eligible
 
 
 def extract_headings(markdown: str, *, max_level: int = 3) -> list[dict[str, str | int]]:
-    """Return chapter headings, excluding a document title when sections exist."""
+    """Return chapter headings, excluding the leading document title."""
     _, _, headings = _parse(markdown)
     return _toc_headings(headings, max_level)
 

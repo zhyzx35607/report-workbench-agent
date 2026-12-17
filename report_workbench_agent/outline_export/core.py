@@ -72,8 +72,8 @@ def extract_outline(markdown: str) -> list[dict[str, str | int]]:
 
     Heading extraction and anchor generation are shared with the report table of
     contents so the links generated here match the IDs used in report previews.
-    The document title is omitted when the report has other sections, following
-    the existing table-of-contents convention.  ``content`` contains the
+    The leading document title is omitted, following the existing
+    table-of-contents convention.  ``content`` contains the
     first meaningful body block after each heading.  Content belonging to a
     nested heading is kept with that nested heading instead of being repeated
     in its parent section.
