@@ -53,12 +53,8 @@ from report_workbench_agent.period_comparison import (
     render_review_csv as render_period_comparison_csv,
 )
 from report_workbench_agent.scenario_forecast import build_forecast, inspect_timeseries_csv
-<<<<<<< HEAD
 from report_workbench_agent.variance_brief import build_variance_brief, render_filtered_html, with_commentary
-=======
-from report_workbench_agent.variance_brief import build_variance_brief, with_commentary
 from report_workbench_agent.variance_brief.core import render_group_html
->>>>>>> origin/ai/auto-20280216-report-workbench-html-share
 from report_workbench_agent.slide_export import export_pptx
 from report_workbench_agent.report_templates import (
     built_in_templates, capture_sections, create_template, export_template,

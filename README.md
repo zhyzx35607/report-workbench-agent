@@ -128,11 +128,7 @@ python scripts/smoke_report_comparison.py
 
 在首页的“KPI 差异简报”中上传基准期间和当前期间 CSV，映射各自的 KPI 数值列与分组列并生成简报。点击正向或负向贡献中的分组，或在“所有分组贡献”中点击“查看来源行”，选中要核对的分组后，点击“↓ CSV 明细”导出该组的基准期间和当前期间原始明细。导出内容跟随当前选中的分组，包含期间、来源 CSV 行号、指标原值及对应的原始 CSV 列。
 
-<<<<<<< HEAD
-选中分组后，还可点击 **下载该分组独立 HTML**，导出包含报告标题、该分组指标和两期来源行的独立报告。下载文件为单文件自包含 HTML，可直接用浏览器打开、离线阅读或转发，无需运行工作台，也无需附带原始 CSV。没有可导出结果时，页面会显示提示，不会生成空白报告；请先生成简报并选择有结果的分组。
-=======
 也可以点击“↓ 导出所选分组 HTML”，独立导出包含简报总体指标、所选分组贡献、基准期间和当前期间来源明细的 HTML 文件。导出会沿用当前选中的分组；若所选分组没有匹配数据，HTML 中会显示提示。文件包含内嵌样式，无需安装应用或联网即可在浏览器中打开。
->>>>>>> origin/ai/auto-20280216-report-workbench-html-share
 
 在仓库根目录运行以下命令，可验证所选分组的明细 CSV 导出：
 
@@ -140,11 +136,7 @@ python scripts/smoke_report_comparison.py
 python scripts/smoke_filtered_report_export.py
 ```
 
-<<<<<<< HEAD
-独立 HTML 导出可通过以下冒烟命令验证：
-=======
 使用真实浏览器验证 HTML 下载、所选分组两期明细及未知分组提示：
->>>>>>> origin/ai/auto-20280216-report-workbench-html-share
 
 ```bash
 python scripts/smoke_standalone_report_export.py

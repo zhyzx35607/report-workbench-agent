@@ -375,7 +375,7 @@ h1{margin:0}.muted{color:#657a73;font-size:.9rem}.metrics{display:grid;grid-temp
     if segment is None:
         summary = (
             f'<section class="notice" role="status"><h2>没有匹配结果</h2>'
-            f'<p>所选分组 <strong>{escaped_group}</strong> 在基准期间和当前期间均没有匹配数据。</p></section>'
+            f'<p>所选分组 <strong>{escaped_group}</strong> 在两期均没有匹配数据。</p></section>'
         )
     else:
         baseline_value = segment.get("baseline_value")
