@@ -361,23 +361,49 @@ python scripts/smoke_report_current_head.py
 
 脚本只在 `$TMPDIR` 中创建合成 CSV，并调用上面的真实命令行入口。输入覆盖基准值 `1e38` 与当前值 `1e38 + 1e-38`，逐项核对总额、细微变化、华东分组贡献、报告关键文字，以及 HTML、Markdown 和贡献 CSV 三个产物；不会调用模拟生成器或改动仓库数据。
 
-#### 当前 HEAD 官方状态与回归验证（2026-12-17）
+#### 本次矩阵验证（2026-12-17）
 
-本轮验证基线 `99c5798642435650b7dfc477ba49da4cba1ba960` 的官方 Actions 运行 [50015834390](https://github.com/zhyzx35607/report-workbench-agent/actions/runs/50015834390) 已完成且结论为 success。官方作业元数据确认 Python 3.11 和 3.12 两个矩阵的依赖安装、完整 pytest、方差简报专项 pytest 和 Node 测试步骤全部成功；日志下载接口返回 HTTP 403。由于该 HEAD 没有失败的官方作业，不能提供或虚构当前提交的失败日志、失败 traceback 或失败输入。
+此前官方成功运行 [50015834390](https://github.com/zhyzx35607/report-workbench-agent/actions/runs/50015834390) 的基线是 `99c5798642435650b7dfc477ba49da4cba1ba960`，不是本轮提交；其作业元数据中两个 Python 矩阵的全部步骤均成功，但日志下载接口返回 HTTP 403。本轮验证代码基线为 `7d05417`，分别在隔离的 Python 3.11.18、3.12.16 环境中使用 Node 22.23.1，逐项执行 `.github/workflows/test.yml` 的全部原始命令：
 
-本地按 `.github/workflows/test.yml` 的命令在 Python 3.11 和 3.12 分别复跑，完整测试均为 `360 passed`，专项测试均为 `9 passed`；Node 测试为 `60 passed`。另运行 `python scripts/smoke_report_current_head.py`，使用 `1e38` 与 `1e38 + 1e-38` 合成输入调用真实 CLI，核对基准总额 `100000000000000000000000000000000000000`、当前总额 `100000000000000000000000000000000000000.00000000000000000000000000000000000001`、总变化及华东贡献 `1E-38`，并检查 HTML、Markdown、贡献 CSV 的关键文字、汇总值和文件均已生成。
+```bash
+python -m pip install -e '.[test]'
+python -m pytest -q
+python -m pytest -q report_workbench_agent/variance_brief/tests
+node --test tests/ui-races.test.cjs
+```
 
-相较上次成功提交 `2f34837`，当前 HEAD 后续包含 `d484382` 的筛选后汇总 HTML 导出与依赖约束变更、`d485a83` 的 CLI 冒烟及入口测试，以及 `99c5798` 对导出汇总值的断言增强。当前官方矩阵和本地复跑均未显示这些变化导致 Python 3.11/3.12 测试失败，因此没有证据支持再改生产代码。
+| 本地矩阵环境 | 安装 `.[test]` | 完整 pytest | 方差简报专项 pytest | Node 测试 | 额外真实 CLI 冒烟 |
+| --- | --- | --- | --- | --- | --- |
+| Python 3.11.18 / Node 22.23.1 | 成功 | 360 passed | 9 passed | 60 passed，0 failed / skipped | 通过 |
+| Python 3.12.16 / Node 22.23.1 | 成功 | 360 passed | 9 passed | 60 passed，0 failed / skipped | 通过 |
 
-#### 历史失败复现（旧提交）
+两版 pytest 均只有同一条 Starlette 测试客户端弃用警告；没有失败或跳过测试。本轮未修改工作流、减少矩阵或用专项测试替代完整测试，原有依赖安装、完整 pytest、专项 pytest、Node 测试在两个 Python 环境均已覆盖。
 
-官方失败运行 [49965567852](https://github.com/zhyzx35607/report-workbench-agent/actions/runs/49965567852) 对应旧提交 `624ce05ce7d2c68399b21e006374ef214dca71ea`，不是当前 HEAD。GitHub 作业元数据显示 Python 3.11 和 3.12 的 `python -m pytest -q` 步骤均失败，3.12 job 最终为 failure，3.11 job 在该步骤失败后标记为 cancelled。官方日志下载接口返回 403，因此以下 traceback 是对该旧源码快照的本地复现，不冒充官方日志。
+新增脚本的完整内容见 [`scripts/smoke_current_head_ci_recovery.py`](scripts/smoke_current_head_ci_recovery.py)。它使用 `TemporaryDirectory` 在系统临时目录生成两份本地 CSV（基准 East/West 为 `100/200`，当前为 `130/190`），再通过 `subprocess.run([sys.executable, "-m", "report_workbench_agent.variance_brief", "compare", ...])` 调用真实报告入口，而非模拟生成器。脚本断言命令成功、三个产物文件存在、贡献 CSV 恰有两个分组，且每行的基准总额为 `300`、当前总额为 `320`、变化为 `20`、East/West 贡献为 `30/-10`；同时核对 CLI 对账摘要以及 HTML、Markdown 的标题、分组与数值内容。该验证只使用隔离样例，不读取或覆盖仓库业务数据。
 
-可复现输入是旧源码快照 `624ce05ce7d2c68399b21e006374ef214dca71ea`：在该版本安装测试依赖后，分别使用 Python 3.11、3.12 运行 `python -m pytest -q`。本地两次复现均在收集阶段报告 36 个错误；首个 traceback 指向 `report_workbench/app.py:56` 的未解决标记 `<<<<<<< HEAD`，具体 `SyntaxError` 是 `invalid syntax`。测试还未读取 CSV 或调用报告 CLI，因此这个历史失败输入是源码快照，不是业务 CSV。
+两版 Python 均额外执行 `python scripts/smoke_current_head_ci_recovery.py`，实际输出一致：
 
-相较当时的基线 `2f34837`，旧提交 `624ce05` 合入筛选分组 HTML 导出并调整方差简报导出；`report_workbench/app.py` 同时引入该导出的导入和路由。导入合并留下 `<<<<<<< HEAD`、`=======`、`>>>>>>> origin/ai/auto-20280216-report-workbench-html-share` 冲突标记，这是两种 Python 版本共同的直接根因。后续主线已修复 `app.py` 的冲突。该历史失败与方差简报 Decimal 精度处理无关；不能将其误判为当前 HEAD 的复发。
+```text
+Current HEAD real report CLI smoke passed
+Generated and checked HTML, Markdown, and contribution CSV artifacts (300 → 320; +20).
+```
 
-本次真实 CLI 冒烟使用的可复现业务输入是基准值 `1e38`、当前值 `1e38 + 1e-38`，分组为“华东”。实跑结果为基准总额 `100000000000000000000000000000000000000`、当前总额 `100000000000000000000000000000000000000.00000000000000000000000000000000000001`、总变化与华东贡献均为 `1E-38`。脚本逐项核对 CLI 摘要、贡献 CSV，以及 HTML 和 Markdown 中的基准总额、当前总额、分组贡献、关键文字和输出文件。
+#### 历史失败复现与修复对应关系
+
+官方失败运行 [49965567852](https://github.com/zhyzx35607/report-workbench-agent/actions/runs/49965567852) 对应旧提交 `624ce05ce7d2c68399b21e006374ef214dca71ea`，不是当前 HEAD。作业元数据和官方页面注解分别确认：
+
+| 官方矩阵作业 | 失败步骤 | 官方关键错误及最终状态 | 后续步骤 |
+| --- | --- | --- | --- |
+| `test (3.11)` | 依赖安装成功后，步骤 6 `Run python -m pytest -q` 失败 | `Process completed with exit code 2.`；job 最终为 cancelled | 专项 pytest 和 Node 均跳过 |
+| `test (3.12)` | 依赖安装成功后，步骤 6 `Run python -m pytest -q` 失败 | `Process completed with exit code 2.`；job 最终为 failure | 专项 pytest 和 Node 均跳过 |
+
+官方注解还明确 Python 3.11 作业因 Python 3.12 失败而被矩阵策略取消；最终状态差异不代表两版 Python 有不同根因。
+
+完整日志下载接口返回 HTTP 403（需要仓库管理员权限），所以官方可读记录只确认失败步骤、退出码和状态；以下语法错误与收集错误数量来自旧提交的本地复现，不冒充官方 traceback。
+
+使用 `git archive 624ce05ce7d2c68399b21e006374ef214dca71ea` 将精确旧源码快照解包到临时目录，并分别以 Python 3.11、3.12 在该目录运行 `python -m pytest -q`，两次都以退出码 2 在测试收集阶段报告 `36 errors`。两者首个错误相同：`report_workbench/app.py:56` 出现未解决的合并标记 `<<<<<<< HEAD`，抛出 `SyntaxError: invalid syntax`；测试尚未读取 CSV 或调用报告 CLI。因此是相同源码语法错误，不是 Python 3.11/3.12 行为差异，历史失败输入是源码快照而非业务 CSV。
+
+旧提交 `624ce05` 是与当前主线分叉的合并提交；它在 `report_workbench/app.py` 中合并筛选分组 HTML 导出时留下 `<<<<<<< HEAD`、`=======`、`>>>>>>> origin/ai/auto-20280216-report-workbench-html-share`。修复对应关系是主线提交 `d484382` 提供的无冲突功能实现：正确导入 `render_filtered_html` 和 `render_group_html` 并提供相应路由，而不是在旧分叉上再做一次清理合并标记的提交。当前 HEAD 继承这一干净实现；`683c881` 另为方差简报数值导出增加 CLI 回归覆盖，但与旧合并标记无关。由于旧失败源码不在当前主线祖先中、当前生产代码已是无冲突实现，本轮只补充验证证据，不重复改生产逻辑；`7d05417` 已新增上述隔离样例真实入口冒烟脚本，本轮复跑完整原有 CI 矩阵并补充逐版本结果，确认现状全绿。
 
 ### 浏览器依赖准备
 
