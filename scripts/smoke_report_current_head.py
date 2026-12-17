@@ -101,6 +101,16 @@ def main() -> None:
             if text not in html:
                 raise AssertionError(f"HTML 报告缺少关键内容：{text}")
 
+        rendered_values = {
+            "基准总额": format(expected_baseline, ",f"),
+            "当前总额": format(expected_current, ",f"),
+            "华东贡献": f"+{format(expected_change, 'f')}",
+        }
+        for format_name, content in (("Markdown", markdown), ("HTML", html)):
+            for label, expected in rendered_values.items():
+                if expected not in content:
+                    raise AssertionError(f"{format_name} 报告中的{label}不符，未找到 {expected}")
+
         print("方差简报真实 CLI 冒烟通过")
         print(f"基准总额：{actual_values['基准总额']}")
         print(f"当前总额：{actual_values['当前总额']}")
