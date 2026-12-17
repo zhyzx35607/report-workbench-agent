@@ -1,8 +1,13 @@
+from urllib.parse import unquote
+
+from markdown_it import MarkdownIt
+
 from report_workbench_agent.outline_export import (
     extract_outline,
     render_outline_markdown,
     render_outline_text,
 )
+from report_workbench_agent.table_of_contents import extract_headings
 
 
 REPORT = """# 季度运营报告
@@ -61,8 +66,68 @@ def test_outline_excerpts_strip_markdown_and_stop_at_next_heading():
 
 
 def test_empty_and_heading_free_documents_still_export_a_header():
+    assert extract_outline("") == []
+    assert extract_outline("普通正文") == []
     assert render_outline_markdown("") == "# 章节大纲\n"
+    assert render_outline_markdown("普通正文") == "# 章节大纲\n"
     assert render_outline_text("普通正文") == "章节大纲\n"
+
+
+def test_single_document_title_is_omitted_but_single_section_is_kept():
+    title_only = "# 单独的报告标题\n\n正文内容。"
+    assert extract_outline(title_only) == []
+    assert render_outline_markdown(title_only) == "# 章节大纲\n"
+    assert render_outline_text(title_only) == "章节大纲\n"
+
+    single_section = "## 唯一章节\n\n章节内容。"
+    assert [item["title"] for item in extract_outline(single_section)] == ["唯一章节"]
+
+
+def test_export_links_match_chinese_duplicate_and_special_heading_anchors():
+    report = """# 季度报告
+
+## 风险与计划
+第一章。
+
+## 风险与计划
+重复章节。
+
+## 风险与计划-2
+锚点后缀冲突。
+
+## %
+百分号标题。
+
+## )
+括号标题。
+
+## 🎯
+符号标题。
+"""
+
+    headings = extract_outline(report)
+    assert [heading["anchor"] for heading in headings] == [
+        "风险与计划",
+        "风险与计划-2",
+        "风险与计划-2-2",
+        "%25",
+        ")",
+        "%F0%9F%8E%AF",
+    ]
+
+    exported = MarkdownIt("commonmark").parse(render_outline_markdown(report))
+    targets = [
+        unquote(child.attrGet("href")[1:])
+        for token in exported
+        if token.type == "inline"
+        for child in token.children or []
+        if child.type == "link_open" and (child.attrGet("href") or "").startswith("#")
+    ]
+    report_anchors = [
+        str(heading["anchor"])
+        for heading in extract_headings(report, max_level=6)
+    ]
+    assert targets == report_anchors
 
 
 def test_markdown_encodes_punctuation_in_anchor_destinations():

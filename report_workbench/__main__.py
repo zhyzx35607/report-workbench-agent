@@ -49,6 +49,13 @@ def _parser() -> tuple[ChineseArgumentParser, ChineseArgumentParser]:
         help="输出格式：普通 HTML 或单文件离线 HTML（默认：html）",
     )
     export_parser.add_argument("--output", "-o", type=Path, help="输出文件路径，默认与输入同目录同名")
+    export_parser.add_argument(
+        "--no-toc",
+        action="store_false",
+        dest="include_toc",
+        default=True,
+        help="不在 HTML 页面中包含目录（默认包含）",
+    )
     return parser, compare_parser
 
 
@@ -88,16 +95,14 @@ def main(argv: list[str] | None = None) -> None:
             from report_workbench.app import export_html
 
             title = args.report.stem
-            for token in MarkdownIt("commonmark").parse(markdown):
+            tokens = MarkdownIt("commonmark").parse(markdown)
+            for index, token in enumerate(tokens):
                 if token.type == "heading_open" and token.tag == "h1":
-                    inline = next(
-                        (item for item in token.children or [] if item.type == "inline"),
-                        None,
-                    )
-                    if inline is not None and inline.content.strip():
+                    inline = tokens[index + 1] if index + 1 < len(tokens) else None
+                    if inline is not None and inline.type == "inline" and inline.content.strip():
                         title = inline.content.strip()
                     break
-            document = export_html(markdown, title)
+            document = export_html(markdown, title, include_toc=args.include_toc)
             if args.format == "offline-html":
                 from report_workbench_agent.offline_html import export_offline_html
 
