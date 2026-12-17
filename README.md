@@ -121,7 +121,7 @@ Word 导出只读取下拉框中所选的**已保存版本**，不会导出当�
 在仓库根目录运行以下命令，可通过真实 HTTP 流程验证期间对比报告：
 
 ```bash
-python scripts/smoke_report_comparison.py
+python scripts/smoke_grouped_csv_comparison.py
 ```
 
 ### 导出 KPI 差异简报所选分组明细
@@ -196,6 +196,22 @@ python -m report_workbench --host 127.0.0.1 --port 8767
 1. 打开已完成的报告，在“编辑报告 Markdown”中填写版本名称并点击“保存编辑”；修改报告后用另一个名称再次保存。
 2. 在“保存版本对比”中选择较早和较新的版本，点击“比较整份报告”，按需勾选“只看变化”。
 3. 点击“下载 Markdown 改动摘要”保存摘要文件。完整操作和接口说明见[报告保存版本对比](docs/report-version-compare.md)。
+
+### 用命令行比较两份已导出的报告
+
+在仓库根目录运行以下命令，比较两份已经导出的 Markdown 或 TXT 报告文件：
+
+```bash
+python -m report_workbench compare-report 旧报告.md 新报告.md
+```
+
+命令会按章节列出新增、删除和修改的内容。两份报告相同时会提示无变化；如果报告中缺少可识别的可比较内容，也会给出相应提示。
+
+运行真实 CLI 冒烟验证（使用隔离的样例文件）：
+
+```bash
+python scripts/smoke_report_comparison.py
+```
 
 ### 并排核对同一报告的两个版本
 
