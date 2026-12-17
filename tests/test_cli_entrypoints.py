@@ -69,3 +69,55 @@ def test_variance_brief_help_uses_chinese_argument_parser():
     assert result.returncode == 0
     assert "用法：" in result.stdout
     assert "位置参数" in result.stdout
+
+
+def test_report_workbench_template_cli_create_list_and_apply(tmp_path):
+    source = tmp_path / "source.md"
+    templates = tmp_path / "templates"
+    output = tmp_path / "rendered.md"
+    source.write_text("# 季度报告\n\n## 经营概况\n\n收入保持增长。\n", encoding="utf-8")
+
+    def run(*arguments):
+        return subprocess.run(
+            [sys.executable, "-m", "report_workbench", *arguments],
+            check=False,
+            capture_output=True,
+            text=True,
+            cwd=Path(__file__).resolve().parents[1],
+        )
+
+    created = run("template", "create", "季度经营", "--source", str(source), "--directory", str(templates))
+    assert created.returncode == 0, created.stderr
+    assert "已创建本地模板：季度经营" in created.stdout
+
+    listed = run("template", "list", "--directory", str(templates))
+    assert listed.returncode == 0, listed.stderr
+    assert "季度经营" in listed.stdout
+
+    applied = run("template", "apply", "季度经营", "--directory", str(templates))
+    assert applied.returncode == 0, applied.stderr
+    assert "## 经营概况" in applied.stdout
+    assert "收入保持增长。" in applied.stdout
+
+    written = run(
+        "template", "apply", "季度经营", "--output", str(output), "--directory", str(templates)
+    )
+    assert written.returncode == 0, written.stderr
+    assert "已生成 Markdown 报告" in written.stdout
+    written_report = output.read_text(encoding="utf-8")
+    assert written_report.startswith("# 季度报告")
+    assert "## 经营概况" in written_report
+
+
+def test_report_workbench_template_cli_errors_are_actionable_chinese(tmp_path):
+    result = subprocess.run(
+        [sys.executable, "-m", "report_workbench", "template", "apply"],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=Path(__file__).resolve().parents[1],
+    )
+
+    assert result.returncode == 2
+    assert "请提供模板名称" in result.stderr
+    assert "template list" in result.stderr

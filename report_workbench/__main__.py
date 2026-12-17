@@ -12,6 +12,14 @@ class _ReportComparisonArgumentParser(ChineseArgumentParser):
             message = "请提供旧报告和新报告的文件路径。"
         elif "export-report" in self.prog and message.startswith("the following arguments are required:"):
             message = "请提供要导出的 Markdown 报告文件。"
+        elif self.prog.endswith("template create") and message.startswith(
+            "the following arguments are required:"
+        ):
+            message = "请提供模板名称；用法：report-workbench template create 名称 --source 报告.md。"
+        elif self.prog.endswith("template apply") and message.startswith(
+            "the following arguments are required:"
+        ):
+            message = "请提供模板名称；可先运行 report-workbench template list 查看可用模板。"
         super().error(message)
 
 
@@ -56,6 +64,41 @@ def _parser() -> tuple[ChineseArgumentParser, ChineseArgumentParser]:
         default=True,
         help="不在 HTML 页面中包含目录（默认包含）",
     )
+
+    template_parser = subparsers.add_parser(
+        "template",
+        help="创建、列出和应用本地报告模板",
+        description="管理可复用的本地报告模板。",
+    )
+    template_subparsers = template_parser.add_subparsers(
+        dest="template_command", parser_class=_ReportComparisonArgumentParser
+    )
+
+    create_template_parser = template_subparsers.add_parser(
+        "create",
+        help="从 Markdown 报告创建本地模板",
+        description="从 Markdown 报告或指定章节创建本地模板。",
+    )
+    create_template_parser.add_argument("name", help="模板名称")
+    source_or_sections = create_template_parser.add_mutually_exclusive_group()
+    source_or_sections.add_argument("--source", type=Path, help="源 Markdown 报告文件")
+    source_or_sections.add_argument(
+        "--section", action="append", dest="sections", help="要包含的章节（可重复指定）"
+    )
+    create_template_parser.add_argument("--instructions", help="模板使用说明")
+    create_template_parser.add_argument("--directory", type=Path, help="本地模板存储目录")
+
+    list_template_parser = template_subparsers.add_parser(
+        "list", help="列出本地报告模板", description="列出本地保存的报告模板。"
+    )
+    list_template_parser.add_argument("--directory", type=Path, help="本地模板存储目录")
+
+    apply_template_parser = template_subparsers.add_parser(
+        "apply", help="应用本地报告模板", description="将本地模板渲染为 Markdown 报告。"
+    )
+    apply_template_parser.add_argument("name", help="模板名称")
+    apply_template_parser.add_argument("--output", "-o", type=Path, help="输出 Markdown 文件；默认输出到终端")
+    apply_template_parser.add_argument("--directory", type=Path, help="本地模板存储目录")
     return parser, compare_parser
 
 
@@ -112,6 +155,72 @@ def main(argv: list[str] | None = None) -> None:
         except (OSError, UnicodeError, ValueError) as exc:
             parser.error(f"无法导出报告：{exc}")
         print(f"已导出 HTML 报告：{output_path}")
+        return
+
+    if args.command == "template":
+        if args.template_command is None:
+            parser.error("请指定 template 子命令：create、list 或 apply。")
+
+        try:
+            from report_workbench_agent.report_templates.local import (
+                create_local_template,
+                list_local_templates,
+                render_local_template,
+            )
+
+            if args.template_command == "create":
+                if args.source is None and not args.sections:
+                    parser.error(
+                        "请提供 --source 报告.md 或至少一个 --section 章节；"
+                        "可用 --instructions 添加模板使用说明。"
+                    )
+                source_markdown = None
+                if args.source is not None:
+                    if not args.source.is_file():
+                        parser.error(f"源 Markdown 报告不存在或不是普通文件：{args.source}")
+                    try:
+                        source_markdown = args.source.read_text(encoding="utf-8")
+                    except (OSError, UnicodeError):
+                        parser.error(f"无法读取源 Markdown 报告：{args.source}")
+                created = create_local_template(
+                    args.name,
+                    source_markdown=source_markdown,
+                    section_titles=args.sections,
+                    instructions=args.instructions,
+                    directory=args.directory,
+                )
+                created_name = created.get("name", args.name) if isinstance(created, dict) else args.name
+                print(f"已创建本地模板：{created_name}")
+                return
+
+            if args.template_command == "list":
+                templates = list_local_templates(directory=args.directory)
+                if not templates:
+                    print("尚无本地模板。可运行 report-workbench template create 名称 --source 报告.md 创建。")
+                    return
+                for template in templates:
+                    name = template.get("name", "") if isinstance(template, dict) else str(template)
+                    print(name)
+                return
+
+            rendered = render_local_template(args.name, directory=args.directory)
+            markdown = rendered.get("markdown", "") if isinstance(rendered, dict) else rendered
+            if not isinstance(markdown, str):
+                raise ValueError("模板没有生成有效的 Markdown 内容。")
+            if args.output is None:
+                print(markdown, end="" if markdown.endswith("\n") else "\n")
+            else:
+                try:
+                    args.output.parent.mkdir(parents=True, exist_ok=True)
+                    args.output.write_text(markdown, encoding="utf-8")
+                except (OSError, UnicodeError):
+                    parser.error(f"无法写入 Markdown 输出文件：{args.output}")
+                print(f"已生成 Markdown 报告：{args.output}")
+        except ValueError as exc:
+            message = str(exc)
+            if message.startswith("找不到本地模板："):
+                message += "；请先运行 report-workbench template list 查看可用模板。"
+            parser.error(message)
         return
 
     import uvicorn
