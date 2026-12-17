@@ -1,6 +1,6 @@
 # 纸页 · 本地报告工作台
 
-把 CSV、JSON、SQLite 快照和 Markdown/TXT 笔记整理成有数据依据、可编辑、可追溯的报告。默认使用本地规则分析，不需要模型账号；也可配置兼容接口，让模型基于已解析的证据补充解读。报告完成后，还可按章节查看正文实际引用的资料来源，并导出 Markdown 来源清单。
+把 CSV、JSON、SQLite 快照和 Markdown/TXT 笔记整理成有数据依据、可编辑、可追溯的报告。默认使用本地规则分析，不需要模型账号；也可配置兼容接口，让模型基于已解析的证据补充解读。报告完成后，还可按章节查看正文实际引用的资料来源，并导出 Markdown 来源清单。此外，可通过独立命令行按日期范围汇总 Git 项目活动，一次导出 HTML、Markdown 和 CSV，无需启动服务器或配置模型。
 
 [![测试](https://github.com/zhyzx35607/report-workbench-agent/actions/workflows/test.yml/badge.svg)](https://github.com/zhyzx35607/report-workbench-agent/actions/workflows/test.yml)
 
@@ -122,6 +122,24 @@ Word 导出只读取下拉框中所选的**已保存版本**，不会导出当�
 
 ```bash
 python scripts/smoke_report_comparison.py
+```
+
+### 按日期范围筛选项目活动报告
+
+需要本机可执行 `git`，无需模型或启动服务器。为指定 Git 项目生成活动报告：
+
+```bash
+python -m report_workbench activity --repo /path/to/project --start-date 2026-12-01 --end-date 2026-12-15 --out activity-report
+```
+
+安装后也可将 `python -m report_workbench` 替换为 `report-workbench`。`--repo` 默认当前目录，`--out` 默认 `activity-report`。两个日期参数均可省略：只给 `--start-date` 时从起日往后统计，只给 `--end-date` 时统计至止日，均不设置时统计全部可达提交。日期必须严格采用 `YYYY-MM-DD` 格式；起日晚于止日时报错。
+
+仅统计当前 `HEAD` 可达的提交，按每条提交的提交者时间（committer date）及其记录的时区确定自然日，起止日全天均包含在内；作者数按作者名称去重。输出目录中的 `activity.html`、`activity.md` 和 `activity.csv` 使用相同的筛选结果及提交数、作者数、活动天数。无匹配提交时仍成功导出，并明确提示“所选日期范围内暂无活动记录”；CSV 保留一行摘要，`sha` 等提交字段为空。
+
+在仓库根目录运行以下命令，可通过临时 Git 仓库真实验证日期范围筛选与三种格式导出：
+
+```bash
+python scripts/smoke_report_date_range.py
 ```
 
 ### 导出 KPI 差异简报所选分组明细
@@ -305,6 +323,7 @@ Windows PowerShell 可用 `$env:REPORT_MODEL_BASE_URL = '...'` 等语法设置�
 python -m pip install -e '.[test]'
 python -m pytest -q
 python -m pytest -q report_workbench_agent/variance_brief/tests
+python scripts/smoke_report_date_range.py
 node --test tests/ui-races.test.cjs
 ```
 
