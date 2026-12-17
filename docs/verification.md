@@ -29,6 +29,20 @@ GitHub Actions 配置在 Python 3.11/3.12 上执行 Python 与 JavaScript 测试
 
 本轮通过真实 Uvicorn 服务和 Chromium 浏览器验证邀请同事审阅并集中处理意见的完整流程。脚本以临时数据目录启动服务，作者和审阅者使用独立浏览器上下文；命令与最终验证结果将在本轮执行后补录。
 
+## 方差简报 CLI 真实入口运行（2026-12-17）
+
+使用项目隔离环境的真实 CLI 入口和仓库样例 CSV 生成简报；输入为样例数据，不涉及真实业务数据。实际执行命令：
+
+```bash
+.venv/bin/python -m report_workbench_agent.variance_brief compare \
+  examples/variance_brief/baseline.csv \
+  examples/variance_brief/current.csv \
+  --metric revenue --group-by region --aggregation sum \
+  --out /tmp/variance-brief-real-run.KcOm9U
+```
+
+命令成功生成 `/tmp/variance-brief-real-run.KcOm9U/brief.html`（4,256 bytes）、`brief.md`（1,034 bytes）和 `contributions.csv`（1,573 bytes）。终端报告变化 `65`（`18.57142857142857142857142857%`），贡献合计 `65` 并通过一致性核对。复核 Markdown 中基准总额 `350`、当前总额 `415`、变化 `+65`；North `+50`、West `+40`、East `-25`、South `+0`，CSV 贡献合计仍为 `+65`。未修改或删减现有测试及断言。
+
 ## 常用报告段落真实浏览器冒烟（2026-12-11）
 
 执行 `<venv>/bin/python scripts/smoke_reusable_blocks.py --browser /path/to/chromium`。脚本启动真实 Uvicorn 应用和 Chromium 159.0.8154.6，以随机工作区及临时数据库创建两份合成报告；启动子进程前会移除所有 `REPORT_MODEL_*` 环境变量。无真实报告或模型凭据参与验证。
