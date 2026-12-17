@@ -150,3 +150,103 @@ def test_api_exports_source_rows_filtered_to_selected_group(tmp_path):
             headers=foreign_workspace,
         )
         assert inaccessible.status_code == 404
+
+
+def test_api_exports_standalone_html_for_selected_group(tmp_path):
+    baseline = b"region,revenue,note\nA,10.00,baseline-a-1\nB,90,baseline-b-secret\nA,12.0,baseline-a-2\n"
+    current = b"region,revenue,note\nA,20.00,current-a\nB,80,current-b-secret\n"
+    workspace = "c01a3ae6-27e3-4ce2-bd5f-5346390eb148"
+    headers = {"X-Workspace-Id": workspace}
+
+    with TestClient(create_app(tmp_path)) as client:
+        created = client.post(
+            "/api/variance-brief/compare",
+            data={
+                "baseline_metric": "revenue",
+                "baseline_group": "region",
+                "current_metric": "revenue",
+                "current_group": "region",
+                "aggregation": "sum",
+            },
+            files={
+                "baseline_file": ("baseline.csv", baseline, "text/csv"),
+                "current_file": ("current.csv", current, "text/csv"),
+            },
+            headers=headers,
+        )
+        assert created.status_code == 200, created.text
+        report_id = created.json()["id"]
+
+        regular_export = client.get(
+            f"/api/variance-brief/{report_id}/export.html", headers=headers,
+        )
+        selected_export = client.get(
+            f"/api/variance-brief/{report_id}/export.html",
+            params={"group": "A"},
+            headers=headers,
+        )
+
+    assert regular_export.status_code == selected_export.status_code == 200
+    assert regular_export.text == created.json()["html"]
+    document = selected_export.text
+    assert 'default-src \'none\'; style-src \'unsafe-inline\'' in document
+    assert '<html lang="zh-CN">' in document
+    assert "筛选分组：<strong>A</strong>" in document
+    assert "简报总体指标" in document
+    assert "基准期间 · baseline.csv" in document
+    assert "总变化</span><strong>-12</strong>" in document
+    assert "所选分组汇总 · A" in document
+    assert "基准期间 · baseline.csv</span><strong>22</strong><span>2 条来源行" in document
+    assert "当前期间 · current.csv</span><strong>20</strong><span>1 条来源行" in document
+    assert "<strong>-2</strong>" in document
+    assert "baseline-a-1" in document and "baseline-a-2" in document
+    assert "current-a" in document
+    assert "baseline-b-secret" not in document
+    assert "current-b-secret" not in document
+
+
+def test_api_group_html_export_handles_unknown_groups_and_escapes_content(tmp_path):
+    injected_group = "<script>alert(1)</script>"
+    baseline = f"region,revenue,note\n{injected_group},10,<img src=x onerror=alert(1)>\n".encode()
+    current = f"region,revenue,note\n{injected_group},12,safe\n".encode()
+    workspace = "c01a3ae6-27e3-4ce2-bd5f-5346390eb148"
+    headers = {"X-Workspace-Id": workspace}
+
+    with TestClient(create_app(tmp_path)) as client:
+        created = client.post(
+            "/api/variance-brief/compare",
+            data={
+                "baseline_metric": "revenue",
+                "baseline_group": "region",
+                "current_metric": "revenue",
+                "current_group": "region",
+                "aggregation": "sum",
+            },
+            files={
+                "baseline_file": ("baseline.csv", baseline, "text/csv"),
+                "current_file": ("current.csv", current, "text/csv"),
+            },
+            headers=headers,
+        )
+        assert created.status_code == 200, created.text
+        report_id = created.json()["id"]
+
+        escaped = client.get(
+            f"/api/variance-brief/{report_id}/export.html",
+            params={"group": injected_group},
+            headers=headers,
+        )
+        missing = client.get(
+            f"/api/variance-brief/{report_id}/export.html",
+            params={"group": "missing"},
+            headers=headers,
+        )
+
+    assert escaped.status_code == missing.status_code == 200
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in escaped.text
+    assert "&lt;img src=x onerror=alert(1)&gt;" in escaped.text
+    assert "<script>alert(1)</script>" not in escaped.text
+    assert "<img src=x onerror=alert(1)>" not in escaped.text
+    assert "没有匹配结果" in missing.text
+    assert "两期均没有匹配数据" in missing.text
+    assert "此期间没有该分组的来源行" in missing.text
