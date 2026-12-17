@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import subprocess
 import sys
 from pathlib import Path
@@ -38,6 +39,22 @@ def test_variance_brief_cli_compares_csv_files(tmp_path):
     assert (output / "brief.html").is_file()
     assert (output / "brief.md").is_file()
     assert (output / "contributions.csv").is_file()
+
+    markdown = (output / "brief.md").read_text(encoding="utf-8")
+    html = (output / "brief.html").read_text(encoding="utf-8")
+    assert "| Baseline · 基准.csv | 30 | 2 |" in markdown
+    assert "| Current · 当前.csv | 33 | 2 |" in markdown
+    assert "| Change | +3 (10%) | — |" in markdown
+    assert "**Reconciliation:** contributions total +3; KPI change is +3." in markdown
+    assert "Variance Brief" in html
+    assert "Period comparison" in html
+    assert "Segment contributions" in html
+    assert "华东" in html
+
+    with (output / "contributions.csv").open(encoding="utf-8", newline="") as report_file:
+        contributions = list(csv.DictReader(report_file))
+    assert len(contributions) == 2
+    assert {row["segment"]: row["contribution"] for row in contributions} == {"华东": "5", "华南": "-2"}
 
 
 def test_variance_brief_help_uses_chinese_argument_parser():

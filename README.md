@@ -328,6 +328,18 @@ python -m report_workbench_agent.variance_brief compare \
 python -m pytest -q report_workbench_agent/variance_brief/tests
 ```
 
+### 方差简报回归冒烟
+
+要验证报告 CLI 的真实汇总与产物，可运行：
+
+```bash
+python scripts/smoke_report_current_head.py
+```
+
+脚本只在 `$TMPDIR` 中创建合成 CSV，并调用上面的真实命令行入口。输入覆盖基准值 `1e38` 与当前值 `1e38 + 1e-38`，逐项核对总额、细微变化、华东分组贡献、报告关键文字，以及 HTML、Markdown 和贡献 CSV 三个产物；不会调用模拟生成器或改动仓库数据。
+
+全量测试若在 `report_workbench.app` 导入阶段报错，先确认当前 Python 环境已按 `pyproject.toml` 安装依赖，并检查 FastAPI 与 Starlette 版本是否兼容，再根据首个 traceback 定位问题。只有失败断言或日志指向数值精度时，才按上述小数据输入核查总额与贡献。
+
 ### 浏览器依赖准备
 
 浏览器冒烟脚本需要 Playwright 和与其版本匹配的 Chromium。请在运行脚本的同一 Python 环境中安装依赖，并提前准备浏览器：
