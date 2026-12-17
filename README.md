@@ -228,6 +228,28 @@ python -m report_workbench compare-report 旧报告.md 新报告.md
 python scripts/smoke_report_comparison.py
 ```
 
+### 保存并复用报告模板
+
+安装项目后，可用命令行将章节结构保存为模板，再生成 Markdown 报告：
+
+```bash
+report-workbench template create "月度经营复盘" \
+  --section "经营概览" --section "风险与建议" \
+  --instructions "总结主要指标及其变化" --directory ./report-templates
+report-workbench template list --directory ./report-templates
+report-workbench template apply "月度经营复盘" \
+  --output ./reports/月度经营复盘.md --directory ./report-templates
+```
+
+也可以从已有 Markdown 文件创建模板：
+
+```bash
+report-workbench template create "季度复盘" \
+  --source ./reports/季度复盘.md --directory ./report-templates
+```
+
+不指定 `--directory` 时，模板保存在默认本地目录：`$XDG_CONFIG_HOME/report-workbench/templates`；未设置 `XDG_CONFIG_HOME` 时为 `~/.config/report-workbench/templates`。`create`、`list` 和 `apply` 使用同一默认目录。指定 `--directory` 可将模板隔离到其他目录；列出或应用该目录中的模板时，也要传入相同目录。目录之间不会互相搜索。`apply` 会把生成的 Markdown 报告写入 `--output` 指定的文件。
+
 ### 并排核对同一报告的两个版本
 
 在同一份已完成报告中，展开“编辑报告 Markdown”，填写版本名称（如“初稿”）并点击“保存编辑”；修改标题、正文或表格后，再填写另一个名称（如“修订稿”）并保存。报告详情下方的“保存版本对比”会列出这份报告的已保存版本；选择较早和较新的版本并点击“比较整份报告”，即可按章节查看新增、删除、修改和未变化内容。新增或删除的整章会在相应一侧显示内容、另一侧标记为空；修改章节会并排显示修改前后的文字、表格或图片。勾选“只看变化”可隐藏未变化章节，点击变化项可跳转到正文对应位置。比较只读取已保存版本，不会保存当前未保存的编辑内容。
