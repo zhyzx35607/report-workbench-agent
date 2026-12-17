@@ -338,13 +338,21 @@ python scripts/smoke_report_current_head.py
 
 脚本只在 `$TMPDIR` 中创建合成 CSV，并调用上面的真实命令行入口。输入覆盖基准值 `1e38` 与当前值 `1e38 + 1e-38`，逐项核对总额、细微变化、华东分组贡献、报告关键文字，以及 HTML、Markdown 和贡献 CSV 三个产物；不会调用模拟生成器或改动仓库数据。
 
-#### 本次测试复发定位记录
+#### 当前 HEAD 官方状态与回归验证（2026-12-17）
 
-官方失败运行 [49965567852](https://github.com/zhyzx35607/report-workbench-agent/actions/runs/49965567852) 对应提交 `624ce05ce7d2c68399b21e006374ef214dca71ea`。GitHub 作业元数据显示 Python 3.11 和 3.12 的 `python -m pytest -q` 步骤均失败，3.12 job 最终为 failure，3.11 job 在该步骤失败后标记为 cancelled。官方日志下载接口返回 403，并说明需要仓库管理员权限，因此本记录区分官方作业状态与本地失败复现结果。
+本轮验证基线 `99c5798642435650b7dfc477ba49da4cba1ba960` 的官方 Actions 运行 [50015834390](https://github.com/zhyzx35607/report-workbench-agent/actions/runs/50015834390) 已完成且结论为 success。官方作业元数据确认 Python 3.11 和 3.12 两个矩阵的依赖安装、完整 pytest、方差简报专项 pytest 和 Node 测试步骤全部成功；日志下载接口返回 HTTP 403。由于该 HEAD 没有失败的官方作业，不能提供或虚构当前提交的失败日志、失败 traceback 或失败输入。
 
-可复现输入是 `624ce05` 的源码快照本身：在项目测试依赖已安装的 Python 3.11 或 3.12 环境中运行 `python -m pytest -q`，pytest 导入 `report_workbench.app` 时会在第 56 行遇到 `<<<<<<< HEAD`，并因 `SyntaxError` 在收集阶段停止；此时尚未读取任何 CSV，也未运行报告 CLI。两种 Python 版本的本地完整复现均报告 36 个收集错误，受影响的测试模块为：`tests/test_agent.py`、`tests/test_app_v2.py`、`tests/test_brand_kit_smoke.py`、`tests/test_budget_variance_api.py`、`tests/test_chapter_reorder_api.py`、`tests/test_citation_checker_smoke.py`、`tests/test_client_packs_smoke.py`、`tests/test_csv_crosstab_api.py`、`tests/test_docx_import.py`、`tests/test_edition_compare_api.py`、`tests/test_email_digest_api.py`、`tests/test_executive_summary_api.py`、`tests/test_grouped_csv_comparison_api.py`、`tests/test_grouped_csv_summary_api.py`、`tests/test_offline_html_export.py`、`tests/test_outline_export_api.py`、`tests/test_print_layout_smoke.py`、`tests/test_print_layout_style_library_smoke.py`、`tests/test_report_chart_table_api.py`、`tests/test_report_csv_table_refresh.py`、`tests/test_report_source_index_api.py`、`tests/test_report_templates.py`、`tests/test_report_version_compare.py`、`tests/test_reusable_blocks_api.py`、`tests/test_review_comments_smoke.py`、`tests/test_review_sharing_smoke.py`、`tests/test_section_checklists_smoke.py`、`tests/test_section_version_compare.py`、`tests/test_slide_export.py`、`tests/test_source_footnotes_api.py`、`tests/test_standalone_report_export.py`、`tests/test_table_of_contents_smoke.py`、`tests/test_table_workbook_smoke.py`、`tests/test_v02.py`、`tests/test_weekly_brief_smoke.py`、`tests/test_workbench.py`。这些收集错误有相同的导入语法根因。
+本地按 `.github/workflows/test.yml` 的命令在 Python 3.11 和 3.12 分别复跑，完整测试均为 `360 passed`，专项测试均为 `9 passed`；Node 测试为 `60 passed`。另运行 `python scripts/smoke_report_current_head.py`，使用 `1e38` 与 `1e38 + 1e-38` 合成输入调用真实 CLI，核对基准总额 `100000000000000000000000000000000000000`、当前总额 `100000000000000000000000000000000000000.00000000000000000000000000000000000001`、总变化及华东贡献 `1E-38`，并检查 HTML、Markdown、贡献 CSV 的关键文字、汇总值和文件均已生成。
 
-相较上次成功提交 `2f34837`，`624ce05` 合入筛选分组 HTML 导出并调整方差简报导出；`report_workbench/app.py` 同时引入该导出的导入和路由。导入合并留下 `<<<<<<< HEAD`、`=======`、`>>>>>>> origin/ai/auto-20280216-report-workbench-html-share` 冲突标记，这是两种 Python 版本共同的直接根因。后续主线已修复 `app.py` 的冲突。本次失败与方差简报 Decimal 精度处理无关，因此保留该模块的既有修复。
+相较上次成功提交 `2f34837`，当前 HEAD 后续包含 `d484382` 的筛选后汇总 HTML 导出与依赖约束变更、`d485a83` 的 CLI 冒烟及入口测试，以及 `99c5798` 对导出汇总值的断言增强。当前官方矩阵和本地复跑均未显示这些变化导致 Python 3.11/3.12 测试失败，因此没有证据支持再改生产代码。
+
+#### 历史失败复现（旧提交）
+
+官方失败运行 [49965567852](https://github.com/zhyzx35607/report-workbench-agent/actions/runs/49965567852) 对应旧提交 `624ce05ce7d2c68399b21e006374ef214dca71ea`，不是当前 HEAD。GitHub 作业元数据显示 Python 3.11 和 3.12 的 `python -m pytest -q` 步骤均失败，3.12 job 最终为 failure，3.11 job 在该步骤失败后标记为 cancelled。官方日志下载接口返回 403，因此以下 traceback 是对该旧源码快照的本地复现，不冒充官方日志。
+
+可复现输入是旧源码快照 `624ce05ce7d2c68399b21e006374ef214dca71ea`：在该版本安装测试依赖后，分别使用 Python 3.11、3.12 运行 `python -m pytest -q`。本地两次复现均在收集阶段报告 36 个错误；首个 traceback 指向 `report_workbench/app.py:56` 的未解决标记 `<<<<<<< HEAD`，具体 `SyntaxError` 是 `invalid syntax`。测试还未读取 CSV 或调用报告 CLI，因此这个历史失败输入是源码快照，不是业务 CSV。
+
+相较当时的基线 `2f34837`，旧提交 `624ce05` 合入筛选分组 HTML 导出并调整方差简报导出；`report_workbench/app.py` 同时引入该导出的导入和路由。导入合并留下 `<<<<<<< HEAD`、`=======`、`>>>>>>> origin/ai/auto-20280216-report-workbench-html-share` 冲突标记，这是两种 Python 版本共同的直接根因。后续主线已修复 `app.py` 的冲突。该历史失败与方差简报 Decimal 精度处理无关；不能将其误判为当前 HEAD 的复发。
 
 本次真实 CLI 冒烟使用的可复现业务输入是基准值 `1e38`、当前值 `1e38 + 1e-38`，分组为“华东”。实跑结果为基准总额 `100000000000000000000000000000000000000`、当前总额 `100000000000000000000000000000000000000.00000000000000000000000000000000000001`、总变化与华东贡献均为 `1E-38`。脚本逐项核对 CLI 摘要、贡献 CSV，以及 HTML 和 Markdown 中的基准总额、当前总额、分组贡献、关键文字和输出文件。
 
