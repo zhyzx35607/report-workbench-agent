@@ -10,6 +10,8 @@ class _ReportComparisonArgumentParser(ChineseArgumentParser):
     def error(self, message: str) -> None:
         if "compare-report" in self.prog and message.startswith("the following arguments are required:"):
             message = "请提供旧报告和新报告的文件路径。"
+        elif "export-report" in self.prog and message.startswith("the following arguments are required:"):
+            message = "请提供要导出的 Markdown 报告文件。"
         super().error(message)
 
 
@@ -33,6 +35,20 @@ def _parser() -> tuple[ChineseArgumentParser, ChineseArgumentParser]:
     )
     compare_parser.add_argument("old_report", type=Path, help="旧报告 Markdown 文件")
     compare_parser.add_argument("new_report", type=Path, help="新报告 Markdown 文件")
+
+    export_parser = subparsers.add_parser(
+        "export-report",
+        help="将 Markdown 报告导出为独立 HTML 页面",
+        description="将 Markdown 报告导出为可在本地浏览器打开的独立 HTML 页面。",
+    )
+    export_parser.add_argument("report", type=Path, help="报告 Markdown 文件")
+    export_parser.add_argument(
+        "--format",
+        choices=("html", "offline-html"),
+        default="html",
+        help="输出格式：普通 HTML 或单文件离线 HTML（默认：html）",
+    )
+    export_parser.add_argument("--output", "-o", type=Path, help="输出文件路径，默认与输入同目录同名")
     return parser, compare_parser
 
 
@@ -55,6 +71,42 @@ def main(argv: list[str] | None = None) -> None:
             print("报告比较完成。")
         else:
             print(result)
+        return
+
+    if args.command == "export-report":
+        if not args.report.is_file():
+            parser.error(f"报告文件不存在或不是普通文件：{args.report}")
+        output_path = args.output or args.report.with_suffix(
+            ".offline.html" if args.format == "offline-html" else ".html"
+        )
+        if args.report.resolve() == output_path.resolve():
+            parser.error("输出文件不能覆盖输入 Markdown 报告。")
+
+        try:
+            markdown = args.report.read_text(encoding="utf-8")
+            from markdown_it import MarkdownIt
+            from report_workbench.app import export_html
+
+            title = args.report.stem
+            for token in MarkdownIt("commonmark").parse(markdown):
+                if token.type == "heading_open" and token.tag == "h1":
+                    inline = next(
+                        (item for item in token.children or [] if item.type == "inline"),
+                        None,
+                    )
+                    if inline is not None and inline.content.strip():
+                        title = inline.content.strip()
+                    break
+            document = export_html(markdown, title)
+            if args.format == "offline-html":
+                from report_workbench_agent.offline_html import export_offline_html
+
+                document = export_offline_html(document)
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            output_path.write_text(document, encoding="utf-8")
+        except (OSError, UnicodeError, ValueError) as exc:
+            parser.error(f"无法导出报告：{exc}")
+        print(f"已导出 HTML 报告：{output_path}")
         return
 
     import uvicorn

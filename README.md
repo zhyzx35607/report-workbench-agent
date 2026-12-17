@@ -69,8 +69,23 @@ python -m report_workbench
 ### 下载离线 HTML
 
 1. 打开已完成的报告。如果修改过报告正文，先点击“保存编辑”。按需调整“显示章节目录”。
-2. 在“报告与证据”标题旁点击 **下载离线 HTML**，将 `报告-<报告编号前 8 位>.offline.html` 文件下载到本地。
-3. 双击下载的文件，在浏览器中打开。停止工作台并断开网络后，仍可查看报告正文、表格、内嵌图表和通过报告编辑器插入的图片。目录和来源引用可以在文件内跳转，访问外部来源网页需要联网。
+2. 在“报告与证据”区域点击 **↓ HTML** 下载普通 HTML，或点击 **下载离线 HTML** 获取单文件版本。离线文件名为 `报告-<报告编号前 8 位>.offline.html`。
+3. 双击下载的 HTML 文件即可在本地浏览器中打开。离线版本在工作台停止、断网时仍可查看报告正文、表格、内嵌图表和通过报告编辑器插入的图片；目录和来源引用可以在文件内跳转，访问外部来源网页需要联网。
+
+已有 Markdown 报告也可以直接通过命令行导出，无需启动工作台：
+
+```bash
+python -m report_workbench export-report 报告.md
+python -m report_workbench export-report 报告.md --format offline-html
+```
+
+第一条命令生成同目录的 `报告.html`，第二条生成单文件 `报告.offline.html`。也可用 `--output 导出目录/分享版.html` 指定位置；生成后双击文件即可在本地浏览器打开。页面保留报告标题、章节、段落、列表和表格；工作台中的 Markdown、HTML、离线 HTML 等现有导出方式不受影响。
+
+可用真实工作台、隔离样例和本地 Chromium 验证生成、下载及本地打开流程：
+
+```bash
+python scripts/smoke_report_html_preview.py
+```
 
 ### 三分钟演示提纲
 
