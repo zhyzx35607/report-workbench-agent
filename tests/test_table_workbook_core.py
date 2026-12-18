@@ -4,7 +4,12 @@ from io import BytesIO
 from openpyxl import load_workbook
 import pytest
 
-from report_workbench_agent.table_workbook import build_workbook, list_tables
+from report_workbench_agent.table_workbook import (
+    build_workbook,
+    export_all_tables_csv,
+    export_table_csv,
+    list_tables,
+)
 
 
 REPORT = """# 示例经营报告
@@ -83,3 +88,35 @@ def test_explicit_numbers_enforce_excel_precision_limit():
     workbook = load_workbook(BytesIO(build_workbook("精度报告", safe_markdown, [safe_table["id"]])))
     assert workbook.active["B6"].value == 123456789012345
     assert workbook.active["B6"].data_type == "n"
+
+
+def test_csv_exports_preserve_markdown_table_values_and_write_utf8_bom(tmp_path):
+    markdown = r'''## 数据
+
+| 地区 | 说明 | 空值 | 路径 |
+| --- | --- | --- | --- |
+| 华东 | 含逗号,和"引号" |  | A\|B |
+'''
+    single_path = tmp_path / "单表.csv"
+    exported = export_table_csv(markdown, 1, single_path)
+    assert exported == single_path
+    assert single_path.read_bytes().startswith(b"\xef\xbb\xbf")
+
+    import csv
+
+    with single_path.open(encoding="utf-8-sig", newline="") as csv_file:
+        assert list(csv.reader(csv_file)) == [
+            ["地区", "说明", "空值", "路径"],
+            ["华东", '含逗号,和"引号"', "", "A|B"],
+        ]
+
+    paths = export_all_tables_csv(markdown + "\n\n## 后续\n\n| 项目 | 数值 |\n| --- | --- |\n| 新客 | 3 |\n", tmp_path / "全部")
+    assert [path.name for path in paths] == ["表格-01.csv", "表格-02.csv"]
+    assert all(path.read_bytes().startswith(b"\xef\xbb\xbf") for path in paths)
+
+
+def test_csv_export_rejects_missing_tables_and_table_numbers(tmp_path):
+    with pytest.raises(ValueError, match="报告中没有 Markdown 表格"):
+        export_all_tables_csv("# 空报告", tmp_path)
+    with pytest.raises(ValueError, match="未找到第 2 张表格"):
+        export_table_csv("| A |\n| --- |\n| B |", 2, tmp_path / "不存在.csv")

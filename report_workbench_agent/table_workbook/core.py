@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import csv
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 from io import BytesIO
 import json
+from pathlib import Path
 import re
 
 from markdown_it import MarkdownIt
@@ -140,6 +142,38 @@ def list_tables(markdown: str) -> list[dict]:
     return [
         {key: table[key] for key in ("id", "section", "caption", "headers", "rows", "cell_types")}
         for table in _extract(markdown)
+    ]
+
+
+def _write_table_csv(table: dict, output_path: Path) -> Path:
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with output_path.open("w", encoding="utf-8-sig", newline="") as output_file:
+        writer = csv.writer(output_file)
+        writer.writerow(table["headers"])
+        writer.writerows(table["rows"])
+    return output_path
+
+
+def export_table_csv(markdown: str, table_number: int, output_path: str | Path) -> Path:
+    """Export one 1-based Markdown table to a spreadsheet-friendly CSV file."""
+    tables = _extract(markdown)
+    if not tables:
+        raise ValueError("报告中没有 Markdown 表格。")
+    if table_number < 1 or table_number > len(tables):
+        raise ValueError(f"未找到第 {table_number} 张表格。")
+    return _write_table_csv(tables[table_number - 1], Path(output_path))
+
+
+def export_all_tables_csv(markdown: str, output_dir: str | Path) -> list[Path]:
+    """Export every Markdown table to numbered UTF-8 BOM CSV files."""
+    tables = _extract(markdown)
+    if not tables:
+        raise ValueError("报告中没有 Markdown 表格。")
+
+    directory = Path(output_dir)
+    return [
+        _write_table_csv(table, directory / f"表格-{number:02d}.csv")
+        for number, table in enumerate(tables, start=1)
     ]
 
 

@@ -94,6 +94,26 @@ python -m report_workbench export-report 报告.md --format offline-html
 python -m report_workbench export-report "examples/docx-export/示例-青禾服务简报.md" --format offline-html --output "./exports/青禾服务简报.offline.html"
 ```
 
+### 从 Markdown 报告导出表格 CSV
+
+已有 Markdown 报告可通过命令行列出其中的表格，并将单张表或全部表格导出为 CSV。命令只在本机读取报告并写出 CSV，不启动工作台、不调用模型，也不会修改原报告。
+
+在仓库根目录且项目依赖已安装时，可用以下命令查看清单、导出第二张表和导出全部表格：
+
+```bash
+python -m report_workbench report-tables "examples/table-workbook/示例销售报告.md"
+python -m report_workbench export-table-csv "examples/table-workbook/示例销售报告.md" --table 2 --output "导出/表格.csv"
+python -m report_workbench export-table-csv "examples/table-workbook/示例销售报告.md" --all --output-dir "导出/表格"
+```
+
+第一条命令显示报告中可导出的表格及其编号；将列表中的编号传给 `--table`，即可只导出对应表格。使用 `--all` 和 `--output-dir` 会将每张表分别写成 CSV 文件。导出完成后，可用 Excel、LibreOffice Calc、Numbers 或文本编辑器打开 CSV；如果需要保留前导零或避免表格软件自动识别日期、长数字，建议从软件的“导入 CSV/文本”功能打开并按需指定列类型。
+
+在仓库根目录运行隔离样例的 CLI 冒烟验证，可检查表格清单、单表和全部表格 CSV 内容，并确认原始报告没有被修改：
+
+```bash
+python scripts/smoke_report_table_csv.py
+```
+
 可用合成报告和预装 Chromium 验证真实 CLI 导出后以本地文件离线打开，并核对重名章节的目录跳转、打印时隐藏目录导航，以及样例中的脚本字符串只作为文本展示、不执行。在仓库根目录、已激活的 Python 环境中运行：
 
 ```bash
