@@ -145,6 +145,18 @@ def test_offline_export_keeps_dangerous_markdown_and_raw_html_inert(dangerous_ur
         "https://example.org/report?a=1&b=2", "#安全正文",
     ]
     assert not {"script", "iframe", "object", "embed"}.intersection(document.elements)
+    assert all(
+        attribute.lower() != "srcdoc" and not attribute.lower().startswith("on")
+        for elements in document.elements.values()
+        for element in elements
+        for attribute in element
+    )
+    policies = [
+        meta["content"] for meta in document.elements["meta"]
+        if meta.get("http-equiv", "").lower() == "content-security-policy"
+    ]
+    assert len(policies) == 1
+    assert "default-src 'none'" in policies[0]
 
 
 def test_offline_export_keeps_print_furniture_in_document_flow():
@@ -199,9 +211,11 @@ def test_offline_export_downloads_safe_html_with_report_navigation(tmp_path):
                 "UPDATE jobs SET sources=? WHERE id=? AND workspace=?",
                 (json.dumps(sources, ensure_ascii=False), report_id, workspace),
             )
+        before_export = client.get(f"/api/jobs/{report_id}").raise_for_status().json()
         response = client.get(
             f"/api/jobs/{report_id}/export/offline-html", params={"include_toc": True}
         )
+        after_export = client.get(f"/api/jobs/{report_id}").raise_for_status().json()
 
     assert response.status_code == 200, response.text
     assert response.headers["content-disposition"] == (
@@ -232,6 +246,7 @@ def test_offline_export_downloads_safe_html_with_report_navigation(tmp_path):
     assert title in document.text
     assert body in document.text
     assert not {"script", "iframe", "img"}.intersection(document.elements)
+    assert after_export == before_export
 
 
 def test_offline_export_preserves_tables_charts_and_uploaded_images(tmp_path):
