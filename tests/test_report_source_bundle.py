@@ -43,8 +43,13 @@ def test_bundle_reports_cli_builds_ordered_contents_and_source_index(tmp_path, c
     assert "[第一份报告](#chapter-1)" in assembled
     assert "[第二份报告](#chapter-2)" in assembled
     assert "## 来源索引" in assembled
-    assert "第一份报告.md" in assembled
-    assert "第二份报告.md" in assembled
+    source_index = assembled.split("## 来源索引\n", 1)[1].split("\n<a id=", 1)[0]
+    source_rows = [line for line in source_index.splitlines() if line.startswith("| [")]
+    assert len(source_rows) == 2
+    assert source_rows[0].startswith("| [第一份报告](#chapter-1) | [")
+    assert "第一份报告.md" in source_rows[0]
+    assert source_rows[1].startswith("| [第二份报告](#chapter-2) | [")
+    assert "第二份报告.md" in source_rows[1]
     assert assembled.index("第一份正文内容。") < assembled.index("第二份正文内容。")
     assert first_input.read_bytes() == first_markdown.encode("utf-8")
     assert second_input.read_bytes() == second_markdown.encode("utf-8")

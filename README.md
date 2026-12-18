@@ -126,7 +126,7 @@ python scripts/smoke_report_html_export.py
 
 ### 汇编多份 Markdown 报告
 
-可按输入顺序将多份 Markdown 报告合并为一份，并生成章节目录与来源索引。命令只读取原文件并写入汇编稿，不会修改输入文件。安装项目后也可将 `python -m report_workbench` 换为 `report-workbench`：
+至少提供两份 Markdown 报告；命令按输入顺序合并正文、生成章节目录与来源索引，并在输出目录不存在时自动创建目录。命令只读取原文件并写入汇编稿，不会修改输入文件。安装项目后也可将 `python -m report_workbench` 换为 `report-workbench`：
 
 ```bash
 python -m report_workbench bundle-reports "examples/edition_compare/edition-1.md" "examples/edition_compare/edition-2.md" --output "exports/报告汇编.md"
@@ -535,8 +535,8 @@ node --test tests/ui-races.test.cjs
 两版 Python 均额外执行 `python scripts/smoke_current_head_ci_recovery.py`，实际输出一致：
 
 ```text
-Current HEAD real report CLI smoke passed
-Generated and checked HTML, Markdown, and contribution CSV artifacts (300 → 320; +20).
+当前版本的真实报告 CLI 冒烟验证通过
+已生成并核验 HTML、Markdown 和贡献 CSV 文件（300 → 320；增加 20）。
 ```
 
 #### 历史失败复现与修复对应关系

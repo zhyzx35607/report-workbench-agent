@@ -74,11 +74,17 @@ def main() -> None:
         assert output_report.is_file(), "CLI 未生成汇编报告文件。"
         bundled = output_report.read_text(encoding="utf-8")
 
-        assert "目录" in bundled, "汇编报告缺少目录。"
-        assert "来源索引" in bundled, "汇编报告缺少来源索引。"
+        assert "## 目录" in bundled, "汇编报告缺少目录。"
+        assert "## 来源索引" in bundled, "汇编报告缺少来源索引。"
         assert "第一份报告章节" in bundled, "汇编报告缺少第一份报告章节。"
         assert "第二份报告章节" in bundled, "汇编报告缺少第二份报告章节。"
-        assert bundled.find("第一份报告章节") < bundled.find("第二份报告章节"), (
+        contents = bundled.split("## 目录\n", 1)[1].split("\n## 来源索引\n", 1)[0]
+        assert contents.index("[第一份合成报告](#chapter-1)") < contents.index(
+            "[第二份合成报告](#chapter-2)"
+        ), "目录章节未按指定输入顺序排列。"
+        assert bundled.find("<a id=\"chapter-1\"></a>") < bundled.find(
+            "<a id=\"chapter-2\"></a>"
+        ), (
             "汇编报告章节未按指定输入顺序排列。"
         )
 
@@ -94,11 +100,20 @@ def main() -> None:
         second_source_line = next(
             (line for line in source_index.splitlines() if second_report.name in line), ""
         )
-        assert first_source_line and quote(first_report.name, safe="/:@-._~") in first_source_line, (
+        assert first_source_line.startswith("| [第一份合成报告](#chapter-1) | ["), (
+            "来源索引未将第一份报告章节映射到正确的输入文件。"
+        )
+        assert quote(first_report.name, safe="/:@-._~") in first_source_line, (
             "来源索引未正确映射第一份输入文件。"
         )
-        assert second_source_line and quote(second_report.name, safe="/:@-._~") in second_source_line, (
+        assert second_source_line.startswith("| [第二份合成报告](#chapter-2) | ["), (
+            "来源索引未将第二份报告章节映射到正确的输入文件。"
+        )
+        assert quote(second_report.name, safe="/:@-._~") in second_source_line, (
             "来源索引未正确映射第二份输入文件。"
+        )
+        assert source_index.index(first_source_line) < source_index.index(second_source_line), (
+            "来源索引未按指定输入顺序排列。"
         )
         assert first_report.read_bytes() == first_bytes, "第一份原始报告字节发生变化。"
         assert second_report.read_bytes() == second_bytes, "第二份原始报告字节发生变化。"
