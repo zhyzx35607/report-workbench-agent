@@ -20,6 +20,10 @@ class _ReportComparisonArgumentParser(ChineseArgumentParser):
             "the following arguments are required:"
         ):
             message = "请提供模板名称；可先运行 report-workbench template list 查看可用模板。"
+        elif self.prog.endswith("report-section-word-count") and message.startswith(
+            "the following arguments are required:"
+        ):
+            message = "请提供要统计的 Markdown 报告文件。"
         super().error(message)
 
 
@@ -43,6 +47,13 @@ def _parser() -> tuple[ChineseArgumentParser, ChineseArgumentParser]:
     )
     compare_parser.add_argument("old_report", type=Path, help="旧报告 Markdown 文件")
     compare_parser.add_argument("new_report", type=Path, help="新报告 Markdown 文件")
+
+    word_count_parser = subparsers.add_parser(
+        "report-section-word-count",
+        help="统计 Markdown 报告各章节和全文字数",
+        description="按 Markdown 标题统计报告各章节及全文正文的字数。",
+    )
+    word_count_parser.add_argument("report", type=Path, help="要统计的报告 Markdown 文件")
 
     export_parser = subparsers.add_parser(
         "export-report",
@@ -121,6 +132,33 @@ def main(argv: list[str] | None = None) -> None:
             print("报告比较完成。")
         else:
             print(result)
+        return
+
+    if args.command == "report-section-word-count":
+        if not args.report.is_file():
+            parser.error(f"报告文件不存在或不是普通文件：{args.report}")
+
+        try:
+            from report_workbench.report_word_count import count_report_word_sections
+
+            markdown = args.report.read_text(encoding="utf-8")
+            sections, total = count_report_word_sections(markdown)
+        except (OSError, UnicodeError, ValueError) as exc:
+            parser.error(f"无法统计报告字数：{exc}")
+
+        print(f"报告：{args.report}")
+        print("章节字数（子章节单独统计，不重复计入父章节）：")
+        if sections:
+            for section in sections:
+                label = f"{section.title}：{section.words} 字"
+                if section.words == 0:
+                    label += "（空章节，暂无可统计正文）"
+                print(f"- {label}")
+        else:
+            print("- 未发现章节正文。")
+        print(f"全文字数：{total} 字")
+        if total == 0:
+            print("提示：报告正文为空，暂无可统计内容。")
         return
 
     if args.command == "export-report":
