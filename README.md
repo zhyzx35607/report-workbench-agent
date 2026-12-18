@@ -231,18 +231,30 @@ python -m report_workbench --host 127.0.0.1 --port 8767
 
 ### 用命令行比较两份已导出的报告
 
-在仓库根目录运行以下命令，比较两份已经导出的 Markdown 或 TXT 报告文件：
+作者和审核者可以用此命令核对两份已保存的 Markdown 或 TXT 报告，不必来回翻阅，也不会调用模型或改写原报告。比较结果按章节列出新增、删除、修改和未变化项；修改章节会附逐行差异。指定 `--output` 可将同一份结果显示在终端并导出为可继续编辑的 Markdown 审阅稿。
+
+仓库提供两份合成示例：[旧稿](examples/report-revision-compare/旧稿.md)和[新稿](examples/report-revision-compare/新稿.md)。在仓库根目录运行完整比较及导出命令：
 
 ```bash
-python -m report_workbench compare-report 旧报告.md 新报告.md
+python -m report_workbench compare-report \
+  "examples/report-revision-compare/旧稿.md" \
+  "examples/report-revision-compare/新稿.md" \
+  --output "./exports/北区运营报告-审阅稿.md"
 ```
 
-命令会按章节列出新增、删除和修改的内容。两份报告相同时会提示无变化；如果报告中缺少可识别的可比较内容，也会给出相应提示。
+输出目录不存在时会自动创建。审阅稿会标明旧稿和新稿，并归纳新增的“新增区域”、删除的“已结束活动”、修改的正文和同名章节，以及未变化章节。两份报告相同时会明确提示未发现变化，并列出未变化章节。比较只读取文件；生成的 Markdown 与终端结果一致。
 
-运行真实 CLI 冒烟验证（使用隔离的样例文件）：
+也可以比较自己的报告文件：
 
 ```bash
-python scripts/smoke_report_comparison.py
+python -m report_workbench compare-report ./reports/初稿.md ./reports/修订稿.md \
+  --output ./审阅稿/修订对比.md
+```
+
+运行真实 CLI 冒烟验证：脚本通过正式报告导入入口在临时目录创建报告，实际执行比较和离线 HTML 导出命令，并核对两份原稿未被修改：
+
+```bash
+python scripts/smoke_report_revision_compare.py
 ```
 
 ### 保存并复用报告模板
@@ -286,6 +298,16 @@ python scripts/smoke_report_section_word_count.py
 ### 并排核对同一报告的两个版本
 
 在同一份已完成报告中，展开“编辑报告 Markdown”，填写版本名称（如“初稿”）并点击“保存编辑”；修改标题、正文或表格后，再填写另一个名称（如“修订稿”）并保存。报告详情下方的“保存版本对比”会列出这份报告的已保存版本；选择较早和较新的版本并点击“比较整份报告”，即可按章节查看新增、删除、修改和未变化内容。新增或删除的整章会在相应一侧显示内容、另一侧标记为空；修改章节会并排显示修改前后的文字、表格或图片。勾选“只看变化”可隐藏未变化章节，点击变化项可跳转到正文对应位置。比较只读取已保存版本，不会保存当前未保存的编辑内容。
+
+### 比较两份不同的已完成报告
+
+如果要比较两份不同报告，而不是同一报告的保存版本，使用工作台顶部导航中的“比较报告版本”。分别在“较早版本”和“较新版本”中选择已完成报告，点击“比较版本”查看按章节标题自动配对的变化；若章节改名或配对不正确，可在未匹配章节中手动配对并更新比较。勾选“只看有变化章节”可隐藏未变化章节，点击“↓ 下载独立 HTML”可导出可单独打开的比较报告。此入口比较两份报告，不读取同一报告的保存版本历史；完整说明见[报告保存版本对比](docs/report-version-compare.md)。
+
+可用[合成的两版报告示例](examples/edition_compare/)和真实浏览器冒烟脚本验证此流程：
+
+```bash
+python scripts/smoke-edition-compare.py
+```
 
 ### 查看和恢复整份报告的保存版本
 

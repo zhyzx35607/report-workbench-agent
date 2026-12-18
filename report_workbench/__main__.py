@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 
 from report_workbench_agent.cli_i18n import ChineseArgumentParser
 
@@ -43,10 +44,17 @@ def _parser() -> tuple[ChineseArgumentParser, ChineseArgumentParser]:
     compare_parser = subparsers.add_parser(
         "compare-report",
         help="比较两份 Markdown 报告",
-        description="比较旧报告和新报告的内容。",
+        description="比较旧稿和新稿的章节与正文，展示逐行差异并可导出 Markdown 审阅稿。",
     )
-    compare_parser.add_argument("old_report", type=Path, help="旧报告 Markdown 文件")
-    compare_parser.add_argument("new_report", type=Path, help="新报告 Markdown 文件")
+    compare_parser.add_argument(
+        "old_report", type=Path, metavar="旧稿", help="旧报告 Markdown 文件"
+    )
+    compare_parser.add_argument(
+        "new_report", type=Path, metavar="新稿", help="新报告 Markdown 文件"
+    )
+    compare_parser.add_argument(
+        "--output", "-o", type=Path, help="导出 Markdown 审阅稿；默认只显示在终端"
+    )
 
     word_count_parser = subparsers.add_parser(
         "report-section-word-count",
@@ -121,17 +129,27 @@ def main(argv: list[str] | None = None) -> None:
         for report_path, label in ((args.old_report, "旧报告"), (args.new_report, "新报告")):
             if not report_path.is_file():
                 compare_parser.error(f"{label}文件不存在或不是普通文件：{report_path}")
+        if args.output is not None and args.output.resolve() in {
+            args.old_report.resolve(),
+            args.new_report.resolve(),
+        }:
+            compare_parser.error("Markdown 审阅稿不能覆盖旧报告或新报告。")
 
         try:
             from report_workbench_agent.report_comparison import compare_report_files
 
             result = compare_report_files(args.old_report, args.new_report)
+            if args.output is not None:
+                args.output.parent.mkdir(parents=True, exist_ok=True)
+                args.output.write_text(result, encoding="utf-8")
         except (OSError, ValueError) as exc:
-            compare_parser.error(f"无法比较报告：{exc}")
+            compare_parser.error(f"无法比较或导出报告：{exc}")
         if result is None:
             print("报告比较完成。")
         else:
-            print(result)
+            print(result, end="" if result.endswith("\n") else "\n")
+        if args.output is not None:
+            print(f"已导出 Markdown 审阅稿：{args.output}", file=sys.stderr)
         return
 
     if args.command == "report-section-word-count":
