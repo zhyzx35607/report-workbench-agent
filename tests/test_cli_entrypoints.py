@@ -5,6 +5,73 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
+
+@pytest.mark.parametrize("output_format", ["html", "offline-html"])
+@pytest.mark.parametrize("markdown", ["", " \t\n\u3000\r\n"])
+def test_export_report_cli_rejects_empty_report(tmp_path, output_format, markdown):
+    source = tmp_path / "空报告.md"
+    output = tmp_path / "导出" / "空报告.html"
+    source.write_text(markdown, encoding="utf-8")
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "report_workbench",
+            "export-report",
+            str(source),
+            "--format",
+            output_format,
+            "--output",
+            str(output),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=Path(__file__).resolve().parents[1],
+    )
+
+    assert result.returncode == 2
+    assert "报告内容为空，请填写 Markdown 报告后再导出" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not result.stdout
+    assert not output.parent.exists()
+
+
+@pytest.mark.parametrize("output_format", ["html", "offline-html"])
+def test_export_report_cli_reports_output_write_failure(tmp_path, output_format):
+    source = tmp_path / "报告.md"
+    output = tmp_path / "输出.html"
+    source.write_text("# 报告\n\n报告正文。\n", encoding="utf-8")
+    output.mkdir()
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "report_workbench",
+            "export-report",
+            str(source),
+            "--format",
+            output_format,
+            "--output",
+            str(output),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=Path(__file__).resolve().parents[1],
+    )
+
+    assert result.returncode == 2
+    assert "无法导出报告" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not result.stdout
+    assert output.is_dir()
+    assert not list(output.iterdir())
+
 
 def test_variance_brief_cli_compares_csv_files(tmp_path):
     baseline = tmp_path / "基准.csv"
@@ -69,6 +136,21 @@ def test_variance_brief_help_uses_chinese_argument_parser():
     assert result.returncode == 0
     assert "用法：" in result.stdout
     assert "位置参数" in result.stdout
+
+
+def test_report_export_help_has_one_chinese_usage_prefix():
+    result = subprocess.run(
+        [sys.executable, "-m", "report_workbench", "export-report", "--help"],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=Path(__file__).resolve().parents[1],
+    )
+
+    assert result.returncode == 0
+    assert result.stdout.startswith("用法：report-workbench export-report ")
+    assert "用法：用法：" not in result.stdout
+    assert "--format {html,offline-html}" in result.stdout
 
 
 def test_report_workbench_template_cli_create_list_and_apply(tmp_path):

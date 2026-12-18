@@ -6,6 +6,13 @@
 
 ![报告工作台界面](docs/screenshots/v02-workbench.jpg)
 
+## 功能亮点
+
+- **本地优先分析**：规则模式可在不配置模型账号的情况下生成报告；需要时可配置兼容接口，让模型基于已解析的资料补充解读。
+- **可核对、可编辑**：报告支持 Markdown 编辑、版本保存与比较，也可按章节查看正文实际引用的资料来源。
+- **多格式交付**：支持 Markdown、HTML、单文件离线 HTML、PDF、PowerPoint 和 Word；表格可另存为 Excel。
+- **离线分享**：可从已有 Markdown 报告通过命令行导出单文件 HTML，用浏览器打开、阅读和打印。
+
 ## 产品流程
 
 1. **准备资料**：上传或粘贴 CSV、JSON、JSONL、SQLite、`.sheets` 工作表集合、Markdown 或 TXT；也可以先用页面内的合成样例。
@@ -33,7 +40,7 @@ sh start.sh
 
 启动后打开 <http://127.0.0.1:8767>。脚本会在系统临时目录创建并复用虚拟环境；首次运行会安装依赖，因此需要网络。之后规则模式可在无模型服务的情况下本地使用。按 `Ctrl+C` 停止服务。
 
-### 安装
+### 手动安装依赖与启动
 
 也可以在系统临时目录自行创建虚拟环境并安装。macOS / Linux：
 
@@ -72,7 +79,7 @@ python -m report_workbench
 2. 在“报告与证据”区域点击 **↓ HTML** 下载普通 HTML，或点击 **下载离线 HTML** 获取单文件版本。离线文件名为 `报告-<报告编号前 8 位>.offline.html`。
 3. 双击下载的 HTML 文件即可在本地浏览器中打开。离线版本在工作台停止、断网时仍可查看报告正文、表格、内嵌图表和通过报告编辑器插入的图片；目录和来源引用可以在文件内跳转，访问外部来源网页需要联网。
 
-已有 Markdown 报告也可以直接通过命令行导出，无需启动工作台：
+已有 Markdown 报告也可以直接通过命令行导出，无需启动工作台，也不会调用模型：
 
 ```bash
 python -m report_workbench export-report 报告.md
@@ -81,11 +88,21 @@ python -m report_workbench export-report 报告.md --format offline-html
 
 第一条命令生成同目录的 `报告.html`，第二条生成单文件 `报告.offline.html`。也可用 `--output 导出目录/分享版.html` 指定位置；生成后双击文件即可在本地浏览器打开。页面保留报告标题、章节、段落、列表和表格；工作台中的 Markdown、HTML、离线 HTML 等现有导出方式不受影响。
 
-可用真实工作台、隔离样例和本地 Chromium 验证生成、下载及本地打开流程：
+在仓库根目录且项目依赖已安装时，以下命令可直接用已有示例报告导出到指定位置；输出目录不存在时会自动创建。生成的单文件可断网打开、阅读和打印，外部来源网页仍需联网访问：
 
 ```bash
-python scripts/smoke_report_html_preview.py
+python -m report_workbench export-report "examples/docx-export/示例-青禾服务简报.md" --format offline-html --output "./exports/青禾服务简报.offline.html"
 ```
+
+可用合成报告和预装 Chromium 验证真实 CLI 导出后以本地文件离线打开，并核对重名章节的目录跳转、打印时隐藏目录导航，以及样例中的脚本字符串只作为文本展示、不执行。在仓库根目录、已激活的 Python 环境中运行：
+
+```bash
+python -m pip install -e '.[test,slide-smoke]'
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+python scripts/smoke_report_html_export.py
+```
+
+`PLAYWRIGHT_BROWSERS_PATH` 应指向已有的 Playwright Chromium 缓存；未设置时沿用上述默认缓存目录。脚本不会下载浏览器或调用模型，结果保留在 `TMPDIR`（默认系统临时目录）下的 `report-html-export-*` 目录，并输出实际路径：`中文离线报告.offline.html` 可打开或分享，`report-reading.png` 和 `report-print.png` 分别用于核对阅读与打印样式。
 
 ### 三分钟演示提纲
 
