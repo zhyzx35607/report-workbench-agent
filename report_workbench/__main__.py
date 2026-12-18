@@ -40,10 +40,15 @@ class _ReportComparisonArgumentParser(ChineseArgumentParser):
             message = "请选择要导出的表格序号（--table）或导出全部表格（--all）。"
         elif self.prog.endswith("export-table-csv") and "invalid int value" in message:
             message = "表格序号必须是正整数。"
+        elif self.prog.endswith("bundle-reports") and message.startswith(
+            "the following arguments are required:"
+        ):
+            message = "请至少提供两份输入报告，并通过 --output 指定汇编输出路径。"
         super().error(message)
 
 
 def _parser() -> tuple[
+    ChineseArgumentParser,
     ChineseArgumentParser,
     ChineseArgumentParser,
     ChineseArgumentParser,
@@ -123,6 +128,18 @@ def _parser() -> tuple[
     export_table_csv_parser.add_argument("--output", type=Path, metavar="FILE", help="单张表格的 CSV 输出文件")
     export_table_csv_parser.add_argument("--output-dir", type=Path, metavar="DIR", help="全部表格的 CSV 输出目录")
 
+    bundle_reports_parser = subparsers.add_parser(
+        "bundle-reports",
+        help="按顺序汇编多份 Markdown 报告",
+        description="按指定顺序将两份或多份 Markdown 报告汇编为一个文件。",
+    )
+    bundle_reports_parser.add_argument(
+        "reports", nargs="+", type=Path, metavar="输入.md", help="要汇编的 Markdown 报告（至少两份）"
+    )
+    bundle_reports_parser.add_argument(
+        "--output", required=True, type=Path, metavar="汇编.md", help="汇编输出文件路径（必填）"
+    )
+
     template_parser = subparsers.add_parser(
         "template",
         help="创建、列出和应用本地报告模板",
@@ -157,12 +174,25 @@ def _parser() -> tuple[
     apply_template_parser.add_argument("name", help="模板名称")
     apply_template_parser.add_argument("--output", "-o", type=Path, help="输出 Markdown 文件；默认输出到终端")
     apply_template_parser.add_argument("--directory", type=Path, help="本地模板存储目录")
-    return parser, compare_parser, report_tables_parser, export_table_csv_parser
+    return parser, compare_parser, report_tables_parser, export_table_csv_parser, bundle_reports_parser
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser, compare_parser, report_tables_parser, export_table_csv_parser = _parser()
+    parser, compare_parser, report_tables_parser, export_table_csv_parser, bundle_reports_parser = _parser()
     args = parser.parse_args(argv)
+
+    if args.command == "bundle-reports":
+        if len(args.reports) < 2:
+            bundle_reports_parser.error("至少需要提供两份输入报告。")
+
+        try:
+            from report_workbench_agent.report_source_bundle.core import bundle_reports
+
+            bundle_reports(args.reports, args.output)
+        except (OSError, UnicodeError, ValueError) as exc:
+            bundle_reports_parser.error(f"无法汇编报告：{exc}")
+        print(f"已汇编报告：{args.output}")
+        return
 
     if args.command == "compare-report":
         for report_path, label in ((args.old_report, "旧报告"), (args.new_report, "新报告")):
