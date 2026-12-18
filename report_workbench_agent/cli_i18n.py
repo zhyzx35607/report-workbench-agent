@@ -5,7 +5,9 @@ import argparse
 
 class _ChineseHelpFormatter(argparse.HelpFormatter):
     def add_usage(self, usage, actions, groups, prefix=None):
-        return super().add_usage(usage, actions, groups, prefix or "用法：")
+        if prefix is None:
+            prefix = "用法："
+        return super().add_usage(usage, actions, groups, prefix)
 
     def start_section(self, heading):
         heading = {

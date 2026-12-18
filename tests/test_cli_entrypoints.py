@@ -138,6 +138,21 @@ def test_variance_brief_help_uses_chinese_argument_parser():
     assert "位置参数" in result.stdout
 
 
+def test_report_export_help_has_one_chinese_usage_prefix():
+    result = subprocess.run(
+        [sys.executable, "-m", "report_workbench", "export-report", "--help"],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=Path(__file__).resolve().parents[1],
+    )
+
+    assert result.returncode == 0
+    assert result.stdout.startswith("用法：report-workbench export-report ")
+    assert "用法：用法：" not in result.stdout
+    assert "--format {html,offline-html}" in result.stdout
+
+
 def test_report_workbench_template_cli_create_list_and_apply(tmp_path):
     source = tmp_path / "source.md"
     templates = tmp_path / "templates"
