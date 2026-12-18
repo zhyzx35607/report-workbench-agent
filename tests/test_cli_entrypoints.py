@@ -27,6 +27,20 @@ _REPORT_WITH_TABLES = """# 经营报告
 | --- | ---: |
 | 运营 | 5 |
 """
+_REPORT_WITH_SECTIONS = """# 经营报告
+
+## 概况
+
+经营情况稳定。
+
+### 收入
+
+收入有所增长。
+
+## 风险
+
+暂无重大风险。
+"""
 
 
 def _run_report_workbench(*arguments):
@@ -351,3 +365,139 @@ def test_export_table_csv_cli_help_uses_chinese_argument_parser():
     assert "位置参数" in result.stdout
     assert "--table N" in result.stdout
     assert "--output-dir DIR" in result.stdout
+
+
+def test_report_sections_cli_lists_section_numbers_and_titles(tmp_path):
+    source = tmp_path / "经营报告.md"
+    source.write_text(_REPORT_WITH_SECTIONS, encoding="utf-8")
+
+    result = _run_report_workbench("report-sections", str(source))
+
+    assert result.returncode == 0, result.stderr
+    assert "报告：" in result.stdout
+    assert result.stdout.index("1. 概况") < result.stdout.index("1.1. 收入")
+    assert result.stdout.index("1.1. 收入") < result.stdout.index("2. 风险")
+
+
+@pytest.mark.parametrize("command", ["report-sections", "export-sections"])
+def test_selected_sections_cli_help_is_chinese(command):
+    result = _run_report_workbench(command, "--help")
+
+    assert result.returncode == 0
+    assert f"用法：report-workbench {command}" in result.stdout
+    assert "位置参数" in result.stdout
+    assert "选项" in result.stdout
+
+
+def test_export_sections_cli_exports_selected_sections_and_reports_path(tmp_path):
+    source = tmp_path / "经营报告.md"
+    output = tmp_path / "导出" / "选定章节.md"
+    source.write_text(_REPORT_WITH_SECTIONS, encoding="utf-8")
+
+    result = _run_report_workbench(
+        "export-sections",
+        str(source),
+        "--section",
+        "1",
+        "--section",
+        "1.1",
+        "--output",
+        str(output),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "1. 概况" in result.stdout
+    assert "1.1. 收入" in result.stdout
+    assert f"导出路径：{output}" in result.stdout
+    exported = output.read_text(encoding="utf-8")
+    assert "## 概况" in exported
+    assert "### 收入" in exported
+    assert "## 风险" not in exported
+
+
+@pytest.mark.parametrize(
+    ("command", "arguments", "message"),
+    [
+        ("report-sections", (), "请提供要查看章节的 Markdown 报告文件"),
+        (
+            "export-sections",
+            (),
+            "请提供要导出的 Markdown 报告文件、至少一个 --section 章节和 --output 输出路径",
+        ),
+    ],
+)
+def test_selected_sections_cli_missing_required_arguments_use_chinese(
+    command, arguments, message
+):
+    result = _run_report_workbench(command, *arguments)
+
+    assert result.returncode == 2
+    assert message in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("command", "extra_arguments"),
+    [
+        ("report-sections", ()),
+        ("export-sections", ("--section", "1", "--output", "unused.md")),
+    ],
+)
+def test_selected_sections_cli_reports_missing_source_file(tmp_path, command, extra_arguments):
+    missing_source = tmp_path / "不存在.md"
+
+    result = _run_report_workbench(command, str(missing_source), *extra_arguments)
+
+    assert result.returncode == 2
+    assert "报告文件不存在或不是普通文件" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("command", "extra_arguments"),
+    [
+        ("report-sections", ()),
+        ("export-sections", ("--section", "1", "--output", "unused.md")),
+    ],
+)
+def test_selected_sections_cli_rejects_empty_report(tmp_path, command, extra_arguments):
+    source = tmp_path / "空报告.md"
+    source.write_text(" \t\n\u3000\r\n", encoding="utf-8")
+
+    result = _run_report_workbench(command, str(source), *extra_arguments)
+
+    assert result.returncode == 2
+    assert "报告内容为空" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_export_sections_cli_reports_invalid_section_without_writing(tmp_path):
+    source = tmp_path / "经营报告.md"
+    output = tmp_path / "invalid.md"
+    source.write_text(_REPORT_WITH_SECTIONS, encoding="utf-8")
+
+    result = _run_report_workbench(
+        "export-sections", str(source), "--section", "9", "--output", str(output)
+    )
+
+    assert result.returncode == 2
+    assert "无法导出所选章节" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not output.exists()
+
+
+def test_export_sections_cli_reports_output_write_failure(tmp_path):
+    source = tmp_path / "经营报告.md"
+    output = tmp_path / "输出.md"
+    source.write_text(_REPORT_WITH_SECTIONS, encoding="utf-8")
+    output.mkdir()
+
+    result = _run_report_workbench(
+        "export-sections", str(source), "--section", "1", "--output", str(output)
+    )
+
+    assert result.returncode == 2
+    assert "无法导出所选章节" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert output.is_dir()
+    assert not list(output.iterdir())

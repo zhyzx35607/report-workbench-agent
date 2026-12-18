@@ -25,6 +25,25 @@ class _ReportComparisonArgumentParser(ChineseArgumentParser):
             "the following arguments are required:"
         ):
             message = "请提供要统计的 Markdown 报告文件。"
+        elif self.prog.endswith("report-sections") and message.startswith(
+            "the following arguments are required:"
+        ):
+            message = "请提供要查看章节的 Markdown 报告文件。"
+        elif self.prog.endswith("export-sections") and message.startswith(
+            "the following arguments are required:"
+        ):
+            message = "请提供要导出的 Markdown 报告文件、至少一个 --section 章节和 --output 输出路径。"
+        elif self.prog.endswith(("report-sections", "export-sections")) and message.startswith(
+            "unrecognized arguments:"
+        ):
+            message = f"无法识别的参数：{message.partition(':')[2].strip()}"
+        elif self.prog.endswith(("report-sections", "export-sections")) and message in {
+            "argument --section: expected one argument",
+            "argument --output: expected one argument",
+        }:
+            option = "--section" if "--section" in message else "--output"
+            value = "章节编号" if option == "--section" else "输出路径"
+            message = f"选项 {option} 需要提供{value}。"
         elif self.prog.endswith("report-tables") and message.startswith(
             "the following arguments are required:"
         ):
@@ -48,6 +67,8 @@ class _ReportComparisonArgumentParser(ChineseArgumentParser):
 
 
 def _parser() -> tuple[
+    ChineseArgumentParser,
+    ChineseArgumentParser,
     ChineseArgumentParser,
     ChineseArgumentParser,
     ChineseArgumentParser,
@@ -87,6 +108,26 @@ def _parser() -> tuple[
         description="按 Markdown 标题统计报告各章节及全文正文的字数。",
     )
     word_count_parser.add_argument("report", type=Path, help="要统计的报告 Markdown 文件")
+
+    report_sections_parser = subparsers.add_parser(
+        "report-sections",
+        help="列出 Markdown 报告章节",
+        description="按文档顺序列出 Markdown 报告中的章节编号和标题。",
+    )
+    report_sections_parser.add_argument("report", type=Path, metavar="报告.md", help="报告 Markdown 文件")
+
+    export_sections_parser = subparsers.add_parser(
+        "export-sections",
+        help="导出 Markdown 报告的所选章节",
+        description="按章节编号提取所选章节，并保存为 Markdown 文件。",
+    )
+    export_sections_parser.add_argument("report", type=Path, metavar="报告.md", help="报告 Markdown 文件")
+    export_sections_parser.add_argument(
+        "--section", action="append", required=True, metavar="编号", help="要导出的章节编号（可重复指定）"
+    )
+    export_sections_parser.add_argument(
+        "--output", required=True, type=Path, metavar="输出.md", help="导出 Markdown 文件路径"
+    )
 
     export_parser = subparsers.add_parser(
         "export-report",
@@ -174,11 +215,27 @@ def _parser() -> tuple[
     apply_template_parser.add_argument("name", help="模板名称")
     apply_template_parser.add_argument("--output", "-o", type=Path, help="输出 Markdown 文件；默认输出到终端")
     apply_template_parser.add_argument("--directory", type=Path, help="本地模板存储目录")
-    return parser, compare_parser, report_tables_parser, export_table_csv_parser, bundle_reports_parser
+    return (
+        parser,
+        compare_parser,
+        report_tables_parser,
+        export_table_csv_parser,
+        bundle_reports_parser,
+        report_sections_parser,
+        export_sections_parser,
+    )
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser, compare_parser, report_tables_parser, export_table_csv_parser, bundle_reports_parser = _parser()
+    (
+        parser,
+        compare_parser,
+        report_tables_parser,
+        export_table_csv_parser,
+        bundle_reports_parser,
+        report_sections_parser,
+        export_sections_parser,
+    ) = _parser()
     args = parser.parse_args(argv)
 
     if args.command == "bundle-reports":
@@ -246,6 +303,61 @@ def main(argv: list[str] | None = None) -> None:
         print(f"全文字数：{total} 字")
         if total == 0:
             print("提示：报告正文为空，暂无可统计内容。")
+        return
+
+    if args.command == "report-sections":
+        if not args.report.is_file():
+            report_sections_parser.error(f"报告文件不存在或不是普通文件：{args.report}")
+
+        try:
+            markdown = args.report.read_text(encoding="utf-8")
+            if not markdown.strip():
+                report_sections_parser.error("报告内容为空，请填写 Markdown 报告后再查看章节。")
+            from report_workbench_agent.section_extract.core import list_report_sections
+
+            sections = list_report_sections(markdown)
+        except (OSError, UnicodeError, ValueError) as exc:
+            report_sections_parser.error(f"无法读取或解析报告章节：{exc}")
+
+        print(f"报告：{args.report}")
+        if not sections:
+            print("报告中没有可识别的 Markdown 章节。")
+            return
+        print(f"共找到 {len(sections)} 个章节：")
+        for section in sections:
+            if isinstance(section, dict):
+                number, title = section["number"], section["title"]
+            else:
+                number, title = section.number, section.title
+            print(f"- {number}. {title}")
+        return
+
+    if args.command == "export-sections":
+        if not args.report.is_file():
+            export_sections_parser.error(f"报告文件不存在或不是普通文件：{args.report}")
+        if args.report.resolve() == args.output.resolve():
+            export_sections_parser.error("导出文件不能覆盖输入 Markdown 报告。")
+
+        try:
+            markdown = args.report.read_text(encoding="utf-8")
+            if not markdown.strip():
+                export_sections_parser.error("报告内容为空，请填写 Markdown 报告后再导出章节。")
+            from report_workbench_agent.section_extract.core import extract_selected_sections
+
+            exported_markdown, selected_sections = extract_selected_sections(markdown, args.section)
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(exported_markdown, encoding="utf-8")
+        except (OSError, UnicodeError, ValueError) as exc:
+            export_sections_parser.error(f"无法导出所选章节：{exc}")
+
+        print("已导出所选章节：")
+        for section in selected_sections:
+            if isinstance(section, dict):
+                number, title = section["number"], section["title"]
+            else:
+                number, title = section.number, section.title
+            print(f"- {number}. {title}")
+        print(f"导出路径：{args.output}")
         return
 
     if args.command == "export-report":

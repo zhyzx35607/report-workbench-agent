@@ -12,6 +12,7 @@
 - **可核对、可编辑**：报告支持 Markdown 编辑、版本保存与比较，也可按章节查看正文实际引用的资料来源。
 - **多格式交付**：支持 Markdown、HTML、单文件离线 HTML、PDF、PowerPoint 和 Word；表格可另存为 Excel。
 - **离线分享**：可从已有 Markdown 报告通过命令行导出单文件 HTML，用浏览器打开、阅读和打印。
+- **按需导出章节**：可先查看 Markdown 报告的章节编号，再只导出需要的章节，便于制作精简版报告。
 
 ## 产品流程
 
@@ -107,6 +108,19 @@ python -m report_workbench export-table-csv "examples/table-workbook/示例销�
 ```
 
 第一条命令显示报告中可导出的表格及其编号；将列表中的编号传给 `--table`，即可只导出对应表格。使用 `--all` 和 `--output-dir` 会将每张表分别写成 CSV 文件。导出完成后，可用 Excel、LibreOffice Calc、Numbers 或文本编辑器打开 CSV；如果需要保留前导零或避免表格软件自动识别日期、长数字，建议从软件的“导入 CSV/文本”功能打开并按需指定列类型。
+
+### 按章节导出 Markdown 报告
+
+对于已有的 Markdown 报告，可先按文档顺序查看章节编号，再按编号导出精简报告。以下命令在仓库根目录、项目依赖已安装时运行；将 `报告.md` 换成自己的 Markdown 文件路径：
+
+```bash
+python -m report_workbench report-sections 报告.md
+python -m report_workbench export-sections 报告.md --section 1 --section 2.1 --output 精简报告.md
+```
+
+章节编号按标题层级组成，例如 `2.1` 表示第二章下的第一个子章节。导出某个章节时会自动包含它的所有子章节；多个选择按源报告中的原有顺序写入，而不是按命令行参数的先后顺序重排。导出的章节标题和正文原样保留，代码围栏中的标题样式文本不会被误认为章节。命令只读取源报告并写入新文件，不会修改源稿。
+
+可在支持 Markdown 的编辑器中打开 `精简报告.md` 查看；例如在 Visual Studio Code 中打开文件后，使用“打开预览”（`Ctrl+Shift+V`，macOS 为 `Cmd+Shift+V`）查看排版效果。也可以在 GitHub 等支持 Markdown 预览的平台打开文件。
 
 在仓库根目录运行隔离样例的 CLI 冒烟验证，可检查表格清单、单表和全部表格 CSV 内容，并确认原始报告没有被修改：
 
