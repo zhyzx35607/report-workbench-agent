@@ -8,6 +8,37 @@ from pathlib import Path
 import pytest
 
 
+_REPORT_WORKBENCH_ROOT = Path(__file__).resolve().parents[1]
+_REPORT_WITH_TABLES = """# 经营报告
+
+## 收入
+
+表1：营收表
+
+| 年份 | 金额 |
+| --- | ---: |
+| 2025 | 12 |
+
+## 支出
+
+表2：支出表
+
+| 部门 | 金额 |
+| --- | ---: |
+| 运营 | 5 |
+"""
+
+
+def _run_report_workbench(*arguments):
+    return subprocess.run(
+        [sys.executable, "-m", "report_workbench", *arguments],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=_REPORT_WORKBENCH_ROOT,
+    )
+
+
 @pytest.mark.parametrize("output_format", ["html", "offline-html"])
 @pytest.mark.parametrize("markdown", ["", " \t\n\u3000\r\n"])
 def test_export_report_cli_rejects_empty_report(tmp_path, output_format, markdown):
@@ -203,3 +234,120 @@ def test_report_workbench_template_cli_errors_are_actionable_chinese(tmp_path):
     assert result.returncode == 2
     assert "请提供模板名称" in result.stderr
     assert "template list" in result.stderr
+
+
+def test_report_tables_cli_lists_tables_in_document_order(tmp_path):
+    source = tmp_path / "经营报告.md"
+    source.write_text(_REPORT_WITH_TABLES, encoding="utf-8")
+
+    result = _run_report_workbench("report-tables", str(source))
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.index("第 1 张表：营收表") < result.stdout.index("第 2 张表：支出表")
+    assert "章节：经营报告 / 收入" in result.stdout
+    assert "表头：年份 | 金额" in result.stdout
+    assert "数据行：1" in result.stdout
+
+
+def test_report_tables_cli_reports_no_tables_without_error(tmp_path):
+    source = tmp_path / "无表格.md"
+    source.write_text("# 经营报告\n\n只有正文。\n", encoding="utf-8")
+
+    result = _run_report_workbench("report-tables", str(source))
+
+    assert result.returncode == 0
+    assert "报告中没有可导出的 Markdown 表格" in result.stdout
+    assert "Traceback" not in result.stderr
+
+
+def test_export_table_csv_cli_exports_one_selected_table(tmp_path):
+    source = tmp_path / "经营报告.md"
+    output = tmp_path / "csv" / "支出.csv"
+    source.write_text(_REPORT_WITH_TABLES, encoding="utf-8")
+
+    result = _run_report_workbench(
+        "export-table-csv", str(source), "--table", "2", "--output", str(output)
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "已导出第 2 张表为 CSV" in result.stdout
+    with output.open(encoding="utf-8-sig", newline="") as exported:
+        assert list(csv.reader(exported)) == [["部门", "金额"], ["运营", "5"]]
+
+
+def test_export_table_csv_cli_exports_all_tables(tmp_path):
+    source = tmp_path / "经营报告.md"
+    output_dir = tmp_path / "csv"
+    source.write_text(_REPORT_WITH_TABLES, encoding="utf-8")
+
+    result = _run_report_workbench(
+        "export-table-csv", str(source), "--all", "--output-dir", str(output_dir)
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "已导出 2 张表为 CSV" in result.stdout
+    exported_files = sorted(output_dir.glob("*.csv"))
+    assert len(exported_files) == 2
+    with exported_files[0].open(encoding="utf-8-sig", newline="") as exported:
+        assert list(csv.reader(exported)) == [["年份", "金额"], ["2025", "12"]]
+    with exported_files[1].open(encoding="utf-8-sig", newline="") as exported:
+        assert list(csv.reader(exported)) == [["部门", "金额"], ["运营", "5"]]
+
+
+def test_export_table_csv_cli_rejects_missing_tables_and_invalid_number(tmp_path):
+    source = tmp_path / "无表格.md"
+    source.write_text("# 经营报告\n\n只有正文。\n", encoding="utf-8")
+
+    no_tables = _run_report_workbench(
+        "export-table-csv", str(source), "--table", "1", "--output", str(tmp_path / "1.csv")
+    )
+    assert no_tables.returncode == 2
+    assert "报告中没有可导出的 Markdown 表格" in no_tables.stderr
+    assert "Traceback" not in no_tables.stderr
+
+    source.write_text(_REPORT_WITH_TABLES, encoding="utf-8")
+    invalid_number = _run_report_workbench(
+        "export-table-csv", str(source), "--table", "3", "--output", str(tmp_path / "3.csv")
+    )
+    assert invalid_number.returncode == 2
+    assert "表格序号无效：3" in invalid_number.stderr
+    assert "Traceback" not in invalid_number.stderr
+    assert not (tmp_path / "3.csv").exists()
+
+
+def test_export_table_csv_cli_never_overwrites_source_report(tmp_path):
+    source = tmp_path / "报告.md"
+    original = _REPORT_WITH_TABLES
+    source.write_text(original, encoding="utf-8")
+
+    result = _run_report_workbench(
+        "export-table-csv", str(source), "--table", "1", "--output", str(source)
+    )
+
+    assert result.returncode == 2
+    assert "不能覆盖输入 Markdown 报告" in result.stderr
+    assert source.read_text(encoding="utf-8") == original
+
+
+def test_export_all_table_csv_cli_never_overwrites_source_report(tmp_path):
+    source = tmp_path / "表格-01.csv"
+    original = _REPORT_WITH_TABLES
+    source.write_text(original, encoding="utf-8")
+
+    result = _run_report_workbench(
+        "export-table-csv", str(source), "--all", "--output-dir", str(tmp_path)
+    )
+
+    assert result.returncode == 2
+    assert "不能覆盖输入 Markdown 报告" in result.stderr
+    assert source.read_text(encoding="utf-8") == original
+
+
+def test_export_table_csv_cli_help_uses_chinese_argument_parser():
+    result = _run_report_workbench("export-table-csv", "--help")
+
+    assert result.returncode == 0
+    assert "用法：report-workbench export-table-csv" in result.stdout
+    assert "位置参数" in result.stdout
+    assert "--table N" in result.stdout
+    assert "--output-dir DIR" in result.stdout
