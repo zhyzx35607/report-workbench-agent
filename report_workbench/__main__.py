@@ -172,6 +172,8 @@ def main(argv: list[str] | None = None) -> None:
 
         try:
             markdown = args.report.read_text(encoding="utf-8")
+            if not markdown.strip():
+                parser.error("报告内容为空，请填写 Markdown 报告后再导出。")
             from markdown_it import MarkdownIt
             from report_workbench.app import export_html
 

@@ -26,6 +26,25 @@ _CSP = (
     "base-uri 'none'; form-action 'none'; object-src 'none'"
 )
 _CSP_TAG = f'<meta http-equiv="Content-Security-Policy" content="{_CSP}">'
+_OFFLINE_CSS = """
+body{font-family:"Noto Sans CJK SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;overflow-wrap:anywhere}
+img,svg{max-width:100%;height:auto}
+@media print{
+ @page{size:A4;margin:20mm 16mm}
+ html,body{background:#fff;color:#000}
+ body{max-width:none!important;margin:0!important;padding:0!important;font-size:11pt;line-height:1.6}
+ .report-toc{display:none!important}
+ .print-layout-header,.print-layout-footer,.report-brand-footer{position:static;inset:auto}
+ article{overflow:visible}
+ h1,h2,h3,h4,h5,h6{break-after:avoid;page-break-after:avoid}
+ p,li{orphans:3;widows:3}
+ table{display:table;table-layout:fixed;width:100%;overflow:visible;font-size:9pt}
+ thead{display:table-header-group}
+ tr,figure,.data-chart,.report-chart-block{break-inside:avoid;page-break-inside:avoid}
+ td,th,pre,code{overflow-wrap:anywhere}
+ pre{white-space:pre-wrap}
+}
+"""
 
 
 def _attribute_value(match: re.Match[str]) -> str:
@@ -58,12 +77,24 @@ def export_offline_html(document_html: str) -> str:
         raise TypeError("document_html must be a string")
 
     document_html = _IMAGE_TAG.sub(_offline_image, document_html)
+    metadata = ""
+    if _OFFLINE_CSS not in document_html:
+        styles = list(re.finditer(r"</style\s*>", document_html, re.IGNORECASE))
+        if styles:
+            position = styles[-1].start()
+            document_html = document_html[:position] + _OFFLINE_CSS + document_html[position:]
+        else:
+            metadata = f"<style>{_OFFLINE_CSS}</style>"
     if _CSP_META.search(document_html):
-        return _CSP_META.sub(_CSP_TAG, document_html)
+        document_html = _CSP_META.sub(_CSP_TAG, document_html)
+    else:
+        metadata = _CSP_TAG + metadata
+    if not metadata:
+        return document_html
 
     opening = re.search(r"<head\b[^>]*>", document_html, re.IGNORECASE)
     if opening is None:
         opening = re.search(r"<html\b[^>]*>", document_html, re.IGNORECASE)
     if opening:
-        return document_html[:opening.end()] + _CSP_TAG + document_html[opening.end():]
-    return _CSP_TAG + document_html
+        return document_html[:opening.end()] + metadata + document_html[opening.end():]
+    return metadata + document_html

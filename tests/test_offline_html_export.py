@@ -6,8 +6,11 @@ from urllib.parse import unquote
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+import pytest
 
-from report_workbench.app import create_app
+from report_workbench.app import create_app, export_html
+from report_workbench_agent.offline_html import export_offline_html
+from report_workbench_agent.print_layout import apply_print_layout
 
 
 PNG = base64.b64decode(
@@ -32,6 +35,150 @@ class _Document(HTMLParser):
     @property
     def text(self):
         return "".join(self.text_parts)
+
+
+def test_offline_export_keeps_complete_report_and_chinese_print_styles():
+    title = "中文离线报告"
+    markdown = f"""# {title}
+
+## 详细结论
+
+完整正文含有 **重点内容**、*补充说明* 与 `代码片段`。
+
+- 第一项行动
+- 第二项行动
+
+1. 首先复核
+2. 随后发布
+
+| 区域 | 金额 |
+| --- | ---: |
+| 华东 | 120 |
+
+```text
+多行代码内容
+```
+
+文末唯一标记。
+"""
+    rendered = export_html(markdown, title, include_toc=True)
+    content = export_offline_html(rendered)
+    document = _Document(content)
+
+    assert content.lower().startswith("<!doctype html>")
+    assert document.elements["html"] == [{"lang": "zh-CN"}]
+    assert {"charset": "utf-8"} in document.elements["meta"]
+    assert title in document.text
+    for text in ("完整正文", "重点内容", "补充说明", "代码片段", "第二项行动", "随后发布", "华东", "120", "多行代码内容", "文末唯一标记。"):
+        assert text in document.text
+    for tag in ("article", "p", "strong", "em", "ul", "ol", "li", "table", "pre", "code"):
+        assert document.elements[tag]
+    assert len(document.elements["style"]) == len(_Document(rendered).elements["style"])
+    assert '"Noto Sans CJK SC","PingFang SC","Microsoft YaHei"' in content
+    assert "@media print{" in content
+    assert ".report-toc{display:none!important}" in content
+    assert "table{display:table;table-layout:fixed;width:100%;overflow:visible" in content
+    assert "pre{white-space:pre-wrap}" in content
+    assert "break-after:avoid;page-break-after:avoid" in content
+    assert "position:fixed" not in content
+    assert not {"script", "link", "iframe", "object", "embed"}.intersection(document.elements)
+
+
+def test_offline_export_retains_unique_chinese_and_colliding_heading_anchors():
+    markdown = """# 章节报告
+
+## 结论
+
+第一节正文。
+
+## 结论
+
+第二节正文。
+
+## 结论-2
+
+第三节正文。
+
+## 结论
+
+最后一节正文。
+"""
+    content = export_offline_html(export_html(markdown, "章节报告", include_toc=True))
+    document = _Document(content)
+    anchors = [heading["id"] for heading in document.elements["h2"]]
+    hrefs = [unquote(link["href"]) for link in document.elements["a"]]
+
+    assert anchors == ["结论", "结论-2", "结论-2-2", "结论-3"]
+    assert len(anchors) == len(set(anchors))
+    assert hrefs == [f"#{anchor}" for anchor in anchors]
+    for text in ("第一节正文。", "第二节正文。", "第三节正文。", "最后一节正文。"):
+        assert text in document.text
+
+
+@pytest.mark.parametrize("dangerous_url", [
+    "javascript:alert(1)", "JaVaScRiPt:alert(1)", "java&#x73;cript:alert(1)",
+    "data:text/html,unsafe", "data:image/svg+xml,unsafe", "vbscript:unsafe", "file:///tmp/report",
+])
+def test_offline_export_keeps_dangerous_markdown_and_raw_html_inert(dangerous_url):
+    title = '</title><script>alert("title")</script>'
+    raw_html = '<script>alert("body")</script><iframe src="https://example.org"></iframe>'
+    markdown = f"""# 安全正文
+
+{raw_html}
+
+[危险链接]({dangerous_url})
+
+[安全链接](https://example.org/report?a=1&b=2)
+
+[章节链接](#安全正文)
+
+正文末尾仍然保留。
+"""
+    content = export_offline_html(export_html(markdown, title))
+    document = _Document(content)
+
+    assert title in document.text
+    assert raw_html in document.text
+    assert "危险链接" in document.text
+    assert "正文末尾仍然保留。" in document.text
+    assert [unquote(link["href"]) for link in document.elements["a"]] == [
+        "https://example.org/report?a=1&b=2", "#安全正文",
+    ]
+    assert not {"script", "iframe", "object", "embed"}.intersection(document.elements)
+
+
+def test_offline_export_keeps_print_furniture_in_document_flow():
+    rendered = apply_print_layout(
+        export_html("# 完整报告\n\n## 正文\n\n不被页眉页脚遮挡的内容。", "完整报告", brand_kit={
+            "name": "离线报告样式", "footer_text": "品牌页脚",
+        }),
+        "完整报告", {"header": "报告页眉", "footer": "报告页脚"},
+    )
+    content = export_offline_html(rendered)
+    document = _Document(content)
+
+    assert "报告页眉" in document.text
+    assert "报告页脚" in document.text
+    assert "不被页眉页脚遮挡的内容。" in document.text
+    reset = ".print-layout-header,.print-layout-footer,.report-brand-footer{position:static;inset:auto}"
+    assert content.rfind(reset) > content.rfind("position:fixed")
+    assert export_offline_html(content) == content
+
+
+@pytest.mark.parametrize("rendered", [
+    '<!doctype html><html lang="zh-CN"><head><title>报告</title></head><body><p>正文</p></body></html>',
+    '<html lang="zh-CN"><body><p>正文</p></body></html>',
+    "<p>正文</p>",
+])
+def test_offline_export_adds_inline_styles_and_policy_without_a_stylesheet(rendered):
+    content = export_offline_html(rendered)
+    document = _Document(content)
+
+    assert "正文" in document.text
+    assert len(document.elements["style"]) == 1
+    assert sum(meta.get("http-equiv") == "Content-Security-Policy" for meta in document.elements["meta"]) == 1
+    assert ".report-toc{display:none!important}" in content
+    assert export_offline_html(content) == content
 
 
 def test_offline_export_downloads_safe_html_with_report_navigation(tmp_path):
