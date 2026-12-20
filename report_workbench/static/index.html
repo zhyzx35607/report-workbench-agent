@@ -14,7 +14,7 @@
   <a class="brand" href="/" aria-label="纸页报告工作台"><span class="mark">▤</span><div>纸页<small>本地报告工作台</small></div></a>
   <button id="new-report" class="button secondary wide">＋ 新建报告</button>
   <nav class="primary-nav" aria-label="工作台导航"><a href="#client-packs">客户简报</a><a href="#report-templates">报告模板</a><a href="#reusable-blocks">常用片段</a><a href="#brand-kits">团队样式</a><a href="#edition-compare">比较报告版本</a></nav>
-  <nav class="workflow-nav" aria-label="分析工作流"><a href="#variance-brief">差异简报</a><a href="#budget-variance">预算与实际</a><a href="#period-comparison">期间 CSV 对比</a><a href="#grouped-csv-comparison">期间分组汇总对比</a><a href="#grouped-csv-summary">CSV 分组汇总</a><a href="#csv-crosstab">CSV 交叉汇总</a><a href="#weekly-brief">每周简报</a><a href="#scenario-forecast">情景预测</a></nav>
+  <nav class="workflow-nav" aria-label="分析工作流"><a href="#variance-brief">差异简报</a><a href="#budget-variance">预算与实际</a><a href="#period-comparison">期间 CSV 对比</a><a href="#target-attainment">目标达成分析</a><a href="#grouped-csv-comparison">期间分组汇总对比</a><a href="#grouped-csv-summary">CSV 分组汇总</a><a href="#csv-crosstab">CSV 交叉汇总</a><a href="#weekly-brief">每周简报</a><a href="#scenario-forecast">情景预测</a></nav>
   <div class="history-label">最近报告 <button id="refresh" title="刷新历史" aria-label="刷新历史">↻</button></div>
   <div id="history" class="history"></div>
   <div class="history-label">多模板批次 <button id="refresh-batches" aria-label="刷新批次">↻</button></div>
@@ -131,6 +131,30 @@
     <div id="period-result" class="period-result" hidden>
       <div class="period-result-heading"><h3>Markdown 预览</h3><div class="exports"><button id="period-export-md" class="button secondary" disabled>↓ Markdown</button><button id="period-export-csv" class="button secondary" disabled>↓ CSV</button><button id="period-open-report" class="button secondary" type="button" hidden>在编辑区查看 / 编辑报告</button><a id="period-preview-report" class="button secondary" target="_blank" rel="noopener" hidden>打开报告预览</a></div></div>
       <pre id="period-markdown-preview" class="period-markdown-preview" aria-label="期间对比 Markdown 内容"></pre>
+    </div>
+  </section>
+  <section id="target-attainment" class="card target-attainment">
+    <div class="section-title"><h2>目标达成分析</h2><span class="hint">按键列配对实际值与目标值，查看达成率和剩余差额</span></div>
+    <div class="period-comparison-files">
+      <label>实际数据 CSV<input id="target-attainment-actual-file" type="file" accept=".csv,text/csv"></label>
+      <label>目标数据 CSV<input id="target-attainment-target-file" type="file" accept=".csv,text/csv"></label>
+      <button id="target-attainment-load-columns" class="button secondary" type="button" disabled>读取列名</button>
+    </div>
+    <div class="period-comparison-file-meta"><span id="target-attainment-actual-name">尚未选择实际数据文件</span><span id="target-attainment-target-name">尚未选择目标数据文件</span></div>
+    <p id="target-attainment-status" class="period-status" role="status" aria-live="polite">选择两份 CSV 后读取列名。</p>
+    <div id="target-attainment-mapping" class="period-mapping" hidden>
+      <div class="period-fields">
+        <fieldset><legend>实际数据字段</legend><label>配对键列<select id="target-attainment-actual-key" disabled></select></label><label>实际值列<select id="target-attainment-actual-metric" disabled></select></label></fieldset>
+        <fieldset><legend>目标数据字段</legend><label>配对键列<select id="target-attainment-target-key" disabled></select></label><label>目标值列<select id="target-attainment-target-metric" disabled></select></label></fieldset>
+      </div>
+      <div class="period-run-row"><span class="period-comparison-note">差额 = 目标 − 实际；正数表示尚差，负数表示超额。目标为 0 时达成率无法计算。</span><button id="target-attainment-run" class="button primary" type="button" disabled>生成达成分析</button></div>
+      <div id="target-attainment-source-previews" class="variance-aggregate-tables"></div>
+    </div>
+    <div id="target-attainment-result" class="period-result" hidden>
+      <div class="period-result-heading"><div><h3>目标达成结果</h3><p class="hint">“未记录”表示对应文件中没有该键；目标为 0 时达成率不适用。</p></div><div class="exports"><button id="target-attainment-export-md" class="button secondary" type="button" disabled>↓ Markdown</button><button id="target-attainment-export-html" class="button secondary" type="button" disabled>↓ 独立 HTML</button></div></div>
+      <div class="variance-table-wrap"><table class="variance-table target-attainment-table"><thead><tr><th>配对键</th><th>实际值</th><th>目标值</th><th>达成率</th><th>差额（目标 − 实际）</th><th>状态</th></tr></thead><tbody id="target-attainment-rows"></tbody></table></div>
+      <p id="target-attainment-result-meta" class="period-comparison-note"></p>
+      <h3>Markdown 预览</h3><pre id="target-attainment-markdown-preview" class="period-markdown-preview" aria-label="目标达成分析 Markdown 内容"></pre>
     </div>
   </section>
   <section id="grouped-csv-comparison" class="card grouped-csv-comparison">

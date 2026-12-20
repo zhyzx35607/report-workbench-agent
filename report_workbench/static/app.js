@@ -6488,6 +6488,282 @@ $('switch-workspace').onclick = () => {
 
 periodUpdateControls();
 
+let targetAttainmentActualFile = null;
+let targetAttainmentTargetFile = null;
+let targetAttainmentColumns = null;
+let targetAttainmentResult = null;
+let targetAttainmentRequestVersion = 0;
+let targetAttainmentBusy = false;
+
+function targetAttainmentSetStatus(message, isError = false) {
+  const status = $('target-attainment-status');
+  status.textContent = message;
+  status.dataset.error = isError ? 'true' : 'false';
+}
+
+function targetAttainmentUpdateControls() {
+  const hasFiles = Boolean(targetAttainmentActualFile && targetAttainmentTargetFile);
+  $('target-attainment-load-columns').disabled = targetAttainmentBusy || !hasFiles;
+  const fieldIds = [
+    'target-attainment-actual-key', 'target-attainment-actual-metric',
+    'target-attainment-target-key', 'target-attainment-target-metric',
+  ];
+  const fieldsReady = Boolean(targetAttainmentColumns && hasFiles) && fieldIds.every(id => $(id).value);
+  $('target-attainment-run').disabled = targetAttainmentBusy || !fieldsReady;
+  $('target-attainment-export-md').disabled = targetAttainmentBusy || !targetAttainmentResult;
+  $('target-attainment-export-html').disabled = targetAttainmentBusy || !targetAttainmentResult;
+  for (const id of fieldIds) $(id).disabled = targetAttainmentBusy || !targetAttainmentColumns;
+}
+
+function targetAttainmentClearResult() {
+  targetAttainmentResult = null;
+  $('target-attainment-result').hidden = true;
+  $('target-attainment-rows').replaceChildren();
+  $('target-attainment-result-meta').textContent = '';
+  $('target-attainment-markdown-preview').textContent = '';
+  targetAttainmentUpdateControls();
+}
+
+function targetAttainmentInvalidate(message = '') {
+  targetAttainmentRequestVersion += 1;
+  const hadResult = Boolean(targetAttainmentResult);
+  targetAttainmentBusy = false;
+  targetAttainmentClearResult();
+  targetAttainmentSetStatus(message || (hadResult ? '文件或字段已修改，请重新生成目标达成分析。' : ''));
+  targetAttainmentUpdateControls();
+}
+
+function targetAttainmentFillSelect(id, columns, selectedIndex) {
+  const select = $(id);
+  select.replaceChildren(...columns.map((column, index) => {
+    const option = textNode('option', column);
+    option.value = column;
+    option.selected = index === selectedIndex;
+    return option;
+  }));
+}
+
+function targetAttainmentColumnNames(data, side) {
+  const columns = data?.columns?.[side];
+  if (!Array.isArray(columns)) throw new Error('服务器未返回有效的列名。');
+  return columns.map(column => {
+    if (typeof column === 'string') return column;
+    return String(column?.name ?? column?.column ?? column?.label ?? '');
+  });
+}
+
+function targetAttainmentSuggestedIndex(columns, pattern, excludedIndex = -1) {
+  const match = columns.findIndex((column, index) => index !== excludedIndex && pattern.test(column));
+  if (match >= 0) return match;
+  return columns.findIndex((_, index) => index !== excludedIndex);
+}
+
+function targetAttainmentMapColumns(data) {
+  const actual = targetAttainmentColumnNames(data, 'actual');
+  const target = targetAttainmentColumnNames(data, 'target');
+  if (!actual.length || !target.length || actual.some(column => !column) || target.some(column => !column)) {
+    throw new Error('有文件没有可用的列名，请检查 CSV 表头。');
+  }
+  const keyPattern = /(^|\b)(id|key|code|sku|name|date)(\b|$)|编号|编码|名称|日期|地区|产品|项目/i;
+  const metricPattern = /amount|value|sales|revenue|total|count|metric|target|actual|quantity|金额|数值|销售|收入|数量|总计|目标|实际|计划|完成/i;
+  for (const [side, columns] of [['actual', actual], ['target', target]]) {
+    const keyIndex = targetAttainmentSuggestedIndex(columns, keyPattern);
+    const metricIndex = targetAttainmentSuggestedIndex(columns, metricPattern, keyIndex);
+    targetAttainmentFillSelect(`target-attainment-${side}-key`, columns, keyIndex < 0 ? 0 : keyIndex);
+    targetAttainmentFillSelect(`target-attainment-${side}-metric`, columns, metricIndex < 0 ? Math.min(1, columns.length - 1) : metricIndex);
+  }
+  targetAttainmentColumns = {actual, target};
+  $('target-attainment-mapping').hidden = false;
+  const previews = $('target-attainment-source-previews');
+  previews.replaceChildren();
+  appendVariancePreview(previews, `实际文件 · ${data.actual_filename || targetAttainmentActualFile.name} · ${Array.isArray(data.actual_preview) ? data.actual_preview.length : 0} 行预览`, actual, data.actual_preview);
+  appendVariancePreview(previews, `目标文件 · ${data.target_filename || targetAttainmentTargetFile.name} · ${Array.isArray(data.target_preview) ? data.target_preview.length : 0} 行预览`, target, data.target_preview);
+  targetAttainmentUpdateControls();
+}
+
+function targetAttainmentNumber(value) {
+  return value === null || value === undefined ? '未记录' : String(value);
+}
+
+function targetAttainmentStatusLabel(status) {
+  return ({
+    actual_only: '仅有实际值（缺少目标）',
+    target_only: '仅有目标值（缺少实际）',
+    metric_missing: '数值未记录',
+    zero_target: '目标为 0，比例不可计算',
+    below_target: '未达目标',
+    met_target: '达到目标',
+    over_target: '超额完成',
+  })[status] || '未知状态';
+}
+
+function targetAttainmentRender(result) {
+  if (!Array.isArray(result?.rows)) throw new Error('服务器未返回有效的目标达成结果。');
+  const rows = result.rows.map(item => {
+    const row = document.createElement('tr');
+    const rate = item.rate === null || item.rate === undefined
+      ? (item.status === 'zero_target' ? '目标为 0，比例不可计算' : '未记录')
+      : `${item.rate}%`;
+    row.append(
+      textNode('td', String(item.key ?? '')),
+      textNode('td', targetAttainmentNumber(item.actual)),
+      textNode('td', targetAttainmentNumber(item.target)),
+      textNode('td', rate),
+      textNode('td', targetAttainmentNumber(item.gap)),
+      textNode('td', targetAttainmentStatusLabel(item.status)),
+    );
+    return row;
+  });
+  $('target-attainment-rows').replaceChildren(...rows);
+  $('target-attainment-result-meta').textContent = `共 ${result.rows.length} 个配对键；实际文件：${result.actual_filename || targetAttainmentActualFile.name}；目标文件：${result.target_filename || targetAttainmentTargetFile.name}。`;
+  $('target-attainment-markdown-preview').textContent = result.markdown;
+  $('target-attainment-result').hidden = false;
+}
+
+function targetAttainmentForm() {
+  const form = new FormData();
+  form.append('actual_file', targetAttainmentActualFile);
+  form.append('target_file', targetAttainmentTargetFile);
+  form.append('actual_key_column', $('target-attainment-actual-key').value);
+  form.append('actual_metric_column', $('target-attainment-actual-metric').value);
+  form.append('target_key_column', $('target-attainment-target-key').value);
+  form.append('target_metric_column', $('target-attainment-target-metric').value);
+  return form;
+}
+
+function targetAttainmentFileLabel(file) {
+  return file ? `${file.name} · ${(file.size / 1024).toFixed(1)} KiB` : null;
+}
+
+for (const [side, label] of [['actual', '实际数据'], ['target', '目标数据']]) {
+  $(`target-attainment-${side}-file`).onchange = event => {
+    if (side === 'actual') targetAttainmentActualFile = event.target.files?.[0] || null;
+    else targetAttainmentTargetFile = event.target.files?.[0] || null;
+    const file = side === 'actual' ? targetAttainmentActualFile : targetAttainmentTargetFile;
+    $(`target-attainment-${side}-name`).textContent = targetAttainmentFileLabel(file) || `尚未选择${label}文件`;
+    targetAttainmentColumns = null;
+    $('target-attainment-mapping').hidden = true;
+    $('target-attainment-source-previews').replaceChildren();
+    for (const id of [
+      'target-attainment-actual-key', 'target-attainment-actual-metric',
+      'target-attainment-target-key', 'target-attainment-target-metric',
+    ]) {
+      $(id).replaceChildren(textNode('option', '请先读取列名'));
+      $(id).disabled = true;
+    }
+    targetAttainmentInvalidate(targetAttainmentActualFile && targetAttainmentTargetFile
+      ? '文件已更新，请重新读取列名。'
+      : '选择两份 CSV 后读取列名。');
+  };
+}
+
+$('target-attainment-load-columns').onclick = async () => {
+  if (!targetAttainmentActualFile || !targetAttainmentTargetFile) return;
+  const version = ++targetAttainmentRequestVersion;
+  const owner = workspace;
+  const form = new FormData();
+  form.append('actual_file', targetAttainmentActualFile);
+  form.append('target_file', targetAttainmentTargetFile);
+  targetAttainmentColumns = null;
+  $('target-attainment-mapping').hidden = true;
+  $('target-attainment-source-previews').replaceChildren();
+  targetAttainmentClearResult();
+  targetAttainmentBusy = true;
+  targetAttainmentSetStatus('正在读取两份 CSV 的列名…');
+  targetAttainmentUpdateControls();
+  try {
+    const response = await api('/api/target-attainment/columns', {method: 'POST', body: form});
+    const data = await response.json();
+    if (version !== targetAttainmentRequestVersion || owner !== workspace) return;
+    targetAttainmentMapColumns(data);
+    targetAttainmentSetStatus('已读取列名，请分别选择配对键列和数值列。');
+  } catch (error) {
+    if (version === targetAttainmentRequestVersion && owner === workspace) targetAttainmentSetStatus(`CSV 列名读取失败：${error.message || '请检查文件格式后重试。'}`, true);
+  } finally {
+    if (version === targetAttainmentRequestVersion && owner === workspace) {
+      targetAttainmentBusy = false;
+      targetAttainmentUpdateControls();
+    }
+  }
+};
+
+for (const id of [
+  'target-attainment-actual-key', 'target-attainment-actual-metric',
+  'target-attainment-target-key', 'target-attainment-target-metric',
+]) {
+  $(id).onchange = () => {
+    targetAttainmentInvalidate();
+    targetAttainmentUpdateControls();
+  };
+}
+
+$('target-attainment-run').onclick = async () => {
+  if (!targetAttainmentActualFile || !targetAttainmentTargetFile || !targetAttainmentColumns) return;
+  const version = ++targetAttainmentRequestVersion;
+  const owner = workspace;
+  targetAttainmentClearResult();
+  targetAttainmentBusy = true;
+  targetAttainmentSetStatus('正在生成目标达成分析…');
+  targetAttainmentUpdateControls();
+  try {
+    const response = await api('/api/target-attainment', {method: 'POST', body: targetAttainmentForm()});
+    const result = await response.json();
+    if (version !== targetAttainmentRequestVersion || owner !== workspace) return;
+    if (typeof result.markdown !== 'string') throw new Error('服务器未返回 Markdown 预览内容。');
+    targetAttainmentRender(result);
+    targetAttainmentResult = result;
+    targetAttainmentSetStatus('目标达成分析已生成。');
+  } catch (error) {
+    if (version === targetAttainmentRequestVersion && owner === workspace) targetAttainmentSetStatus(`目标达成分析失败：${error.message || '请检查所选字段及 CSV 数据。'}`, true);
+  } finally {
+    if (version === targetAttainmentRequestVersion && owner === workspace) {
+      targetAttainmentBusy = false;
+      targetAttainmentUpdateControls();
+    }
+  }
+};
+
+async function targetAttainmentDownload(format) {
+  if (!targetAttainmentResult) return;
+  const version = ++targetAttainmentRequestVersion;
+  const owner = workspace;
+  targetAttainmentBusy = true;
+  targetAttainmentSetStatus(`正在准备 ${format.toUpperCase()} 下载…`);
+  targetAttainmentUpdateControls();
+  try {
+    const extension = format === 'md' ? 'md' : 'html';
+    const response = await api(`/api/target-attainment/export.${extension}`, {
+      method: 'POST',
+      body: targetAttainmentForm(),
+    });
+    if (version !== targetAttainmentRequestVersion || owner !== workspace) return;
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `目标达成分析.${extension}`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    targetAttainmentSetStatus(`${extension.toUpperCase()} 报告已下载。`);
+  } catch (error) {
+    if (version === targetAttainmentRequestVersion && owner === workspace) targetAttainmentSetStatus(`${format.toUpperCase()} 导出失败：${error.message || '请重试。'}`, true);
+  } finally {
+    if (version === targetAttainmentRequestVersion && owner === workspace) {
+      targetAttainmentBusy = false;
+      targetAttainmentUpdateControls();
+    }
+  }
+}
+
+$('target-attainment-export-md').onclick = () => targetAttainmentDownload('md');
+$('target-attainment-export-html').onclick = () => targetAttainmentDownload('html');
+const priorTargetAttainmentWorkspaceSwitch = $('switch-workspace').onclick;
+$('switch-workspace').onclick = () => {
+  const previousWorkspace = workspace;
+  priorTargetAttainmentWorkspaceSwitch();
+  if (workspace !== previousWorkspace) targetAttainmentInvalidate('工作区已切换，请重新生成目标达成分析。');
+};
+targetAttainmentUpdateControls();
+
 let groupedCsvComparisonPreviousFile = null;
 let groupedCsvComparisonCurrentFile = null;
 let groupedCsvComparisonColumns = null;
