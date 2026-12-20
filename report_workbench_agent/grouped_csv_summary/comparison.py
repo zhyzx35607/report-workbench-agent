@@ -69,7 +69,7 @@ def _comparison_side(
 ) -> tuple[dict[str, Any], set[str], Counter[str]]:
     no_values_error: ValueError | None = None
     try:
-        summary = summarize_csv(text, group_column, metric_column)
+        summary = summarize_csv(text, group_column, metric_column, strict_numeric=False)
     except ValueError as exc:
         if str(exc) != "CSV中没有有效的数值可汇总":
             raise

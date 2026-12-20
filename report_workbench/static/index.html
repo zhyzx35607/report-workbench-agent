@@ -156,20 +156,22 @@
     </div>
   </section>
   <section id="grouped-csv-summary" class="card grouped-csv-summary">
-    <div class="section-title"><h2>CSV 分组汇总</h2><span class="hint">上传一份 CSV，按分组字段统计数值字段</span></div>
+    <div class="section-title"><h2>CSV 分组汇总</h2><span class="hint">上传一份 CSV，按 1–2 个分组字段统计数值字段</span></div>
     <div class="grouped-summary-layout">
       <div class="grouped-summary-controls">
         <label class="grouped-summary-upload">数据 CSV<input id="grouped-summary-file" type="file" accept=".csv,text/csv"></label>
         <div class="grouped-summary-fields">
           <label>分组字段<select id="grouped-summary-group" disabled><option value="">先选择 CSV</option></select></label>
+          <label>第二分组字段（可选）<select id="grouped-summary-group-2" disabled><option value="">不使用第二分组字段</option></select></label>
           <label>数值字段<select id="grouped-summary-metric" disabled><option value="">先选择 CSV</option></select></label>
         </div>
-        <div class="grouped-summary-actions"><button id="grouped-summary-run" class="button primary" disabled>生成分组汇总</button><button id="grouped-summary-export" class="button secondary" disabled>↓ 下载 CSV</button><button id="grouped-summary-export-xlsx" class="button secondary" disabled>↓ 下载 Excel（.xlsx）</button><button id="grouped-summary-export-pdf" class="button secondary" disabled>↓ 下载 PDF</button></div>
+        <p class="grouped-summary-status">第二分组字段可选，不能与第一分组字段相同；空分组值显示为“（空白）”。</p>
+        <div class="grouped-summary-actions"><button id="grouped-summary-run" class="button primary" disabled>生成分组汇总</button><button id="grouped-summary-export-markdown" class="button secondary" disabled>↓ 下载 Markdown</button><button id="grouped-summary-export" class="button secondary" disabled>↓ 下载 CSV</button><button id="grouped-summary-export-xlsx" class="button secondary" disabled>↓ 下载 Excel（.xlsx）</button><button id="grouped-summary-export-pdf" class="button secondary" disabled>↓ 下载 PDF</button></div>
         <p id="grouped-summary-status" class="grouped-summary-status" role="status" aria-live="polite">选择 CSV 后读取列名。</p>
       </div>
       <div id="grouped-summary-result" class="grouped-summary-result" hidden>
         <div class="grouped-summary-heading"><h3>分组统计</h3><span id="grouped-summary-meta"></span></div>
-        <div class="variance-table-wrap grouped-summary-table-wrap"><table class="variance-table grouped-summary-table"><thead><tr><th id="grouped-summary-group-heading">分组</th><th>记录数</th><th>合计</th><th>平均值</th></tr></thead><tbody id="grouped-summary-rows"></tbody></table></div>
+        <div class="variance-table-wrap grouped-summary-table-wrap"><table class="variance-table grouped-summary-table"><thead><tr><th id="grouped-summary-group-heading">分组</th><th id="grouped-summary-group-heading-2" hidden>第二分组</th><th>明细条数</th><th>数值合计</th><th>平均值</th></tr></thead><tbody id="grouped-summary-rows"></tbody></table></div>
       </div>
     </div>
   </section>

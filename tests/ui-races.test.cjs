@@ -90,6 +90,11 @@ async function harness({ missingElements = [] } = {}) {
   const response = body => ({ ok: true, json: async () => body, blob: async () => body });
   const context = {
     TextEncoder, URLSearchParams, Date,
+    FormData: class {
+      constructor() { this.fields = new Map(); }
+      append(name, value) { this.fields.set(name, value); }
+      get(name) { return this.fields.has(name) ? this.fields.get(name) : null; }
+    },
     Event: class { constructor(type, options = {}) { this.type = type; Object.assign(this, options); } },
     setTimeout: (callback, delay) => {
       if (delay === 700 || delay === 350) {
@@ -1136,4 +1141,204 @@ test('comparison filter starts unchecked', async () => {
 });
 test('template options expose all six required template IDs', async () => {
  const h=await harness();assert.equal(h.run("ALL_TEMPLATES.join('|')"),'study|comparison|overview|finance|ab|risk');
+});
+
+const groupedSummaryDownloadButtons = [
+  'grouped-summary-export-markdown', 'grouped-summary-export',
+  'grouped-summary-export-xlsx', 'grouped-summary-export-pdf',
+];
+
+function groupedSummaryFixture(groupColumns = ['区域']) {
+  const total = '18014398509481986.2469135780246913578';
+  const average = '9007199254740993.1234567890123456789';
+  return {
+    group_column: groupColumns[0], group_columns: groupColumns, metric_column: '金额',
+    groups: [{group: '', group_values: groupColumns.length === 2 ? ['华|东', ''] : [''], count: 2, total, average}],
+    totals: {count: 2, total, average}, row_count: 3, skipped_rows: 1,
+    markdown: '# CSV 分组汇总\n',
+  };
+}
+
+async function loadGroupedSummary(h, name = '数据.csv', columns = ['区域', '业务线', '金额']) {
+  const file = {name};
+  const loading = h.el('grouped-summary-file').onchange({target: {files: [file]}});
+  const request = h.take('/api/grouped-csv-summary/columns');
+  assert.equal(request.options.body.get('file'), file);
+  request.resolve(h.response({columns}));
+  await loading;
+  return file;
+}
+
+async function generateGroupedSummary(h, result = groupedSummaryFixture()) {
+  const generating = h.el('grouped-summary-run').onclick();
+  const request = h.take('/api/grouped-csv-summary');
+  request.resolve(h.response(result));
+  await generating;
+  return request;
+}
+
+test('CSV 分组汇总默认单维，显示空白分组、精确小数和总计', async () => {
+  assert.match(indexSource, /id="grouped-summary-group-2"[^>]*disabled/);
+  assert.match(indexSource, /id="grouped-summary-export-markdown"[^>]*disabled/);
+  assert.match(indexSource, /空分组值显示为“（空白）”/);
+  const h = await harness();
+  await loadGroupedSummary(h);
+  assert.equal(h.run('csvCrosstabDisplayValue(1234.5)'), (1234.5).toLocaleString(undefined, {maximumFractionDigits: 20}));
+  assert.equal(h.el('grouped-summary-group').value, '区域');
+  assert.equal(h.el('grouped-summary-group-2').value, '');
+  assert.equal(h.el('grouped-summary-group-2').children[0].textContent, '不使用第二分组字段');
+  assert.equal(h.el('grouped-summary-group-2').children.find(option => option.value === '区域').disabled, true);
+  assert.equal(h.el('grouped-summary-metric').value, '金额');
+  assert.equal(h.el('grouped-summary-run').disabled, false);
+  groupedSummaryDownloadButtons.forEach(id => assert.equal(h.el(id).disabled, true));
+
+  const result = groupedSummaryFixture();
+  const request = await generateGroupedSummary(h, result);
+  assert.equal(request.options.body.get('group_column_2'), '');
+  assert.equal(h.el('grouped-summary-result').hidden, false);
+  assert.equal(h.el('grouped-summary-group-heading').textContent, '区域');
+  assert.equal(h.el('grouped-summary-group-heading-2').hidden, true);
+  const rows = h.el('grouped-summary-rows').children;
+  assert.deepEqual(rows[0].children.map(cell => cell.textContent), ['（空白）', '2', result.totals.total, result.totals.average]);
+  assert.deepEqual(rows[1].children.map(cell => cell.textContent), ['总计', '2', result.totals.total, result.totals.average]);
+  assert.equal(rows[1].children[0].colSpan, 1);
+  assert.equal(h.el('grouped-summary-meta').textContent, 'CSV 共 3 行 · 汇总 1 组 · 跳过 1 行');
+  groupedSummaryDownloadButtons.forEach(id => assert.equal(h.el(id).disabled, false));
+});
+
+test('CSV 双维分组按独立字段渲染动态表头并保留分隔符与空白', async () => {
+  const h = await harness();
+  await loadGroupedSummary(h);
+  h.el('grouped-summary-group-2').value = '业务线';
+  h.el('grouped-summary-group-2').onchange();
+  const result = groupedSummaryFixture(['区域', '业务线']);
+  const request = await generateGroupedSummary(h, result);
+  assert.equal(request.options.body.get('group_column'), '区域');
+  assert.equal(request.options.body.get('group_column_2'), '业务线');
+  assert.equal(request.options.body.get('metric_column'), '金额');
+  assert.equal(h.el('grouped-summary-group-heading').textContent, '区域');
+  assert.equal(h.el('grouped-summary-group-heading-2').hidden, false);
+  assert.equal(h.el('grouped-summary-group-heading-2').textContent, '业务线');
+  const rows = h.el('grouped-summary-rows').children;
+  assert.deepEqual(rows[0].children.map(cell => cell.textContent), ['华|东', '（空白）', '2', result.totals.total, result.totals.average]);
+  assert.equal(rows[1].children[0].colSpan, 2);
+
+  h.el('grouped-summary-group-2').value = '';
+  h.el('grouped-summary-group-2').onchange();
+  await generateGroupedSummary(h);
+  assert.equal(h.el('grouped-summary-group-heading-2').hidden, true);
+  assert.equal(h.el('grouped-summary-rows').children[0].children.length, 4);
+});
+
+test('CSV 分组字段重复时禁止请求，并显示中文提示', async () => {
+  const h = await harness();
+  await loadGroupedSummary(h);
+  await generateGroupedSummary(h);
+  h.el('grouped-summary-group-2').value = '区域';
+  h.el('grouped-summary-group-2').onchange();
+  assert.equal(h.el('grouped-summary-run').disabled, true);
+  assert.equal(h.el('grouped-summary-status').dataset.error, 'true');
+  assert.match(h.el('grouped-summary-status').textContent, /两个分组字段不能相同/);
+  assert.equal(h.el('grouped-summary-result').hidden, true);
+  groupedSummaryDownloadButtons.forEach(id => assert.equal(h.el(id).disabled, true));
+  const requestCount = h.requests.length;
+  await h.el('grouped-summary-run').onclick();
+  assert.equal(h.requests.length, requestCount);
+
+  h.el('grouped-summary-group-2').value = '业务线';
+  h.el('grouped-summary-group-2').onchange();
+  assert.equal(h.el('grouped-summary-run').disabled, false);
+  assert.equal(h.el('grouped-summary-status').dataset.error, 'false');
+  h.el('grouped-summary-group').value = '业务线';
+  h.el('grouped-summary-group').onchange();
+  assert.equal(h.el('grouped-summary-run').disabled, true);
+  assert.match(h.el('grouped-summary-status').textContent, /两个分组字段不能相同/);
+});
+
+test('CSV 双维分组的 Markdown、CSV、Excel 和 PDF 下载均携带当前字段', async () => {
+  const h = await harness();
+  const file = await loadGroupedSummary(h);
+  h.el('grouped-summary-group-2').value = '业务线';
+  h.el('grouped-summary-group-2').onchange();
+  await generateGroupedSummary(h, groupedSummaryFixture(['区域', '业务线']));
+  for (const [button, endpoint, extension] of [
+    ['grouped-summary-export-markdown', '/api/grouped-csv-summary/export.md', 'md'],
+    ['grouped-summary-export', '/api/grouped-csv-summary/export', 'csv'],
+    ['grouped-summary-export-xlsx', '/api/grouped-csv-summary/export.xlsx', 'xlsx'],
+    ['grouped-summary-export-pdf', '/api/grouped-csv-summary/export.pdf', 'pdf'],
+  ]) {
+    const downloading = h.el(button).onclick();
+    const request = h.take(endpoint);
+    assert.equal(request.options.method, 'POST');
+    assert.equal(request.options.body.get('file'), file);
+    assert.equal(request.options.body.get('group_column'), '区域');
+    assert.equal(request.options.body.get('group_column_2'), '业务线');
+    assert.equal(request.options.body.get('metric_column'), '金额');
+    groupedSummaryDownloadButtons.forEach(id => assert.equal(h.el(id).disabled, true));
+    request.resolve(h.response(`导出 ${extension}`));
+    await downloading;
+    assert.equal(h.downloads.at(-1).name, `CSV分组汇总.${extension}`);
+    assert.equal(h.downloadBlobs.at(-1), `导出 ${extension}`);
+    groupedSummaryDownloadButtons.forEach(id => assert.equal(h.el(id).disabled, false));
+  }
+});
+
+test('更改第二分组字段后丢弃旧统计与 Markdown 下载响应', async () => {
+  const h = await harness();
+  await loadGroupedSummary(h);
+  const generating = h.el('grouped-summary-run').onclick();
+  const oldSummary = h.take('/api/grouped-csv-summary');
+  h.el('grouped-summary-group-2').value = '业务线';
+  h.el('grouped-summary-group-2').onchange();
+  oldSummary.resolve(h.response(groupedSummaryFixture()));
+  await generating;
+  assert.equal(h.el('grouped-summary-result').hidden, true);
+  groupedSummaryDownloadButtons.forEach(id => assert.equal(h.el(id).disabled, true));
+
+  await generateGroupedSummary(h, groupedSummaryFixture(['区域', '业务线']));
+  const downloading = h.el('grouped-summary-export-markdown').onclick();
+  const oldDownload = h.take('/api/grouped-csv-summary/export.md');
+  h.el('grouped-summary-group-2').value = '';
+  h.el('grouped-summary-group-2').onchange();
+  oldDownload.resolve(h.response('过期 Markdown'));
+  await downloading;
+  assert.equal(h.downloads.length, 0);
+  assert.equal(h.el('grouped-summary-result').hidden, true);
+  groupedSummaryDownloadButtons.forEach(id => assert.equal(h.el(id).disabled, true));
+});
+
+test('更换 CSV 后不接受旧列名或下载结果，并重置可选第二维', async () => {
+  const h = await harness();
+  const oldLoading = h.el('grouped-summary-file').onchange({target: {files: [{name: '旧.csv'}]}});
+  const oldColumns = h.take('/api/grouped-csv-summary/columns');
+  await loadGroupedSummary(h, '新.csv');
+  oldColumns.resolve(h.response({columns: ['旧字段', '旧金额']}));
+  await oldLoading;
+  assert.equal(h.el('grouped-summary-group').value, '区域');
+  assert.equal(h.el('grouped-summary-metric').value, '金额');
+  h.el('grouped-summary-group-2').value = '业务线';
+  h.el('grouped-summary-group-2').onchange();
+  await generateGroupedSummary(h, groupedSummaryFixture(['区域', '业务线']));
+  const downloading = h.el('grouped-summary-export').onclick();
+  const oldDownload = h.take('/api/grouped-csv-summary/export');
+  await loadGroupedSummary(h, '第三份.csv');
+  oldDownload.resolve(h.response('过期 CSV'));
+  await downloading;
+  assert.equal(h.downloads.length, 0);
+  assert.equal(h.el('grouped-summary-group-2').value, '');
+  assert.equal(h.el('grouped-summary-result').hidden, true);
+  groupedSummaryDownloadButtons.forEach(id => assert.equal(h.el(id).disabled, true));
+});
+
+test('更改第一分组或数值字段会使已有汇总及全部下载失效', async () => {
+  const h = await harness();
+  await loadGroupedSummary(h);
+  for (const id of ['grouped-summary-group', 'grouped-summary-metric']) {
+    await generateGroupedSummary(h);
+    h.el(id).value = '业务线';
+    h.el(id).onchange();
+    assert.equal(h.el('grouped-summary-result').hidden, true);
+    assert.match(h.el('grouped-summary-status').textContent, /请重新生成汇总/);
+    groupedSummaryDownloadButtons.forEach(button => assert.equal(h.el(button).disabled, true));
+  }
 });
