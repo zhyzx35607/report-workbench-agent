@@ -10,6 +10,7 @@ from report_workbench.app import create_app
 ACTUAL_CSV = "产品,已完成数量\n青禾点心,120\n南桥咖啡,75\n".encode("utf-8")
 TARGET_CSV = "目标产品,计划数量\n青禾点心,100\n南桥咖啡,100\n".encode("utf-8")
 DUPLICATE_ACTUAL_CSV = "产品,已完成数量\n青禾点心,120\n青禾点心,5\n".encode("utf-8")
+DUPLICATE_TARGET_CSV = "目标产品,计划数量\n青禾点心,100\n青禾点心,5\n".encode("utf-8")
 
 
 def _files(actual: bytes = ACTUAL_CSV, target: bytes = TARGET_CSV):
@@ -55,11 +56,33 @@ def test_target_attainment_columns_preview_and_markdown_export(tmp_path):
         result = preview.json()
         assert result["actual_filename"] == "actual.csv"
         assert result["target_filename"] == "target.csv"
-        assert isinstance(result["rows"], list)
-        assert len(result["rows"]) == 2
+        assert result["rows"] == [
+            {
+                "key": "青禾点心",
+                "actual": "120",
+                "target": "100",
+                "actual_present": True,
+                "target_present": True,
+                "rate": "120",
+                "gap": "-20",
+                "status": "over_target",
+            },
+            {
+                "key": "南桥咖啡",
+                "actual": "75",
+                "target": "100",
+                "actual_present": True,
+                "target_present": True,
+                "rate": "75",
+                "gap": "25",
+                "status": "below_target",
+            },
+        ]
         assert isinstance(result["markdown"], str)
         assert "青禾点心" in result["markdown"]
         assert "120%" in result["markdown"]
+        assert "| 青禾点心 | 120 | 100 | 120% | -20 | 超额完成 |" in result["markdown"]
+        assert "| 南桥咖啡 | 75 | 100 | 75% | 25 | 低于目标 |" in result["markdown"]
 
         markdown = client.post(
             "/api/target-attainment/export.md",
@@ -97,15 +120,20 @@ def test_target_attainment_offline_html_export(tmp_path):
 
 
 def test_target_attainment_rejects_duplicate_keys_with_422(tmp_path):
+    duplicate_inputs = (
+        _files(actual=DUPLICATE_ACTUAL_CSV),
+        _files(target=DUPLICATE_TARGET_CSV),
+    )
     with TestClient(create_app(tmp_path)) as client:
-        response = client.post(
-            "/api/target-attainment",
-            data=_mapping(),
-            files=_files(actual=DUPLICATE_ACTUAL_CSV),
-        )
+        for files in duplicate_inputs:
+            response = client.post(
+                "/api/target-attainment",
+                data=_mapping(),
+                files=files,
+            )
 
-    assert response.status_code == 422, response.text
-    detail = response.json()["detail"]
-    assert isinstance(detail, str)
-    assert any("\u4e00" <= character <= "\u9fff" for character in detail)
-    assert "重复" in detail
+            assert response.status_code == 422, response.text
+            detail = response.json()["detail"]
+            assert isinstance(detail, str)
+            assert any("\u4e00" <= character <= "\u9fff" for character in detail)
+            assert "重复" in detail

@@ -152,6 +152,12 @@ def run_browser(base_url: str, browser_path: str | None, output_dir: Path,
             expect(load_columns).to_be_enabled()
             load_columns.click()
             expect(page.locator("#target-attainment-mapping")).to_be_visible()
+            source_previews = page.locator("#target-attainment-source-previews")
+            expect(source_previews).to_contain_text("实际文件")
+            expect(source_previews).to_contain_text("目标文件")
+            expect(source_previews).to_contain_text("未达目标")
+            expect(source_previews).to_contain_text("7.5")
+            expect(source_previews).to_contain_text("10")
 
             page.locator("#target-attainment-actual-key").select_option(label="项目")
             page.locator("#target-attainment-actual-metric").select_option(label="实际值")
@@ -232,6 +238,10 @@ def main() -> int:
     temporary_parent.mkdir(parents=True, exist_ok=True)
     output_dir = args.output_dir or temporary_parent / f"target-attainment-smoke-{uuid4()}"
     output_dir = output_dir.expanduser().resolve()
+    if output_dir.exists() and (
+        not output_dir.is_dir() or any(output_dir.iterdir())
+    ):
+        parser.error(f"输出目录已存在且非空，为保护现有文件已停止：{output_dir}")
     output_dir.mkdir(parents=True, exist_ok=True)
     actual_path = output_dir / "actual.csv"
     target_path = output_dir / "target.csv"
