@@ -186,7 +186,22 @@ Word 导出只读取下拉框中所选的**已保存版本**，不会导出当�
 
 ### 按关联键比较两期报表
 
-在首页打开“两期报表对比”，上传基期和本期 CSV，分别选择关联键列和数值列，即可按键核对两期变化，并下载 Markdown 或 CSV 结果。可用[合成样例](examples/period_comparison/)试用：按“项目”关联、比较“金额”时，南桥咖啡增加 30，青禾点心减少 20，展陈服务不变；春日礼盒为本期新增，停产礼包为基期退出。示例数据为虚构内容。
+在首页打开“两期报表对比”，上传[上期样例 CSV](examples/period_comparison/baseline.csv)和[本期样例 CSV](examples/period_comparison/current.csv)，分别选择关联键列和数值列，即可按键核对两期变化，并下载 Markdown 或 CSV 结果。选择“项目”作为关联键、“金额”作为数值列。示例数据为虚构内容。
+
+在仓库根目录且项目依赖已安装时，也可复制以下命令，通过正式命令行入口比较这两份样例：
+
+```bash
+python -m report_workbench compare-csv \
+  "examples/period_comparison/baseline.csv" \
+  "examples/period_comparison/current.csv" \
+  --previous-key-column "项目" \
+  --previous-value-column "金额" \
+  --current-key-column "项目" \
+  --current-value-column "金额" \
+  --output "两期报表对比.md"
+```
+
+结果会写入 `两期报表对比.md`：南桥咖啡增加 30，青禾点心减少 20，展陈服务不变；春日礼盒为本期新增，停产礼包为上期退出。
 
 ### 生成分组期间对比报告
 

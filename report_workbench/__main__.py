@@ -1,15 +1,32 @@
 """启动本地报告工作台。"""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import sys
+import tempfile
 
 from report_workbench_agent.cli_i18n import ChineseArgumentParser
 
 
 class _ReportComparisonArgumentParser(ChineseArgumentParser):
     def error(self, message: str) -> None:
-        if "compare-report" in self.prog and message.startswith("the following arguments are required:"):
+        if "compare-csv" in self.prog and message.startswith("the following arguments are required:"):
+            message = "请提供上期 CSV、本期 CSV、两侧的键列和数值列，以及 --output 输出路径。"
+        elif "compare-csv" in self.prog and message.startswith("unrecognized arguments:"):
+            message = f"无法识别的参数：{message.partition(':')[2].strip()}"
+        elif "compare-csv" in self.prog and message.startswith("argument ") and "expected one argument" in message:
+            option = message.split(":", 1)[0].removeprefix("argument ")
+            option_labels = {
+                "--previous-key-column": "上期键列",
+                "--previous-value-column": "上期数值列",
+                "--current-key-column": "本期键列",
+                "--current-value-column": "本期数值列",
+                "--output": "Markdown 输出路径",
+                "-o": "Markdown 输出路径",
+            }
+            message = f"选项 {option} 需要提供{option_labels.get(option, '参数值')}。"
+        elif "compare-report" in self.prog and message.startswith("the following arguments are required:"):
             message = "请提供旧报告和新报告的文件路径。"
         elif "export-report" in self.prog and message.startswith("the following arguments are required:"):
             message = "请提供要导出的 Markdown 报告文件。"
@@ -74,6 +91,7 @@ def _parser() -> tuple[
     ChineseArgumentParser,
     ChineseArgumentParser,
     ChineseArgumentParser,
+    ChineseArgumentParser,
 ]:
     parser = ChineseArgumentParser(
         prog="report-workbench",
@@ -100,6 +118,29 @@ def _parser() -> tuple[
     )
     compare_parser.add_argument(
         "--output", "-o", type=Path, help="导出 Markdown 审阅稿；默认只显示在终端"
+    )
+
+    compare_csv_parser = subparsers.add_parser(
+        "compare-csv",
+        help="比较上期与本期 CSV 并生成 Markdown 报告",
+        description="按两侧指定的键列匹配记录，比较数值列并生成 Markdown 对比报告。",
+    )
+    compare_csv_parser.add_argument("previous_csv", type=Path, metavar="上期.csv", help="上期 CSV 文件")
+    compare_csv_parser.add_argument("current_csv", type=Path, metavar="本期.csv", help="本期 CSV 文件")
+    compare_csv_parser.add_argument(
+        "--previous-key-column", required=True, metavar="列名", help="上期 CSV 中用于匹配记录的键列"
+    )
+    compare_csv_parser.add_argument(
+        "--previous-value-column", required=True, metavar="列名", help="上期 CSV 中要比较的数值列"
+    )
+    compare_csv_parser.add_argument(
+        "--current-key-column", required=True, metavar="列名", help="本期 CSV 中用于匹配记录的键列"
+    )
+    compare_csv_parser.add_argument(
+        "--current-value-column", required=True, metavar="列名", help="本期 CSV 中要比较的数值列"
+    )
+    compare_csv_parser.add_argument(
+        "--output", "-o", required=True, type=Path, metavar="输出.md", help="Markdown 对比报告输出路径"
     )
 
     word_count_parser = subparsers.add_parser(
@@ -218,6 +259,7 @@ def _parser() -> tuple[
     return (
         parser,
         compare_parser,
+        compare_csv_parser,
         report_tables_parser,
         export_table_csv_parser,
         bundle_reports_parser,
@@ -230,6 +272,7 @@ def main(argv: list[str] | None = None) -> None:
     (
         parser,
         compare_parser,
+        compare_csv_parser,
         report_tables_parser,
         export_table_csv_parser,
         bundle_reports_parser,
@@ -237,6 +280,63 @@ def main(argv: list[str] | None = None) -> None:
         export_sections_parser,
     ) = _parser()
     args = parser.parse_args(argv)
+
+    if args.command == "compare-csv":
+        for csv_path, label in ((args.previous_csv, "上期 CSV"), (args.current_csv, "本期 CSV")):
+            if not csv_path.is_file():
+                compare_csv_parser.error(f"{label}文件不存在或不是普通文件：{csv_path}")
+        try:
+            input_paths = {args.previous_csv.resolve(), args.current_csv.resolve()}
+            output_path = args.output.resolve()
+        except (OSError, RuntimeError):
+            compare_csv_parser.error("无法确认输入文件与输出路径，请检查路径及符号链接。")
+        if output_path in input_paths:
+            compare_csv_parser.error("Markdown 输出文件不能覆盖上期或本期 CSV 文件。")
+
+        try:
+            from report_workbench_agent.period_comparison import compare_periods, render_markdown
+
+            result = compare_periods(
+                args.previous_csv.read_text(encoding="utf-8-sig"),
+                args.current_csv.read_text(encoding="utf-8-sig"),
+                previous_key_column=args.previous_key_column,
+                previous_value_column=args.previous_value_column,
+                current_key_column=args.current_key_column,
+                current_value_column=args.current_value_column,
+                previous_filename=args.previous_csv.name,
+                current_filename=args.current_csv.name,
+            )
+            markdown = render_markdown(result)
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            temporary_path: Path | None = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    mode="w",
+                    encoding="utf-8",
+                    newline="",
+                    prefix=f".{args.output.name}.",
+                    suffix=".tmp",
+                    dir=args.output.parent,
+                    delete=False,
+                ) as temporary_file:
+                    temporary_path = Path(temporary_file.name)
+                    temporary_file.write(markdown)
+                    temporary_file.flush()
+                    os.fsync(temporary_file.fileno())
+                os.replace(temporary_path, args.output)
+                temporary_path = None
+            finally:
+                if temporary_path is not None:
+                    temporary_path.unlink(missing_ok=True)
+        except UnicodeError:
+            compare_csv_parser.error("无法读取 CSV：请确认文件使用 UTF-8 或 UTF-8-SIG 编码。")
+        except ValueError:
+            compare_csv_parser.error("CSV 数据无效，请检查表头、所选列、键值唯一性和数值格式。")
+        except OSError:
+            compare_csv_parser.error("无法读取 CSV 或写入 Markdown 报告，请检查文件权限和输出路径。")
+
+        print(f"已生成两期 CSV 对比报告：{args.output}")
+        return
 
     if args.command == "bundle-reports":
         if len(args.reports) < 2:

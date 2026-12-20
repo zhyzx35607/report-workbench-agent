@@ -1296,7 +1296,13 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         current_value_column: str | None = Form(default=None),
         key_column: str | None = Form(default=None),
         value_column: str | None = Form(default=None),
+        title: str | None = Form(default=None),
+        x_workspace_id: str | None = Header(default=None),
     ):
+        report_title = (title or "").strip() or "期间 CSV 对比报告"
+        if len(report_title) > 120:
+            raise HTTPException(400, "报告标题不能超过 120 个字符")
+        workspace = normalize_workspace(x_workspace_id)
         previous_filename, previous_text = await read_period_comparison_csv(previous_file)
         current_filename, current_text = await read_period_comparison_csv(current_file)
         try:
@@ -1315,10 +1321,21 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             )
         except ValueError as exc:
             raise HTTPException(422, "比较失败，请检查所选列、数值格式及 CSV 中的重复键值。") from exc
+        markdown = render_period_comparison_markdown(result)
+        report_id = str(uuid4())
+        app.state.store.create_template_report(
+            report_id,
+            workspace,
+            report_title,
+            markdown,
+            "period-comparison",
+        )
         return {
             **result,
-            "markdown": render_period_comparison_markdown(result),
+            "markdown": markdown,
             "csv": render_period_comparison_csv(result),
+            "report_id": report_id,
+            "title": report_title,
         }
 
     @app.post("/api/grouped-csv-summary/columns")

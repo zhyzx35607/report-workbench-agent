@@ -47,6 +47,7 @@ async function harness({ missingElements = [] } = {}) {
       },
       setAttribute(name, value) { this[name] = value; },
       getAttribute(name) { return this[name]; }, focus() {},
+      removeAttribute(name) { delete this[name]; },
       select() { this.selected = true; },
       showModal() { this.open = true; },
       close() { this.open = false; },
