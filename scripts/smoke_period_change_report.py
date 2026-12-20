@@ -25,21 +25,33 @@ from report_workbench_agent.cli_i18n import ChineseArgumentParser
 
 PREVIOUS_CSV = (
     "分组,金额\n"
-    "组甲,100\n"
-    "组乙,80\n"
+    "组甲,60\n"
+    "组甲,40\n"
+    "组乙,30\n"
+    "组乙,50\n"
     "零基线,0\n"
-    "仅基期组,7\n"
-    "增幅更高组,40\n"
-    "降幅更高组,200\n"
+    "零基线,0\n"
+    "仅基期组,3\n"
+    "仅基期组,4\n"
+    "增幅更高组,15\n"
+    "增幅更高组,25\n"
+    "降幅更高组,120\n"
+    "降幅更高组,80\n"
 )
 CURRENT_CSV = (
     "类别,收入\n"
-    "组甲,125\n"
-    "组乙,60\n"
-    "零基线,10\n"
-    "仅对比期组,12\n"
-    "增幅更高组,100\n"
-    "降幅更高组,100\n"
+    "组甲,70\n"
+    "组甲,55\n"
+    "组乙,25\n"
+    "组乙,35\n"
+    "零基线,4\n"
+    "零基线,6\n"
+    "仅对比期组,5\n"
+    "仅对比期组,7\n"
+    "增幅更高组,40\n"
+    "增幅更高组,60\n"
+    "降幅更高组,60\n"
+    "降幅更高组,40\n"
 )
 REPORT_TITLE = "期间分组对比浏览器冒烟"
 
@@ -148,6 +160,27 @@ def assert_markers(content: str, filename: str, markers: tuple[str, ...]) -> Non
         assert marker in content, f"{filename} 缺少 {marker!r}"
 
 
+def markdown_table_rows(markdown: str, section: str) -> list[str]:
+    section_start = markdown.index(f"## {section}\n")
+    section_lines = markdown[section_start:].splitlines()
+    header_index = next(
+        index for index, line in enumerate(section_lines) if line.startswith("| ")
+    )
+    rows = []
+    for line in section_lines[header_index + 2 :]:
+        if not line.startswith("| "):
+            break
+        rows.append(line)
+    return rows
+
+
+def html_table_rows(table) -> list[list[str]]:
+    return [
+        row.locator("th, td").all_text_contents()
+        for row in table.locator("tr").all()
+    ]
+
+
 def run_browser(
     base_url: str,
     browser_path: str | None,
@@ -234,15 +267,25 @@ def run_browser(
                     "零基线", "0", "10", "10", "无法计算（基期合计为零）", "上升",
                     "有变化", "—", "0 / 0"
                 ],
+                "增幅更高组": [
+                    "增幅更高组", "40", "100", "60", "150%", "上升", "有变化", "—", "0 / 0"
+                ],
+                "降幅更高组": [
+                    "降幅更高组", "200", "100", "-100", "-50%", "下降", "有变化", "—", "0 / 0"
+                ],
             }
-            for group, expected in expected_matched_rows.items():
-                assert rows_by_group[group] == expected, rows_by_group[group]
-            assert rows_by_group["仅对比期组"][1:8] == [
-                "未记录", "12", "无法比较", "不适用（新增分组）", "无法比较", "新增", "基期"
-            ], rows_by_group["仅对比期组"]
-            assert rows_by_group["仅基期组"][1:8] == [
-                "7", "未记录", "无法比较", "不适用（移除分组）", "无法比较", "移除", "对比期"
-            ], rows_by_group["仅基期组"]
+            expected_result_rows = {
+                **expected_matched_rows,
+                "仅对比期组": [
+                    "仅对比期组", "未记录", "12", "无法比较", "不适用（新增分组）",
+                    "无法比较", "新增", "基期", "0 / 0",
+                ],
+                "仅基期组": [
+                    "仅基期组", "7", "未记录", "无法比较", "不适用（移除分组）",
+                    "无法比较", "移除", "对比期", "0 / 0",
+                ],
+            }
+            assert rows_by_group == expected_result_rows, rows_by_group
 
             def ranking(list_id: str) -> list[tuple[str, str]]:
                 return [
@@ -263,7 +306,7 @@ def run_browser(
                 ("仅基期组", "基期 7")
             ]
             result.screenshot(path=str(output_dir / "grouped-csv-comparison-result.png"))
-            print("Chromium: grouped CSV 上传、字段映射、预览与排序校验通过。", flush=True)
+            print("Chromium：多行分组汇总、逐行结果及增减排序校验通过。", flush=True)
 
             with page.expect_popup() as preview_info:
                 page.locator("#grouped-csv-comparison-preview-report").click()
@@ -275,6 +318,33 @@ def run_browser(
                 "报告预览",
                 ("匹配分组", "组甲", "125", "零基线", "新增分组", "移除分组", "仅对比期组", "仅基期组"),
             )
+            preview_tables = report_preview.locator("table")
+            expect(preview_tables).to_have_count(3)
+            preview_matched, preview_additions, preview_removals = preview_tables.all()
+            expected_report_matched_rows = {
+                group: expected[:7] + ["0", "0"]
+                for group, expected in expected_matched_rows.items()
+            }
+            expected_report_matched_rows["零基线"][4] = "不可计算（基期值为零）"
+            expected_preview_matched = [
+                [
+                    "分组", "基期合计（previous.csv）", "对比期合计（current.csv）", "差异",
+                    "变化率", "方向", "状态", "基期指标跳过行", "对比期指标跳过行",
+                ],
+                *[
+                    expected_report_matched_rows[group]
+                    for group in sorted(expected_report_matched_rows)
+                ],
+            ]
+            assert html_table_rows(preview_matched) == expected_preview_matched
+            assert html_table_rows(preview_additions) == [
+                ["分组", "对比期合计", "差值", "变化率"],
+                ["仅对比期组", "12", "—", "不适用（新增或移除）"],
+            ]
+            assert html_table_rows(preview_removals) == [
+                ["分组", "基期合计", "差值", "变化率"],
+                ["仅基期组", "7", "—", "不适用（新增或移除）"],
+            ]
             report_preview.close()
 
             with page.expect_download() as download_info:
@@ -289,19 +359,28 @@ def run_browser(
                 (
                     "来源文件：previous.csv（基期，分组字段：分组，指标字段：金额）",
                     "current.csv（对比期，分组字段：类别，指标字段：收入）",
-                    "| 组甲 | 100 | 125 | 25 | 25% | 上升 | 有变化 | 0 | 0 |",
-                    "| 组乙 | 80 | 60 | -20 | -25% | 下降 | 有变化 | 0 | 0 |",
-                    "| 零基线 | 0 | 10 | 10 | 不可计算（基期值为零） | 上升 | 有变化 | 0 | 0 |",
-                    "## 新增分组",
-                    "| 仅对比期组 | 12 | — | 不适用（新增或移除） |",
-                    "## 移除分组",
-                    "| 仅基期组 | 7 | — | 不适用（新增或移除） |",
                 ),
             )
+            expected_markdown_rows = {
+                "组甲": "| 组甲 | 100 | 125 | 25 | 25% | 上升 | 有变化 | 0 | 0 |",
+                "组乙": "| 组乙 | 80 | 60 | -20 | -25% | 下降 | 有变化 | 0 | 0 |",
+                "零基线": "| 零基线 | 0 | 10 | 10 | 不可计算（基期值为零） | 上升 | 有变化 | 0 | 0 |",
+                "增幅更高组": "| 增幅更高组 | 40 | 100 | 60 | 150% | 上升 | 有变化 | 0 | 0 |",
+                "降幅更高组": "| 降幅更高组 | 200 | 100 | -100 | -50% | 下降 | 有变化 | 0 | 0 |",
+            }
+            assert markdown_table_rows(markdown, "匹配分组") == [
+                expected_markdown_rows[group] for group in sorted(expected_markdown_rows)
+            ]
+            assert markdown_table_rows(markdown, "新增分组") == [
+                "| 仅对比期组 | 12 | — | 不适用（新增或移除） |"
+            ]
+            assert markdown_table_rows(markdown, "移除分组") == [
+                "| 仅基期组 | 7 | — | 不适用（新增或移除） |"
+            ]
             expect(page.locator("#grouped-csv-comparison-status")).to_contain_text(
                 "Markdown 报告已下载"
             )
-            print("Markdown 下载及分组变化内容校验通过。", flush=True)
+            print("Markdown 下载及全部匹配、新增、移除分组逐项校验通过。", flush=True)
 
             with page.expect_download() as download_info:
                 page.locator("#grouped-csv-comparison-export-offline-html").click()
@@ -369,11 +448,7 @@ def run_browser(
                     cells = row.locator("td").all_text_contents()
                     offline_rows[cells[0]] = cells
                 expect(matched_table.locator("tbody tr")).to_have_count(5)
-                for group, expected in expected_matched_rows.items():
-                    offline_expected = expected[:7] + ["0", "0"]
-                    if group == "零基线":
-                        offline_expected[4] = "不可计算（基期值为零）"
-                    assert offline_rows[group] == offline_expected, offline_rows[group]
+                assert offline_rows == expected_report_matched_rows, offline_rows
                 assert additions_table.locator("thead th").all_text_contents() == [
                     "分组", "对比期合计", "差值", "变化率"
                 ]

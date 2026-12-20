@@ -104,6 +104,76 @@ def test_compare_grouped_csvs_calculates_difference_without_decimal_rounding():
     assert result["rows"][0]["difference"] == "0.01"
 
 
+@pytest.mark.parametrize(
+    ("previous_total", "current_total", "expected_rate", "expected_percent"),
+    [
+        (
+            "1",
+            "123456789012345678901234567891",
+            "123456789012345678901234567890",
+            "12345678901234567890123456789000%",
+        ),
+        (
+            "2",
+            "2.24691357802469135780246913576",
+            "0.12345678901234567890123456788",
+            "12.345678901234567890123456788%",
+        ),
+        (
+            "-2",
+            "-1.75308642197530864219753086422",
+            "-0.12345678901234567890123456789",
+            "-12.345678901234567890123456789%",
+        ),
+        (
+            "3",
+            "3.37037036703703703670370370367",
+            "0.12345678901234567890123456789",
+            "12.345678901234567890123456789%",
+        ),
+        (
+            "1125899906842624",
+            "1125899906842625",
+            "0.00000000000000088817841970012523233890533447265625",
+            "0.000000000000088817841970012523233890533447265625%",
+        ),
+    ],
+)
+def test_compare_grouped_csvs_preserves_exact_terminating_change_rates(
+    previous_total, current_total, expected_rate, expected_percent
+):
+    result = compare_grouped_csvs(
+        f"group,value\nA,{previous_total}\n",
+        f"group,value\nA,{current_total}\n",
+        "group",
+        "value",
+        "group",
+        "value",
+    )
+
+    assert result["rows"][0]["change_rate"] == expected_rate
+    assert result["rows"][0]["rate_status"] == "available"
+    exported = list(csv.DictReader(io.StringIO(result["csv"])))
+    assert exported[0]["change_rate"] == expected_rate
+    assert f"| {expected_percent} |" in result["markdown"]
+
+
+def test_compare_grouped_csvs_preserves_repeating_change_rate_rounding():
+    result = compare_grouped_csvs(
+        "group,value\nA,6\n",
+        "group,value\nA,7\n",
+        "group",
+        "value",
+        "group",
+        "value",
+    )
+
+    assert result["rows"][0]["change_rate"] == "0.1666666666666666666666666667"
+    exported = list(csv.DictReader(io.StringIO(result["csv"])))
+    assert exported[0]["change_rate"] == "0.1666666666666666666666666667"
+    assert "| 16.66666666666666666666666667% |" in result["markdown"]
+
+
 def test_compare_grouped_csvs_handles_zero_baseline_without_a_change_rate():
     result = compare_grouped_csvs(
         "group,value\nA,0\nB,-10\n",

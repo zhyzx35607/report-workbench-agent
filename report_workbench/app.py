@@ -1690,9 +1690,15 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
 
-        report_title = (title or "").strip() or "分组 CSV 对比报告"
+        report_title = " ".join((title or "").split()) or "分组 CSV 对比报告"
         if len(report_title) > 120:
             raise HTTPException(400, "报告标题不能超过 120 个字符")
+        markdown_title = re.sub(
+            r"([\\`*_{}\[\]()#+.!|>~-])",
+            r"\\\1",
+            report_title.replace("&", "&amp;"),
+        )
+        result["markdown"] = f"# {markdown_title}\n\n{result['markdown']}"
         report_id = str(uuid4())
         app.state.store.create_template_report(
             report_id,

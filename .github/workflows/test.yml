@@ -33,3 +33,36 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: python scripts/smoke_html_report_export.py
+  browser-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      TMPDIR: ${{ runner.temp }}
+      XDG_CACHE_HOME: ${{ runner.temp }}/.cache
+      PIP_CACHE_DIR: ${{ runner.temp }}/pip-cache
+      PYTHONPYCACHEPREFIX: ${{ runner.temp }}/pycache
+      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ms-playwright
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install browser smoke dependencies
+        run: python -m pip install -e '.[test,slide-smoke]'
+      - name: Smoke-test period change reports in system Chrome
+        shell: bash
+        run: |
+          mkdir -p "$TMPDIR/period-change-smoke"
+          browser_path="$(command -v google-chrome)"
+          "$browser_path" --version | tee "$TMPDIR/period-change-smoke/browser.log"
+          python -u scripts/smoke_period_change_report.py \
+            --browser "$browser_path" \
+            --output-dir "$TMPDIR/period-change-smoke/report" \
+            2>&1 | tee "$TMPDIR/period-change-smoke/smoke.log"
+      - name: Upload browser smoke logs and reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: period-change-browser-smoke
+          path: ${{ runner.temp }}/period-change-smoke
+          retention-days: 7

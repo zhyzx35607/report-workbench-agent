@@ -4,6 +4,7 @@ import csv
 import io
 from collections import Counter
 from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 from typing import Any
 
 from .core import _read_csv, summarize_csv
@@ -50,10 +51,30 @@ def _exact_difference(current: Decimal, previous: Decimal) -> Decimal:
     return Decimal((sign, digits, exponent))
 
 
+def _change_rate(difference: Decimal, previous_total: Decimal) -> Decimal:
+    ratio = Fraction(difference) / Fraction(previous_total)
+    denominator = ratio.denominator
+    powers: list[int] = []
+    for factor in (2, 5):
+        power = 0
+        while denominator % factor == 0:
+            denominator //= factor
+            power += 1
+        powers.append(power)
+    if denominator != 1:
+        return difference / previous_total
+
+    scale = max(powers)
+    coefficient = ratio.numerator * 2 ** (scale - powers[0]) * 5 ** (scale - powers[1])
+    digits = tuple(int(digit) for digit in str(abs(coefficient)))
+    return Decimal((int(coefficient < 0), digits, -scale))
+
+
 def _rate_percent(value: str | None) -> str | None:
     if value is None:
         return None
-    return _decimal_text(Decimal(value) * Decimal(100)) + "%"
+    parts = Decimal(value).as_tuple()
+    return _decimal_text(Decimal((parts.sign, parts.digits, parts.exponent + 2))) + "%"
 
 
 def _rate_label(row: dict[str, Any]) -> str:
@@ -332,7 +353,7 @@ def compare_grouped_csvs(
             if previous_total == 0:
                 rate_status = "zero_previous_value"
             else:
-                change_rate = difference / previous_total
+                change_rate = _change_rate(difference, previous_total)
                 rate_status = "available"
 
         row = {
