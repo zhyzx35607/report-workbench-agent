@@ -6771,6 +6771,7 @@ function groupedSummaryUpdateControls() {
   $('grouped-summary-export').disabled = !groupedSummaryResult || groupedSummaryBusy;
   $('grouped-summary-export-xlsx').disabled = !groupedSummaryResult || groupedSummaryBusy;
   $('grouped-summary-export-pdf').disabled = !groupedSummaryResult || groupedSummaryBusy;
+  $('grouped-summary-export-html').disabled = !groupedSummaryResult || groupedSummaryBusy;
 }
 
 function groupedSummaryClearResult() {
@@ -6963,7 +6964,8 @@ async function groupedSummaryExport(format) {
   const isXlsx = format === 'xlsx';
   const isPdf = format === 'pdf';
   const isMarkdown = format === 'md';
-  const label = isXlsx ? 'Excel' : isPdf ? 'PDF' : isMarkdown ? 'Markdown' : 'CSV';
+  const isHtml = format === 'html';
+  const label = isXlsx ? 'Excel' : isPdf ? 'PDF' : isMarkdown ? 'Markdown' : isHtml ? '独立 HTML' : 'CSV';
   const version = ++groupedSummaryRequestVersion;
   groupedSummaryBusy = true;
   groupedSummarySetStatus(`正在准备 ${label} 下载…`);
@@ -6972,14 +6974,15 @@ async function groupedSummaryExport(format) {
     const path = isXlsx
       ? '/api/grouped-csv-summary/export.xlsx'
       : isPdf ? '/api/grouped-csv-summary/export.pdf'
-      : isMarkdown ? '/api/grouped-csv-summary/export.md' : '/api/grouped-csv-summary/export';
+      : isMarkdown ? '/api/grouped-csv-summary/export.md'
+      : isHtml ? '/api/grouped-csv-summary/export.html' : '/api/grouped-csv-summary/export';
     const response = await api(path, {method: 'POST', body: groupedSummaryForm()});
     const blob = await response.blob();
     if (version !== groupedSummaryRequestVersion) return;
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `CSV分组汇总.${isXlsx ? 'xlsx' : isPdf ? 'pdf' : isMarkdown ? 'md' : 'csv'}`;
+    link.download = `CSV分组汇总.${isXlsx ? 'xlsx' : isPdf ? 'pdf' : isMarkdown ? 'md' : isHtml ? 'html' : 'csv'}`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     groupedSummarySetStatus(`${label} 汇总文件已下载。`);
@@ -6997,6 +7000,7 @@ $('grouped-summary-export').onclick = () => groupedSummaryExport('csv');
 $('grouped-summary-export-markdown').onclick = () => groupedSummaryExport('md');
 $('grouped-summary-export-xlsx').onclick = () => groupedSummaryExport('xlsx');
 $('grouped-summary-export-pdf').onclick = () => groupedSummaryExport('pdf');
+$('grouped-summary-export-html').onclick = () => groupedSummaryExport('html');
 
 groupedSummaryUpdateControls();
 

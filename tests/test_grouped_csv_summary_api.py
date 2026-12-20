@@ -37,6 +37,7 @@ SUMMARY_ENDPOINTS = (
     "/api/grouped-csv-summary/export.md",
     "/api/grouped-csv-summary/export.xlsx",
     "/api/grouped-csv-summary/export.pdf",
+    "/api/grouped-csv-summary/export.html",
 )
 
 
@@ -463,6 +464,49 @@ def test_grouped_csv_summary_pdf_export_renders_chinese_totals_and_attachment(tm
         "10.5",
     ):
         assert expected in pdf_documents[0]
+
+
+def test_grouped_csv_summary_html_export_is_standalone_and_escapes_content(tmp_path):
+    content = (
+        "区域<组>,销售额,渠道\n"
+        '<img src=x onerror="alert(1)">,10,直营&代理\n'
+        "华南,20,代理\n"
+    ).encode("utf-8")
+    with TestClient(create_app(tmp_path)) as client:
+        response = client.post(
+            "/api/grouped-csv-summary/export.html",
+            data={
+                "group_column": "区域<组>",
+                "group_column_2": "渠道",
+                "metric_column": "销售额",
+            },
+            files={"file": ("sales.csv", content, "text/csv")},
+        )
+
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"] == "text/html; charset=utf-8"
+    content_disposition = response.headers["content-disposition"]
+    assert "attachment;" in content_disposition
+    assert ".html" in content_disposition
+    assert response.headers["x-content-type-options"] == "nosniff"
+
+    document = response.text
+    assert document.lstrip().lower().startswith("<!doctype html>")
+    assert '<html lang="zh-CN">' in document
+    assert "<title>CSV 分组汇总报告</title>" in document
+    assert re.search(r"<h1(?:\s[^>]*)?>CSV 分组汇总报告</h1>", document)
+    assert "区域&lt;组&gt;" in document
+    assert "&lt;img src=x onerror=&quot;alert(1)&quot;&gt;" in document
+    assert "直营&amp;代理" in document
+    assert "<img" not in document
+    assert "<script" not in document
+    assert re.search(r"<th>区域&lt;组&gt;</th>\s*<th>渠道</th>", document)
+    assert re.search(r"<td>2</td>\s*<td>30</td>\s*<td>15</td>", document)
+    assert re.search(r"<td>1</td>\s*<td>10</td>\s*<td>10</td>", document)
+    assert re.search(r"<td>1</td>\s*<td>20</td>\s*<td>20</td>", document)
+    assert "<style>" in document
+    assert not re.search(r"<(?:script|link|iframe|object|embed|img)\b", document, re.IGNORECASE)
+    assert not re.search(r"(?:src|href)\s*=\s*[\"']?https?://", document, re.IGNORECASE)
 
 
 def test_grouped_csv_summary_pdf_export_rejects_invalid_and_non_numeric_data(tmp_path):

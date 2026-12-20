@@ -1407,6 +1407,41 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             },
         )
 
+    @app.post("/api/grouped-csv-summary/export.html")
+    async def export_grouped_csv_summary_html(
+        file: UploadFile | None = File(default=None),
+        group_column: str | None = Form(default=None),
+        group_column_2: str | None = Form(default=None),
+        metric_column: str | None = Form(default=None),
+    ):
+        if file is None:
+            raise HTTPException(400, "请上传 CSV 文件")
+        if not group_column or not group_column.strip() or not metric_column or not metric_column.strip():
+            raise HTTPException(400, "请选择分组列和数值列")
+        filename, csv_text = await read_grouped_csv(file)
+        try:
+            result = await asyncio.to_thread(
+                summarize_grouped_csv, csv_text, group_column, metric_column, group_column_2,
+            )
+            markdown = await asyncio.to_thread(render_grouped_markdown, result, filename=filename)
+            document = await asyncio.to_thread(export_html, markdown, "CSV 分组汇总报告")
+            document = await asyncio.to_thread(export_offline_html, document)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        download_name = f"分组汇总-{Path(filename).stem}.html"
+        return Response(
+            document,
+            media_type="text/html; charset=utf-8",
+            headers={
+                "Content-Disposition": (
+                    f"attachment; filename*=UTF-8''{quote(download_name, safe='')}; "
+                    'filename="grouped-summary.html"'
+                ),
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, no-store",
+            },
+        )
+
     @app.post("/api/grouped-csv-comparison/columns")
     async def grouped_csv_comparison_columns(
         previous_file: UploadFile | None = File(default=None),
