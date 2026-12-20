@@ -54,6 +54,10 @@ from report_workbench_agent.period_comparison import (
     render_review_csv as render_period_comparison_csv,
 )
 from report_workbench_agent.scenario_forecast import build_forecast, inspect_timeseries_csv
+from report_workbench_agent.target_attainment.core import (
+    calculate_target_attainment,
+    render_target_attainment_markdown,
+)
 from report_workbench_agent.variance_brief import build_variance_brief, render_filtered_html, with_commentary
 from report_workbench_agent.variance_brief.core import render_group_html
 from report_workbench_agent.slide_export import export_pptx
@@ -1468,6 +1472,184 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             "previous_preview": previous["preview"],
             "current_preview": current["preview"],
         }
+
+    @app.post("/api/target-attainment/columns")
+    async def target_attainment_columns(
+        actual_file: UploadFile | None = File(default=None),
+        target_file: UploadFile | None = File(default=None),
+    ):
+        if actual_file is None or target_file is None:
+            raise HTTPException(400, "请同时上传实际值 CSV 和目标值 CSV")
+        actual_filename, actual_text = await read_grouped_csv(actual_file)
+        target_filename, target_text = await read_grouped_csv(target_file)
+        try:
+            actual, target = await asyncio.gather(
+                asyncio.to_thread(inspect_grouped_csv, actual_text),
+                asyncio.to_thread(inspect_grouped_csv, target_text),
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {
+            "actual_filename": actual_filename,
+            "target_filename": target_filename,
+            "columns": {
+                "actual": actual["columns"],
+                "target": target["columns"],
+            },
+            "actual_preview": actual["preview"],
+            "target_preview": target["preview"],
+        }
+
+    @app.post("/api/target-attainment")
+    async def create_target_attainment(
+        actual_file: UploadFile | None = File(default=None),
+        target_file: UploadFile | None = File(default=None),
+        actual_key_column: str | None = Form(default=None),
+        actual_metric_column: str | None = Form(default=None),
+        target_key_column: str | None = Form(default=None),
+        target_metric_column: str | None = Form(default=None),
+    ):
+        if actual_file is None or target_file is None:
+            raise HTTPException(400, "请同时上传实际值 CSV 和目标值 CSV")
+        if any(
+            not value or not value.strip()
+            for value in (
+                actual_key_column,
+                actual_metric_column,
+                target_key_column,
+                target_metric_column,
+            )
+        ):
+            raise HTTPException(400, "请选择实际值和目标值 CSV 的关联键列及数值列")
+        actual_filename, actual_text = await read_grouped_csv(actual_file)
+        target_filename, target_text = await read_grouped_csv(target_file)
+        try:
+            result = await asyncio.to_thread(
+                calculate_target_attainment,
+                actual_text,
+                target_text,
+                actual_key_column,
+                actual_metric_column,
+                target_key_column,
+                target_metric_column,
+            )
+            markdown = await asyncio.to_thread(render_target_attainment_markdown, result)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {
+            "actual_filename": actual_filename,
+            "target_filename": target_filename,
+            **result,
+            "markdown": markdown,
+        }
+
+    @app.post("/api/target-attainment/export.md")
+    async def export_target_attainment_markdown(
+        actual_file: UploadFile | None = File(default=None),
+        target_file: UploadFile | None = File(default=None),
+        actual_key_column: str | None = Form(default=None),
+        actual_metric_column: str | None = Form(default=None),
+        target_key_column: str | None = Form(default=None),
+        target_metric_column: str | None = Form(default=None),
+    ):
+        if actual_file is None or target_file is None:
+            raise HTTPException(400, "请同时上传实际值 CSV 和目标值 CSV")
+        if any(
+            not value or not value.strip()
+            for value in (
+                actual_key_column,
+                actual_metric_column,
+                target_key_column,
+                target_metric_column,
+            )
+        ):
+            raise HTTPException(400, "请选择实际值和目标值 CSV 的关联键列及数值列")
+        actual_filename, actual_text = await read_grouped_csv(actual_file)
+        target_filename, target_text = await read_grouped_csv(target_file)
+        try:
+            result = await asyncio.to_thread(
+                calculate_target_attainment,
+                actual_text,
+                target_text,
+                actual_key_column,
+                actual_metric_column,
+                target_key_column,
+                target_metric_column,
+            )
+            markdown = await asyncio.to_thread(render_target_attainment_markdown, result)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        download_name = (
+            f"目标完成率-{Path(actual_filename).stem}-{Path(target_filename).stem}.md"
+        )
+        return Response(
+            markdown,
+            media_type="text/markdown; charset=utf-8",
+            headers={
+                "Content-Disposition": (
+                    f"attachment; filename*=UTF-8''{quote(download_name, safe='')}; "
+                    'filename="target-attainment.md"'
+                ),
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, no-store",
+            },
+        )
+
+    @app.post("/api/target-attainment/export.html")
+    async def export_target_attainment_html(
+        actual_file: UploadFile | None = File(default=None),
+        target_file: UploadFile | None = File(default=None),
+        actual_key_column: str | None = Form(default=None),
+        actual_metric_column: str | None = Form(default=None),
+        target_key_column: str | None = Form(default=None),
+        target_metric_column: str | None = Form(default=None),
+    ):
+        if actual_file is None or target_file is None:
+            raise HTTPException(400, "请同时上传实际值 CSV 和目标值 CSV")
+        if any(
+            not value or not value.strip()
+            for value in (
+                actual_key_column,
+                actual_metric_column,
+                target_key_column,
+                target_metric_column,
+            )
+        ):
+            raise HTTPException(400, "请选择实际值和目标值 CSV 的关联键列及数值列")
+        actual_filename, actual_text = await read_grouped_csv(actual_file)
+        target_filename, target_text = await read_grouped_csv(target_file)
+        try:
+            result = await asyncio.to_thread(
+                calculate_target_attainment,
+                actual_text,
+                target_text,
+                actual_key_column,
+                actual_metric_column,
+                target_key_column,
+                target_metric_column,
+            )
+            markdown = await asyncio.to_thread(render_target_attainment_markdown, result)
+            document = await asyncio.to_thread(
+                export_html, markdown, "目标完成率与缺口报告"
+            )
+            document = await asyncio.to_thread(export_offline_html, document)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        download_name = (
+            f"目标完成率-{Path(actual_filename).stem}-{Path(target_filename).stem}.html"
+        )
+        return Response(
+            document,
+            media_type="text/html; charset=utf-8",
+            headers={
+                "Content-Disposition": (
+                    f"attachment; filename*=UTF-8''{quote(download_name, safe='')}; "
+                    'filename="target-attainment.html"'
+                ),
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, no-store",
+            },
+        )
 
     @app.post("/api/grouped-csv-comparison")
     async def create_grouped_csv_comparison(
