@@ -206,7 +206,10 @@ def run_browser(
             monitored_page.set_default_timeout(30_000)
             monitored_page.on(
                 "console",
-                lambda message: browser_errors.append(f"console.error: {message.text}")
+                lambda message: browser_errors.append(
+                    f"console.error on {monitored_page.url}: {message.text} "
+                    f"({message.location})"
+                )
                 if message.type == "error"
                 else None,
             )
@@ -219,8 +222,11 @@ def run_browser(
             )
             monitored_page.on(
                 "response",
-                lambda response: browser_errors.append(f"HTTP {response.status} {response.url}")
-                if response.status >= 500
+                lambda response: browser_errors.append(
+                    f"HTTP {response.status} {response.url} "
+                    f"(page {monitored_page.url})"
+                )
+                if response.status >= 400
                 else None,
             )
 

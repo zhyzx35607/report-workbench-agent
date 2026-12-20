@@ -36,21 +36,27 @@ jobs:
   browser-smoke:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    env:
-      TMPDIR: ${{ runner.temp }}
-      XDG_CACHE_HOME: ${{ runner.temp }}/.cache
-      PIP_CACHE_DIR: ${{ runner.temp }}/pip-cache
-      PYTHONPYCACHEPREFIX: ${{ runner.temp }}/pycache
-      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ms-playwright
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Install browser smoke dependencies
+        env:
+          TMPDIR: ${{ runner.temp }}
+          XDG_CACHE_HOME: ${{ runner.temp }}/.cache
+          PIP_CACHE_DIR: ${{ runner.temp }}/pip-cache
+          PYTHONPYCACHEPREFIX: ${{ runner.temp }}/pycache
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ms-playwright
         run: python -m pip install -e '.[test,slide-smoke]'
       - name: Smoke-test period change reports in system Chrome
         shell: bash
+        env:
+          TMPDIR: ${{ runner.temp }}
+          XDG_CACHE_HOME: ${{ runner.temp }}/.cache
+          PIP_CACHE_DIR: ${{ runner.temp }}/pip-cache
+          PYTHONPYCACHEPREFIX: ${{ runner.temp }}/pycache
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ms-playwright
         run: |
           mkdir -p "$TMPDIR/period-change-smoke"
           browser_path="$(command -v google-chrome)"
