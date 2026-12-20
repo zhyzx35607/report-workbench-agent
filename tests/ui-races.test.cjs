@@ -1145,7 +1145,7 @@ test('template options expose all six required template IDs', async () => {
 
 const groupedSummaryDownloadButtons = [
   'grouped-summary-export-markdown', 'grouped-summary-export',
-  'grouped-summary-export-xlsx', 'grouped-summary-export-pdf',
+  'grouped-summary-export-xlsx', 'grouped-summary-export-pdf', 'grouped-summary-export-html',
 ];
 
 function groupedSummaryFixture(groupColumns = ['区域']) {
@@ -1180,6 +1180,8 @@ async function generateGroupedSummary(h, result = groupedSummaryFixture()) {
 test('CSV 分组汇总默认单维，显示空白分组、精确小数和总计', async () => {
   assert.match(indexSource, /id="grouped-summary-group-2"[^>]*disabled/);
   assert.match(indexSource, /id="grouped-summary-export-markdown"[^>]*disabled/);
+  assert.match(indexSource, /id="grouped-summary-export-html"[^>]*disabled/);
+  assert.match(indexSource, /↓ 下载独立 HTML/);
   assert.match(indexSource, /空分组值显示为“（空白）”/);
   const h = await harness();
   await loadGroupedSummary(h);
@@ -1255,7 +1257,7 @@ test('CSV 分组字段重复时禁止请求，并显示中文提示', async () =
   assert.match(h.el('grouped-summary-status').textContent, /两个分组字段不能相同/);
 });
 
-test('CSV 双维分组的 Markdown、CSV、Excel 和 PDF 下载均携带当前字段', async () => {
+test('CSV 双维分组的 Markdown、CSV、Excel、PDF 和独立 HTML 下载均携带当前字段', async () => {
   const h = await harness();
   const file = await loadGroupedSummary(h);
   h.el('grouped-summary-group-2').value = '业务线';
@@ -1266,6 +1268,7 @@ test('CSV 双维分组的 Markdown、CSV、Excel 和 PDF 下载均携带当前�
     ['grouped-summary-export', '/api/grouped-csv-summary/export', 'csv'],
     ['grouped-summary-export-xlsx', '/api/grouped-csv-summary/export.xlsx', 'xlsx'],
     ['grouped-summary-export-pdf', '/api/grouped-csv-summary/export.pdf', 'pdf'],
+    ['grouped-summary-export-html', '/api/grouped-csv-summary/export.html', 'html'],
   ]) {
     const downloading = h.el(button).onclick();
     const request = h.take(endpoint);

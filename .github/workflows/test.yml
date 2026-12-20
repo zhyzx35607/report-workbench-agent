@@ -29,3 +29,7 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: python scripts/smoke_grouped_summary_report.py
+      - name: Smoke-test standalone HTML report export
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python scripts/smoke_html_report_export.py
