@@ -150,7 +150,6 @@ def _check_pdf(pdf_path: Path, pdftotext: str) -> None:
 
 
 def _check_no_data_prompt(client: httpx.Client, base_url: str) -> None:
-    expected_detail = "CSV中没有有效的数值可汇总"
     for endpoint in ("/api/grouped-csv-summary", "/api/grouped-csv-summary/export.pdf"):
         response = _upload(
             client,
@@ -161,7 +160,9 @@ def _check_no_data_prompt(client: httpx.Client, base_url: str) -> None:
         )
         assert response.status_code == 400, (endpoint, response.status_code, response.text)
         detail = response.json().get("detail", "")
-        assert expected_detail in detail, (endpoint, detail)
+        assert re.search(r"第\s*2\s*行", detail), (endpoint, detail)
+        assert re.search(r"第\s*2\s*列", detail), (endpoint, detail)
+        assert "金额" in detail and "无效" in detail, (endpoint, detail)
 
 
 def main() -> int:

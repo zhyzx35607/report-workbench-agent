@@ -35,6 +35,7 @@ from report_workbench_agent.budget_variance import calculate_variance, inspect_c
 from report_workbench_agent.grouped_csv_summary import (
     inspect_csv as inspect_grouped_csv,
     render_csv as render_grouped_csv,
+    render_markdown as render_grouped_markdown,
     render_xlsx as render_grouped_xlsx,
     summarize_csv as summarize_grouped_csv,
 )
@@ -1353,20 +1354,58 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     async def create_grouped_csv_summary(
         file: UploadFile | None = File(default=None),
         group_column: str | None = Form(default=None),
+        group_column_2: str | None = Form(default=None),
         metric_column: str | None = Form(default=None),
     ):
         if file is None:
             raise HTTPException(400, "请上传 CSV 文件")
         if not group_column or not group_column.strip() or not metric_column or not metric_column.strip():
-            raise HTTPException(400, "请选择分组列和指标列")
+            raise HTTPException(400, "请选择分组列和数值列")
         filename, csv_text = await read_grouped_csv(file)
         try:
             result = await asyncio.to_thread(
-                summarize_grouped_csv, csv_text, group_column, metric_column,
+                summarize_grouped_csv, csv_text, group_column, metric_column, group_column_2,
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-        return {"filename": filename, **result}
+        return {
+            "filename": filename,
+            **result,
+            "markdown": render_grouped_markdown(result, filename=filename),
+        }
+
+    @app.post("/api/grouped-csv-summary/export.md")
+    async def export_grouped_csv_summary_markdown(
+        file: UploadFile | None = File(default=None),
+        group_column: str | None = Form(default=None),
+        group_column_2: str | None = Form(default=None),
+        metric_column: str | None = Form(default=None),
+    ):
+        if file is None:
+            raise HTTPException(400, "请上传 CSV 文件")
+        if not group_column or not group_column.strip() or not metric_column or not metric_column.strip():
+            raise HTTPException(400, "请选择分组列和数值列")
+        filename, csv_text = await read_grouped_csv(file)
+        try:
+            result = await asyncio.to_thread(
+                summarize_grouped_csv, csv_text, group_column, metric_column, group_column_2,
+            )
+            rendered = render_grouped_markdown(result, filename=filename)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        download_name = f"分组汇总-{Path(filename).stem}.md"
+        return Response(
+            rendered,
+            media_type="text/markdown; charset=utf-8",
+            headers={
+                "Content-Disposition": (
+                    f"attachment; filename*=UTF-8''{quote(download_name, safe='')}; "
+                    'filename="grouped-summary.md"'
+                ),
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, no-store",
+            },
+        )
 
     @app.post("/api/grouped-csv-comparison/columns")
     async def grouped_csv_comparison_columns(
@@ -1451,16 +1490,17 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     async def export_grouped_csv_summary(
         file: UploadFile | None = File(default=None),
         group_column: str | None = Form(default=None),
+        group_column_2: str | None = Form(default=None),
         metric_column: str | None = Form(default=None),
     ):
         if file is None:
             raise HTTPException(400, "请上传 CSV 文件")
         if not group_column or not group_column.strip() or not metric_column or not metric_column.strip():
-            raise HTTPException(400, "请选择分组列和指标列")
+            raise HTTPException(400, "请选择分组列和数值列")
         filename, csv_text = await read_grouped_csv(file)
         try:
             result = await asyncio.to_thread(
-                summarize_grouped_csv, csv_text, group_column, metric_column,
+                summarize_grouped_csv, csv_text, group_column, metric_column, group_column_2,
             )
             rendered = await asyncio.to_thread(render_grouped_csv, result)
         except ValueError as exc:
@@ -1479,16 +1519,17 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     async def export_grouped_csv_summary_xlsx(
         file: UploadFile | None = File(default=None),
         group_column: str | None = Form(default=None),
+        group_column_2: str | None = Form(default=None),
         metric_column: str | None = Form(default=None),
     ):
         if file is None:
             raise HTTPException(400, "请上传 CSV 文件")
         if not group_column or not group_column.strip() or not metric_column or not metric_column.strip():
-            raise HTTPException(400, "请选择分组列和指标列")
+            raise HTTPException(400, "请选择分组列和数值列")
         filename, csv_text = await read_grouped_csv(file)
         try:
             result = await asyncio.to_thread(
-                summarize_grouped_csv, csv_text, group_column, metric_column,
+                summarize_grouped_csv, csv_text, group_column, metric_column, group_column_2,
             )
             rendered = await asyncio.to_thread(render_grouped_xlsx, result)
         except ValueError as exc:
@@ -1508,16 +1549,17 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     async def export_grouped_csv_summary_pdf(
         file: UploadFile | None = File(default=None),
         group_column: str | None = Form(default=None),
+        group_column_2: str | None = Form(default=None),
         metric_column: str | None = Form(default=None),
     ):
         if file is None:
             raise HTTPException(400, "请上传 CSV 文件")
         if not group_column or not group_column.strip() or not metric_column or not metric_column.strip():
-            raise HTTPException(400, "请选择分组列和指标列")
+            raise HTTPException(400, "请选择分组列和数值列")
         filename, csv_text = await read_grouped_csv(file)
         try:
             result = await asyncio.to_thread(
-                summarize_grouped_csv, csv_text, group_column, metric_column,
+                summarize_grouped_csv, csv_text, group_column, metric_column, group_column_2,
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -1532,13 +1574,18 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         def escaped(value: object) -> str:
             return html.escape(str(value), quote=True)
 
+        group_columns = result.get("group_columns") or [result["group_column"]]
+        table_headers = "".join(f"<th>{escaped(column)}</th>" for column in group_columns)
         table_rows = "".join(
             "<tr>"
-            f"<td>{escaped(item['group'])}</td>"
-            f"<td class=\"numeric\">{escaped(item['count'])}</td>"
-            f"<td class=\"numeric\">{escaped(item['total'])}</td>"
-            f"<td class=\"numeric\">{escaped(item['average'])}</td>"
-            "</tr>"
+            + "".join(
+                f"<td>{escaped(value or '（空白）')}</td>"
+                for value in item.get("group_values", [item.get("group")])
+            )
+            + f"<td class=\"numeric\">{escaped(item['count'])}</td>"
+            + f"<td class=\"numeric\">{escaped(item['total'])}</td>"
+            + f"<td class=\"numeric\">{escaped(item['average'])}</td>"
+            + "</tr>"
             for item in groups
         )
         document = f"""<!doctype html>
@@ -1563,12 +1610,13 @@ tbody tr {{ break-inside: avoid; }}
 <body>
 <h1>CSV 分组汇总报告</h1>
 <p class="source">来源文件：{escaped(filename)}</p>
-<p class="columns">分组列：{escaped(result['group_column'])}　指标列：{escaped(result['metric_column'])}</p>
+<p class="columns">分组列：{escaped('、'.join(group_columns))}　数值列：{escaped(result['metric_column'])}</p>
+<p class="columns">空分组以“（空白）”显示，仍计入记录数与总计。</p>
 <table>
-<thead><tr><th>{escaped(result['group_column'])}</th><th>记录数</th><th>合计</th><th>平均值</th></tr></thead>
+<thead><tr>{table_headers}<th>记录数</th><th>合计</th><th>平均值</th></tr></thead>
 <tbody>
 {table_rows}
-<tr class="total"><th scope="row">总计</th><td class="numeric">{escaped(totals['count'])}</td><td class="numeric">{escaped(totals['total'])}</td><td class="numeric">{escaped(totals['average'])}</td></tr>
+<tr class="total"><th scope="row" colspan="{len(group_columns)}">总计</th><td class="numeric">{escaped(totals['count'])}</td><td class="numeric">{escaped(totals['total'])}</td><td class="numeric">{escaped(totals['average'])}</td></tr>
 </tbody>
 </table>
 </body>

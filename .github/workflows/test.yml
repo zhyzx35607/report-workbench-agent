@@ -25,3 +25,7 @@ jobs:
       - run: python -m pytest -q
       - run: python -m pytest -q report_workbench_agent/variance_brief/tests
       - run: node --test tests/ui-races.test.cjs
+      - name: Smoke-test grouped CSV summary reports
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python scripts/smoke_grouped_summary_report.py
