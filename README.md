@@ -23,9 +23,15 @@
 
 ## 安装与运行
 
+需要 Python 3.11 或更高版本，并确保可以用 `venv` 创建虚拟环境、用 `pip` 安装依赖。Ubuntu 或 Debian 上请准备与所用 Python 版本匹配的 `venv` 包，例如 `python3.11-venv`。工作台启动时会载入用于 PDF 导出的 WeasyPrint。在 Ubuntu 或 Debian 上可用以下命令安装系统库和中文字体。
+
+```bash
+sudo apt-get install libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 libcairo2 fonts-noto-cjk
+```
+
 ### 一键运行
 
-需要 Python 3.11 或更高版本。在仓库根目录运行对应命令：
+在仓库根目录运行适合当前系统的命令。
 
 Windows PowerShell：
 
@@ -230,6 +236,18 @@ python -m report_workbench compare-csv \
 只出现在一份表中的关联键不会被当作另一侧的 0；任一侧数值为空也不会被当作 0。这些记录不能据此算出完整的完成率和缺口，请先核对两份 CSV 中的关联键和数值，再重新生成结果。
 
 确认结果后，可从首页结果区点击“下载 Markdown”导出 `.md` 报告，或点击“下载独立 HTML”导出单文件报告。下载的 HTML 可直接用浏览器打开，无需工作台服务或联网。
+
+在仓库根目录运行以下命令，可通过真实浏览器验证目标达成流程。脚本复用已安装的 Chromium。需要安装时，参见[浏览器依赖准备](#浏览器依赖准备)。
+
+```bash
+target_smoke_dir="$(mktemp -d "${TMPDIR:-/tmp}/target-attainment-smoke.XXXXXX")"
+python3 -m venv "$target_smoke_dir/venv"
+"$target_smoke_dir/venv/bin/python" -m pip install -e '.[slide-smoke]'
+"$target_smoke_dir/venv/bin/python" scripts/smoke_target_attainment_report.py \
+  --output-dir "$target_smoke_dir/output"
+```
+
+可在最后一条命令加上 `--browser "/path/to/chromium"` 来指定浏览器。脚本自动启动本地 Uvicorn 服务，使用合成 CSV 验证 75% 和 125% 完成率、零目标、未匹配的关联键、空数值，以及 Markdown 和独立 HTML 下载。运行后会打印输出目录，其中包含样例 CSV、截图、下载的报告和服务日志。
 
 ### 生成分组期间对比报告
 
@@ -535,18 +553,20 @@ Windows PowerShell 可用 `$env:REPORT_MODEL_BASE_URL = '...'` 等语法设置�
 
 ## 开发与测试
 
-运行 Python 测试需要 Python 3.11 或更高版本；JavaScript 界面测试需要 Node.js 22。以下命令与 GitHub Actions 中的主要验证步骤一致：
+以下命令与 GitHub Actions 的执行顺序一致。请在仓库根目录激活 Python 虚拟环境，并准备 Node.js 22。
 
 ```bash
 python -m pip install -e '.[test]'
 python -m pytest -q
 python -m pytest -q report_workbench_agent/variance_brief/tests
 node --test tests/ui-races.test.cjs
+TMPDIR="${TMPDIR:-/tmp}" python scripts/smoke_grouped_summary_report.py
+TMPDIR="${TMPDIR:-/tmp}" python scripts/smoke_html_report_export.py
 ```
 
-只运行 Python 测试时，可跳过最后一条 Node.js 命令。需要验证具体浏览器交互或导出流程时，再按下文准备 Playwright 和 Chromium，并运行对应的冒烟脚本。
+要在本地复现 CI 的两个 Python 版本，请分别用 Python 3.11 和 3.12 创建并激活独立的虚拟环境，在每个环境中从安装依赖开始执行整组命令。只运行 Python 验证时，可跳过 `node --test tests/ui-races.test.cjs`。
 
-### 本次 CI 故障复现与真实报告生成验证
+### 历史 CI 故障复现与真实报告生成验证
 
 在仓库根目录使用与 CI 相同的完整 Python 测试命令复现或核对测试结果：
 
@@ -650,6 +670,8 @@ python -m pip install -e '.[slide-smoke]'
 python -m playwright install chromium
 ```
 
+如果 Ubuntu 或 Debian 上还缺少 Chromium 的系统依赖，可用 `python -m playwright install --with-deps chromium` 同时准备系统依赖和浏览器。
+
 首次安装需要网络；已有匹配的 Playwright Chromium 时，可跳过第二条命令。冒烟脚本本身不会下载浏览器；支持浏览器路径参数的脚本也可使用已有的 Chromium 可执行文件。
 
 ### 版本历史与导出验证
@@ -684,7 +706,7 @@ python scripts/smoke_executive_summary.py
 
 脚本使用临时数据库和 `examples/weekly-sales.csv`，启动本地应用并通过浏览器操作报告详情页。脚本复用已有 Playwright Chromium，不会下载浏览器；临时数据库和导出文件会在运行结束后清理。
 
-GitHub Actions 在 Python 3.11 和 3.12 上运行上述 Python 与 JavaScript 测试。固定离线评测可选运行 `python scripts/evaluate_runtime.py`；它使用本地夹具，不调用真实模型。验证范围及已知限制见[验证记录](docs/verification.md)和[离线评测结果](docs/eval-runtime-40.md)。
+固定离线评测可选运行 `python scripts/evaluate_runtime.py`。它使用本地夹具，不调用真实模型。验证范围及已知限制见[验证记录](docs/verification.md)和[离线评测结果](docs/eval-runtime-40.md)。
 
 要实际验证表格建图和导出，请确保系统有 Chromium 和中文字体（如思源黑体或 Noto Sans CJK SC），再运行以下命令。脚本会在临时工作区启动应用，通过模板接口导入样例，在浏览器中建图、保存、重开并修改华东的数据，然后从页面下载 HTML 和 PPTX，重新打开文件核对中文标签、数值和缺失处的断线。若使用 Playwright 自带的浏览器，可省略 `--browser-path` 参数。
 
