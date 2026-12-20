@@ -50,6 +50,22 @@ def _exact_difference(current: Decimal, previous: Decimal) -> Decimal:
     return Decimal((sign, digits, exponent))
 
 
+def _rate_percent(value: str | None) -> str | None:
+    if value is None:
+        return None
+    return _decimal_text(Decimal(value) * Decimal(100)) + "%"
+
+
+def _rate_label(row: dict[str, Any]) -> str:
+    if row["change_rate"] is not None:
+        return _rate_percent(row["change_rate"]) or ""
+    if row["rate_status"] == "zero_previous_value":
+        return "不可计算（基期值为零）"
+    if row["rate_status"] == "missing_numeric_value":
+        return "不可计算（指标缺失）"
+    return "不适用（新增或移除）"
+
+
 def _markdown_cell(value: Any) -> str:
     if value is None:
         return "—"
@@ -115,11 +131,37 @@ def render_markdown(result: dict[str, Any]) -> str:
 
     previous_filename = _markdown_cell(result.get("previous_filename", "基期.csv"))
     current_filename = _markdown_cell(result.get("current_filename", "对比期.csv"))
-    lines = [
-        "| 分组 | 基期合计（" + previous_filename + "） | 对比期合计（" + current_filename + "） | 差异 | 方向 | 状态 | 基期组存在 | 对比期组存在 | 基期指标跳过行 | 对比期指标跳过行 |",
-        "| --- | ---: | ---: | ---: | --- | --- | --- | --- | ---: | ---: |",
+    common_rows = [
+        row
+        for row in result["rows"]
+        if row["previous_group_present"] and row["current_group_present"]
     ]
-    for row in result["rows"]:
+    lines = [
+        (
+            "来源文件："
+            + previous_filename
+            + "（基期，分组字段："
+            + _markdown_cell(result.get("previous_group_column", ""))
+            + "，指标字段："
+            + _markdown_cell(result.get("previous_metric_column", ""))
+            + "）；"
+            + current_filename
+            + "（对比期，分组字段："
+            + _markdown_cell(result.get("current_group_column", ""))
+            + "，指标字段："
+            + _markdown_cell(result.get("current_metric_column", ""))
+            + "）。"
+        ),
+        "汇总口径：分别按分组汇总指标字段之和后进行比较。",
+        "",
+        "## 匹配分组",
+        "",
+        "差值 = 对比期合计 − 基期合计；变化率 = 差值 ÷ 基期合计。基期合计为 0 时变化率不可计算；只在一个期间出现的分组不计算差值或变化率。",
+        "",
+        "| 分组 | 基期合计（" + previous_filename + "） | 对比期合计（" + current_filename + "） | 差异 | 变化率 | 方向 | 状态 | 基期指标跳过行 | 对比期指标跳过行 |",
+        "| --- | ---: | ---: | ---: | ---: | --- | --- | ---: | ---: |",
+    ]
+    for row in common_rows:
         if not isinstance(row, dict) or any(
             key not in row
             for key in (
@@ -127,10 +169,10 @@ def render_markdown(result: dict[str, Any]) -> str:
                 "previous_total",
                 "current_total",
                 "difference",
+                "change_rate",
+                "rate_status",
                 "status",
                 "direction",
-                "previous_group_present",
-                "current_group_present",
                 "previous_skipped_rows",
                 "current_skipped_rows",
             )
@@ -141,14 +183,37 @@ def render_markdown(result: dict[str, Any]) -> str:
             row["previous_total"],
             row["current_total"],
             row["difference"],
+            _rate_label(row),
             _DIRECTION_LABELS.get(row["direction"], row["direction"]),
             _STATUS_LABELS.get(row["status"], row["status"]),
-            "是" if row["previous_group_present"] else "否",
-            "是" if row["current_group_present"] else "否",
             row["previous_skipped_rows"],
             row["current_skipped_rows"],
         )
         lines.append("| " + " | ".join(_markdown_cell(value) for value in display_values) + " |")
+    for title, groups, value_key, value_label in (
+        ("新增分组", result.get("additions", []), "current_total", "对比期合计"),
+        ("移除分组", result.get("exits", []), "previous_total", "基期合计"),
+    ):
+        lines.extend([
+            "",
+            "## " + title,
+            "",
+            "| 分组 | " + value_label + " | 差值 | 变化率 |",
+            "| --- | ---: | ---: | ---: |",
+        ])
+        for row in groups:
+            if not isinstance(row, dict) or any(
+                key not in row
+                for key in ("group", value_key, "difference", "change_rate", "rate_status")
+            ):
+                raise ValueError("对比分组格式无效")
+            display_values = (
+                row["group"],
+                row[value_key],
+                row["difference"],
+                _rate_label(row),
+            )
+            lines.append("| " + " | ".join(_markdown_cell(value) for value in display_values) + " |")
     lines.append("")
     lines.append(
         "> 跳过行：基期 "
@@ -166,9 +231,18 @@ def render_csv(result: dict[str, Any]) -> str:
 
     fields = [
         "group",
+        "previous_filename",
+        "current_filename",
+        "previous_group_column",
+        "previous_metric_column",
+        "current_group_column",
+        "current_metric_column",
+        "aggregation",
         "previous_total",
         "current_total",
         "difference",
+        "change_rate",
+        "rate_status",
         "status",
         "direction",
         "previous_group_present",
@@ -181,8 +255,27 @@ def render_csv(result: dict[str, Any]) -> str:
     writer.writeheader()
     for row in result["rows"]:
         if not isinstance(row, dict) or any(key not in row for key in fields):
-            raise ValueError("对比分组格式无效")
-        writer.writerow({key: row[key] for key in fields})
+            row_fields = [key for key in fields if key not in {
+                "previous_filename",
+                "current_filename",
+                "previous_group_column",
+                "previous_metric_column",
+                "current_group_column",
+                "current_metric_column",
+                "aggregation",
+            }]
+            if not isinstance(row, dict) or any(key not in row for key in row_fields):
+                raise ValueError("对比分组格式无效")
+        writer.writerow({
+            **row,
+            "previous_filename": result.get("previous_filename", ""),
+            "current_filename": result.get("current_filename", ""),
+            "previous_group_column": result.get("previous_group_column", ""),
+            "previous_metric_column": result.get("previous_metric_column", ""),
+            "current_group_column": result.get("current_group_column", ""),
+            "current_metric_column": result.get("current_metric_column", ""),
+            "aggregation": result.get("aggregation", "sum"),
+        })
     return output.getvalue()
 
 
@@ -206,6 +299,8 @@ def compare_grouped_csvs(
     current_groups = {item["group"]: item["total"] for item in current_summary["groups"]}
 
     rows: list[dict[str, Any]] = []
+    additions: list[dict[str, Any]] = []
+    exits: list[dict[str, Any]] = []
     for group in sorted(previous_present_groups | current_present_groups):
         previous_present = group in previous_present_groups
         current_present = group in current_present_groups
@@ -217,39 +312,48 @@ def compare_grouped_csvs(
             previous_present and (previous_total is None or previous_skipped)
         ) or (current_present and (current_total is None or current_skipped))
 
+        difference: Decimal | None = None
+        change_rate: Decimal | None = None
         if has_incomplete_metrics:
             status = "incomplete"
-        elif not previous_present:
-            status = "added"
-        elif not current_present:
-            status = "removed"
-        else:
-            difference = _exact_difference(current_total, previous_total)
-            status = "unchanged" if difference == 0 else "changed"
-
-        if has_incomplete_metrics:
             difference_text = None
             direction = "not_comparable"
+            rate_status = "missing_numeric_value"
+        elif not previous_present or not current_present:
+            status = "added" if current_present else "removed"
+            difference_text = None
+            direction = "not_comparable"
+            rate_status = "missing_side"
         else:
-            difference = _exact_difference(
-                current_total if current_present else Decimal(0),
-                previous_total if previous_present else Decimal(0),
-            )
+            difference = _exact_difference(current_total, previous_total)
             difference_text = _decimal_text(difference)
             direction = "increased" if difference > 0 else "decreased" if difference < 0 else "unchanged"
+            status = "unchanged" if difference == 0 else "changed"
+            if previous_total == 0:
+                rate_status = "zero_previous_value"
+            else:
+                change_rate = difference / previous_total
+                rate_status = "available"
 
-        rows.append({
+        row = {
             "group": group,
             "previous_total": _decimal_text(previous_total) if previous_total is not None else None,
             "current_total": _decimal_text(current_total) if current_total is not None else None,
             "difference": difference_text,
+            "change_rate": _decimal_text(change_rate) if change_rate is not None else None,
+            "rate_status": rate_status,
             "status": status,
             "direction": direction,
             "previous_group_present": previous_present,
             "current_group_present": current_present,
             "previous_skipped_rows": previous_skipped,
             "current_skipped_rows": current_skipped,
-        })
+        }
+        rows.append(row)
+        if not previous_present and current_present:
+            additions.append(row.copy())
+        elif previous_present and not current_present:
+            exits.append(row.copy())
 
     result: dict[str, Any] = {
         "previous_group_column": previous_summary["group_column"],
@@ -258,9 +362,12 @@ def compare_grouped_csvs(
         "current_metric_column": current_summary["metric_column"],
         "previous_filename": previous_filename,
         "current_filename": current_filename,
+        "aggregation": "sum",
         "previous_skipped_rows": previous_summary["skipped_rows"],
         "current_skipped_rows": current_summary["skipped_rows"],
         "rows": rows,
+        "additions": additions,
+        "exits": exits,
     }
     result["markdown"] = render_markdown(result)
     result["csv"] = render_csv(result)

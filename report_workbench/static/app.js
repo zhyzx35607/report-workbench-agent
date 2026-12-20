@@ -6770,6 +6770,8 @@ let groupedCsvComparisonColumns = null;
 let groupedCsvComparisonResult = null;
 let groupedCsvComparisonRequestVersion = 0;
 let groupedCsvComparisonBusy = false;
+const groupedCsvComparisonReportExportFormats = ['md', 'offline-html'];
+const groupedCsvComparisonExportBusy = new Set();
 
 function groupedCsvComparisonSetStatus(message, isError = false) {
   const status = $('grouped-csv-comparison-status');
@@ -6788,6 +6790,10 @@ function groupedCsvComparisonUpdateControls() {
   ].every(id => $(id).value);
   $('grouped-csv-comparison-run').disabled = groupedCsvComparisonBusy || !fieldsReady;
   $('grouped-csv-comparison-export').disabled = !groupedCsvComparisonResult || typeof groupedCsvComparisonResult.csv !== 'string';
+  for (const format of groupedCsvComparisonReportExportFormats) {
+    const button = $(`grouped-csv-comparison-export-${format}`);
+    if (button) button.disabled = !groupedCsvComparisonResult?.report_id || groupedCsvComparisonBusy || groupedCsvComparisonExportBusy.has(format);
+  }
 }
 
 function groupedCsvComparisonClearResult() {
@@ -6857,6 +6863,92 @@ function groupedCsvComparisonFormatNumber(value) {
   return `${match[1]}${match[2].replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${match[3] || ''}`;
 }
 
+function groupedCsvComparisonPercent(value) {
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(String(value));
+  if (!match) return null;
+  const digits = `${match[2]}${match[3] || ''}`;
+  const decimalIndex = match[2].length + 2;
+  const paddedDigits = digits.padEnd(decimalIndex, '0');
+  const whole = paddedDigits.slice(0, decimalIndex).replace(/^0+(?=\d)/, '');
+  const fraction = paddedDigits.slice(decimalIndex).replace(/0+$/, '');
+  return `${match[1]}${whole}${fraction ? `.${fraction}` : ''}`;
+}
+
+function groupedCsvComparisonRateLabel(item) {
+  if (item.change_rate !== null && item.change_rate !== undefined) {
+    const percent = groupedCsvComparisonPercent(item.change_rate);
+    return percent === null ? '无法计算（变化率数据无效）' : `${groupedCsvComparisonFormatNumber(percent)}%`;
+  }
+  if (item.rate_status === 'missing_numeric_value') return '无法计算（指标数据不完整）';
+  if (item.status === 'added') return '不适用（新增分组）';
+  if (item.status === 'removed') return '不适用（移除分组）';
+  if (item.rate_status === 'zero_previous_value') return '无法计算（基期合计为零）';
+  return '无法计算（变化率不可用）';
+}
+
+function groupedCsvComparisonCompareNumbers(left, right) {
+  const parse = value => {
+    const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(String(value ?? ''));
+    if (!match) return null;
+    const whole = match[2].replace(/^0+(?=\d)/, '');
+    const fraction = (match[3] || '').replace(/0+$/, '');
+    const isZero = whole === '0' && !fraction;
+    return {negative: match[1] === '-' && !isZero, whole, fraction};
+  };
+  const first = parse(left), second = parse(right);
+  if (!first || !second) return String(left ?? '').localeCompare(String(right ?? ''));
+  if (first.negative !== second.negative) return first.negative ? -1 : 1;
+  let comparison = first.whole.length - second.whole.length;
+  if (!comparison) comparison = first.whole < second.whole ? -1 : first.whole > second.whole ? 1 : 0;
+  if (!comparison) {
+    const scale = Math.max(first.fraction.length, second.fraction.length);
+    const firstFraction = first.fraction.padEnd(scale, '0');
+    const secondFraction = second.fraction.padEnd(scale, '0');
+    comparison = firstFraction < secondFraction ? -1 : firstFraction > secondFraction ? 1 : 0;
+  }
+  return first.negative ? -comparison : comparison;
+}
+
+function groupedCsvComparisonRankRow(item, value) {
+  const row = document.createElement('li');
+  row.append(
+    textNode('span', item.group === null || item.group === '' ? '（空白）' : String(item.group)),
+    textNode('strong', value),
+  );
+  return row;
+}
+
+function groupedCsvComparisonRenderRankings(result) {
+  const eligible = result.rows.filter(item => item.previous_group_present && item.current_group_present && item.difference !== null && item.difference !== undefined);
+  const sortByDifference = (direction) => [...eligible]
+    .filter(item => item.direction === direction)
+    .sort((left, right) => {
+      const difference = groupedCsvComparisonCompareNumbers(left.difference, right.difference);
+      const sortedDifference = direction === 'increased' ? -difference : difference;
+      return sortedDifference || String(left.group ?? '').localeCompare(String(right.group ?? ''));
+    });
+  const renderRank = (id, rows, direction) => {
+    const list = $(id);
+    list.replaceChildren(...rows.map(item => {
+      const difference = groupedCsvComparisonFormatNumber(item.difference);
+      const signed = direction === 'increased' ? `+${difference}` : difference;
+      return groupedCsvComparisonRankRow(item, signed);
+    }));
+    if (!rows.length) list.append(textNode('li', direction === 'increased' ? '没有上升组。' : '没有下降组。'));
+  };
+  renderRank('grouped-csv-comparison-increases', sortByDifference('increased'), 'increased');
+  renderRank('grouped-csv-comparison-decreases', sortByDifference('decreased'), 'decreased');
+
+  const additions = Array.isArray(result.additions) ? result.additions : result.rows.filter(item => item.status === 'added');
+  const exits = Array.isArray(result.exits) ? result.exits : result.rows.filter(item => item.status === 'removed');
+  const additionList = $('grouped-csv-comparison-one-sided');
+  additionList.replaceChildren(...additions.map(item => groupedCsvComparisonRankRow(item, `对比期 ${groupedCsvComparisonFormatNumber(item.current_total)}`)));
+  if (!additions.length) additionList.append(textNode('li', '没有新增分组。'));
+  const exitList = $('grouped-csv-comparison-removals');
+  exitList.replaceChildren(...exits.map(item => groupedCsvComparisonRankRow(item, `基期 ${groupedCsvComparisonFormatNumber(item.previous_total)}`)));
+  if (!exits.length) exitList.append(textNode('li', '没有移除分组。'));
+}
+
 function groupedCsvComparisonRender(result) {
   if (!Array.isArray(result.rows)) throw new Error('服务器未返回有效的逐组对比结果。');
   const statusLabels = {added: '新增', removed: '移除', changed: '有变化', unchanged: '无变化', incomplete: '数据不完整'};
@@ -6873,6 +6965,7 @@ function groupedCsvComparisonRender(result) {
       textNode('td', groupedCsvComparisonFormatNumber(item.previous_total)),
       textNode('td', groupedCsvComparisonFormatNumber(item.current_total)),
       textNode('td', item.difference === null ? '无法比较' : groupedCsvComparisonFormatNumber(item.difference)),
+      textNode('td', groupedCsvComparisonRateLabel(item)),
       textNode('td', directionLabels[item.direction] || '未知'),
       textNode('td', statusLabels[item.status] || '未知'),
       textNode('td', missing.join('、') || '—'),
@@ -6881,7 +6974,8 @@ function groupedCsvComparisonRender(result) {
     return row;
   });
   $('grouped-csv-comparison-rows').replaceChildren(...rows);
-  $('grouped-csv-comparison-meta').textContent = `基期跳过 ${groupedCsvComparisonFormatNumber(result.previous_skipped_rows ?? 0)} 行；对比期跳过 ${groupedCsvComparisonFormatNumber(result.current_skipped_rows ?? 0)} 行。跳过项包括空分组及无效或非有限指标；缺失组的差值按 0 计算。`;
+  groupedCsvComparisonRenderRankings(result);
+  $('grouped-csv-comparison-meta').textContent = `基期跳过 ${groupedCsvComparisonFormatNumber(result.previous_skipped_rows ?? 0)} 行；对比期跳过 ${groupedCsvComparisonFormatNumber(result.current_skipped_rows ?? 0)} 行。空白分组及无效或非有限指标行会被跳过；仅在某一侧出现的分组不按缺失侧为 0 处理，不计算差值或变化率；存在但缺少有效指标的分组也不会计算差值。`;
   const reportId = String(result.report_id || '');
   if (!reportId) throw new Error('对比结果已生成，但服务器未返回已保存报告编号。');
   $('grouped-csv-comparison-open-report').hidden = false;
@@ -6992,6 +7086,38 @@ $('grouped-csv-comparison-export').onclick = () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   groupedCsvComparisonSetStatus('CSV 对比文件已下载；报告已保存在当前工作区。');
 };
+
+async function groupedCsvComparisonDownloadReport(format) {
+  const result = groupedCsvComparisonResult;
+  const reportId = String(result?.report_id || '');
+  if (!result || !reportId || !groupedCsvComparisonReportExportFormats.includes(format)) return;
+  const owner = workspace;
+  const version = groupedCsvComparisonRequestVersion;
+  const button = $(`grouped-csv-comparison-export-${format}`);
+  const isCurrent = () => owner === workspace && version === groupedCsvComparisonRequestVersion && groupedCsvComparisonResult === result;
+  groupedCsvComparisonExportBusy.add(format);
+  groupedCsvComparisonUpdateControls();
+  try {
+    const response = await api(`/api/jobs/${encodeURIComponent(reportId)}/export/${format}`);
+    const blob = await response.blob();
+    if (!isCurrent()) return;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `期间分组汇总对比-${reportId.slice(0, 8)}.${format === 'md' ? 'md' : 'offline.html'}`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    groupedCsvComparisonSetStatus(`${format === 'md' ? 'Markdown' : '独立 HTML'} 报告已下载。`);
+  } catch (error) {
+    if (isCurrent()) groupedCsvComparisonSetStatus(`${format === 'md' ? 'Markdown' : '独立 HTML'} 导出失败：${error.message || '请重试。'}`, true);
+  } finally {
+    groupedCsvComparisonExportBusy.delete(format);
+    groupedCsvComparisonUpdateControls();
+  }
+}
+
+$('grouped-csv-comparison-export-md').onclick = () => groupedCsvComparisonDownloadReport('md');
+$('grouped-csv-comparison-export-offline-html').onclick = () => groupedCsvComparisonDownloadReport('offline-html');
 
 $('grouped-csv-comparison-open-report').onclick = async () => {
   const result = groupedCsvComparisonResult;

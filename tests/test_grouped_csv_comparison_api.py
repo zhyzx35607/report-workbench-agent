@@ -64,6 +64,12 @@ def test_grouped_csv_comparison_uploads_saves_and_exports_report(tmp_path):
         ]
         assert result["markdown"]
         assert "华东" in result["csv"] and "华北" in result["csv"]
+        rows = {row["group"]: row for row in result["rows"]}
+        assert rows["华东"]["difference"] == "5"
+        assert rows["华东"]["change_rate"] == "0.1666666666666666666666666667"
+        assert rows["华北"]["difference"] is None
+        assert rows["华北"]["change_rate"] is None
+        assert "只在一个期间出现的分组不计算差值或变化率" in result["markdown"]
 
         report = client.get(
             f"/api/jobs/{result['report_id']}",
@@ -89,4 +95,16 @@ def test_grouped_csv_comparison_uploads_saves_and_exports_report(tmp_path):
         assert exported.status_code == 200, exported.text
         assert exported.headers["content-type"] == "text/markdown; charset=utf-8"
         assert result["markdown"].strip() in exported.text
-        assert "| 华东 | 30 | 35 | 5 | 上升 | 有变化 | 是 | 是 | 0 | 0 |" in exported.text
+        assert "| 华东 | 30 | 35 | 5 | 16.66666666666666666666666667% | 上升 | 有变化 | 0 | 0 |" in exported.text
+        assert "## 新增分组" in exported.text
+        assert "| 华北 | 3 | — | 不适用（新增或移除） |" in exported.text
+
+        offline_html = client.get(
+            f"/api/jobs/{result['report_id']}/export/offline-html",
+            headers=headers,
+        )
+        assert offline_html.status_code == 200, offline_html.text
+        assert "text/html" in offline_html.headers["content-type"]
+        assert "月度分组对比" in offline_html.text
+        assert "华东" in offline_html.text and "16.66666666666666666666666667%" in offline_html.text
+        assert "华北" in offline_html.text and "新增分组" in offline_html.text
