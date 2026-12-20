@@ -281,6 +281,10 @@ def render_markdown(result: dict[str, Any]) -> str:
     previous_filename = result["previous_filename"]
     current_filename = result["current_filename"]
     rows = result["rows"]
+    comparable_rows = [row for row in rows if row["change_status"] == "comparable"]
+    missing_numeric_rows = [
+        row for row in rows if row["change_status"] == "missing_numeric_value"
+    ]
     status_labels = {
         "comparable": "可比较",
         "missing_numeric_value": "数值缺失",
@@ -292,12 +296,17 @@ def render_markdown(result: dict[str, Any]) -> str:
         "",
         f"来源文件为 {_markdown_cell(previous_filename)}（上期）和 {_markdown_cell(current_filename)}（本期）。",
         "",
-        f"共比较 {len(rows)} 个键，新增 {len(result['additions'])} 个，退出 {len(result['exits'])} 个。",
+        (
+            f"共涉及 {len(rows)} 个键：可比较 {len(comparable_rows)} 个，"
+            f"新增 {len(result['additions'])} 个，缺失 {len(result['exits'])} 个，"
+            f"数值缺失 {len(missing_numeric_rows)} 个。"
+        ),
         "",
         "变化值按本期值减去上期值计算，绝对变化值为其绝对值。变化率按变化值除以上期值计算。",
-        "任一侧数值缺失时不计算变化值和变化率，上期值为零时不计算变化率。",
+        "仅两期均有记录且数值齐全的指标列为可比较指标；任一侧数值缺失时不计算变化值和变化率。",
+        "上期值为零时仍可比较变化值，但变化率不可计算；新增和缺失指标不参与变化排名。",
         "",
-        "## 全部键",
+        "## 可比较指标",
         "",
     ]
     lines.extend(_markdown_table(
@@ -320,10 +329,16 @@ def render_markdown(result: dict[str, Any]) -> str:
                 _rate_label(row),
                 status_labels[row["change_status"]],
             ]
-            for row in rows
+            for row in comparable_rows
         ],
     ))
-    lines.extend(["", "## 变化排名", "", "按可计算项目的绝对变化值从大到小排列。", ""])
+    lines.extend([
+        "",
+        "## 变化排名",
+        "",
+        "仅列出变化值可计算的指标，按绝对变化值从大到小排列。",
+        "",
+    ])
     lines.extend(_markdown_table(
         ["排名", "键", "绝对变化值", "变化率"],
         [
@@ -331,9 +346,31 @@ def render_markdown(result: dict[str, Any]) -> str:
             for row in result["ranked_changes"]
         ],
     ))
+    lines.extend(["", "## 数值缺失", "", "两期均有记录，但至少一侧数值缺失，因此不计算变化值或变化率，也不参与排名。", ""])
+    lines.extend(_markdown_table(
+        [
+            "键",
+            f"上期值（{previous_filename}）",
+            f"本期值（{current_filename}）",
+            "变化值",
+            "变化率",
+            "状态",
+        ],
+        [
+            [
+                row["key"],
+                row["previous_value"],
+                row["current_value"],
+                row["difference"],
+                _rate_label(row),
+                status_labels[row["change_status"]],
+            ]
+            for row in missing_numeric_rows
+        ],
+    ))
     for title, key, value_field, value_label in (
-        ("新增项", "additions", "current_value", "本期值"),
-        ("退出项", "exits", "previous_value", "上期值"),
+        ("新增项（新增指标）", "additions", "current_value", "本期值"),
+        ("退出项（缺失指标：本期无记录）", "exits", "previous_value", "上期值"),
     ):
         lines.extend(["", f"## {title}", ""])
         lines.extend(_markdown_table(

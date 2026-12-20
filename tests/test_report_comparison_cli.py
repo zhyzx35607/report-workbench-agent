@@ -121,6 +121,63 @@ def test_compare_report_missing_paths_uses_chinese_error(capsys):
     assert "请提供旧报告和新报告的文件路径" in capsys.readouterr().err
 
 
+def test_compare_csv_cli_generates_report_with_different_column_names(tmp_path, capsys):
+    previous_csv = tmp_path / "上期.csv"
+    current_csv = tmp_path / "本期.csv"
+    output = tmp_path / "reports" / "对比.md"
+    previous_csv.write_text("旧键,旧值\n咖啡,10\n", encoding="utf-8-sig")
+    current_csv.write_text("新键,新值\n咖啡,15\n", encoding="utf-8")
+
+    main([
+        "compare-csv",
+        str(previous_csv),
+        str(current_csv),
+        "--previous-key-column",
+        "旧键",
+        "--previous-value-column",
+        "旧值",
+        "--current-key-column",
+        "新键",
+        "--current-value-column",
+        "新值",
+        "--output",
+        str(output),
+    ])
+
+    assert "# 两个期间的数据对比" in output.read_text(encoding="utf-8")
+    assert "| 咖啡 | 10 | 15 | 5 | 5 | 50% | 可比较 |" in output.read_text(encoding="utf-8")
+    assert "已生成两期 CSV 对比报告" in capsys.readouterr().out
+
+
+def test_compare_csv_cli_refuses_to_overwrite_an_input(tmp_path, capsys):
+    previous_csv = tmp_path / "上期.csv"
+    current_csv = tmp_path / "本期.csv"
+    previous_csv.write_text("键,值\n咖啡,10\n", encoding="utf-8")
+    current_csv.write_text("键,值\n咖啡,15\n", encoding="utf-8")
+    original_previous = previous_csv.read_bytes()
+
+    with pytest.raises(SystemExit) as error:
+        main([
+            "compare-csv",
+            str(previous_csv),
+            str(current_csv),
+            "--previous-key-column",
+            "键",
+            "--previous-value-column",
+            "值",
+            "--current-key-column",
+            "键",
+            "--current-value-column",
+            "值",
+            "--output",
+            str(previous_csv),
+        ])
+
+    assert error.value.code == 2
+    assert "不能覆盖上期或本期 CSV 文件" in capsys.readouterr().err
+    assert previous_csv.read_bytes() == original_previous
+
+
 def test_existing_server_host_and_port_arguments_are_preserved(monkeypatch):
     calls = []
     monkeypatch.setitem(sys.modules, "uvicorn", SimpleNamespace(run=lambda *args, **kwargs: calls.append((args, kwargs))))

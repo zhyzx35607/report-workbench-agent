@@ -6295,6 +6295,13 @@ function periodClearResult() {
   periodResult = null;
   $('period-result').hidden = true;
   $('period-markdown-preview').textContent = '';
+  const openButton = $('period-open-report');
+  openButton.hidden = true;
+  openButton.title = '';
+  const previewLink = $('period-preview-report');
+  previewLink.hidden = true;
+  previewLink.removeAttribute('href');
+  previewLink.title = '';
   periodUpdateControls();
 }
 
@@ -6387,6 +6394,7 @@ $('period-current-file').onchange = event => {
 $('period-load-columns').onclick = async () => {
   if (!periodPreviousFile || !periodCurrentFile) return;
   const version = ++periodVersion;
+  const owner = workspace;
   const form = new FormData();
   form.append('previous_file', periodPreviousFile);
   form.append('current_file', periodCurrentFile);
@@ -6398,13 +6406,13 @@ $('period-load-columns').onclick = async () => {
   try {
     const response = await api('/api/period-comparison/columns', {method: 'POST', body: form});
     const data = await response.json();
-    if (version !== periodVersion) return;
+    if (version !== periodVersion || owner !== workspace) return;
     periodMapColumns(data);
     periodSetStatus('已读取列名，请分别选择每份文件的键列和数值列。');
   } catch (error) {
-    if (version === periodVersion) periodSetStatus(error.message, true);
+    if (version === periodVersion && owner === workspace) periodSetStatus(error.message, true);
   } finally {
-    if (version === periodVersion) periodUpdateControls();
+    if (version === periodVersion && owner === workspace) periodUpdateControls();
   }
 };
 for (const id of ['period-previous-key', 'period-previous-value', 'period-current-key', 'period-current-value']) {
@@ -6413,9 +6421,11 @@ for (const id of ['period-previous-key', 'period-previous-value', 'period-curren
     periodUpdateControls();
   };
 }
+$('period-title').oninput = () => periodInvalidate();
 $('period-compare').onclick = async () => {
   if (!periodPreviousFile || !periodCurrentFile || !periodColumns) return;
   const version = ++periodVersion;
+  const owner = workspace;
   const form = new FormData();
   form.append('previous_file', periodPreviousFile);
   form.append('current_file', periodCurrentFile);
@@ -6423,26 +6433,59 @@ $('period-compare').onclick = async () => {
   form.append('previous_value_column', $('period-previous-value').value);
   form.append('current_key_column', $('period-current-key').value);
   form.append('current_value_column', $('period-current-value').value);
+  form.append('title', $('period-title').value.trim());
   periodClearResult();
-  periodSetStatus('正在生成期间对比…');
+  periodSetStatus('正在生成期间对比并保存报告…');
   periodUpdateControls();
   try {
     const response = await api('/api/period-comparison/compare', {method: 'POST', body: form});
     const data = await response.json();
-    if (version !== periodVersion) return;
+    if (version !== periodVersion || owner !== workspace) return;
     if (typeof data.markdown !== 'string') throw new Error('服务器未返回 Markdown 对比内容。');
+    const reportId = String(data.report_id || '');
+    if (!reportId) throw new Error('对比结果已生成，但服务器未返回已保存报告编号。');
     periodResult = data;
     $('period-markdown-preview').textContent = data.markdown;
+    const reportTitle = String(data.title || '期间 CSV 对比报告');
+    const openButton = $('period-open-report');
+    openButton.hidden = false;
+    openButton.title = reportTitle;
+    const previewLink = $('period-preview-report');
+    previewLink.href = `/api/jobs/${encodeURIComponent(reportId)}/preview?workspace=${encodeURIComponent(owner)}`;
+    previewLink.hidden = false;
+    previewLink.title = reportTitle;
     $('period-result').hidden = false;
-    periodSetStatus('期间对比已生成。');
+    periodSetStatus('期间对比已生成，报告已保存到当前工作区。');
   } catch (error) {
-    if (version === periodVersion) periodSetStatus(error.message, true);
+    if (version === periodVersion && owner === workspace) periodSetStatus(error.message, true);
   } finally {
-    if (version === periodVersion) periodUpdateControls();
+    if (version === periodVersion && owner === workspace) periodUpdateControls();
   }
 };
 $('period-export-md').onclick = () => periodDownload('md');
 $('period-export-csv').onclick = () => periodDownload('csv');
+$('period-open-report').onclick = async () => {
+  const result = periodResult;
+  const reportId = result?.report_id;
+  if (!reportId) return;
+  const owner = workspace;
+  try {
+    await selectJob(reportId);
+    if (owner !== workspace || periodResult !== result || activeId !== reportId) return;
+    location.hash = '#editor';
+    $('editor').scrollIntoView({behavior: 'smooth', block: 'start'});
+  } catch (error) {
+    if (owner === workspace && periodResult === result) periodSetStatus(`打开已保存报告失败：${error.message}`, true);
+  }
+};
+
+const priorPeriodWorkspaceSwitch = $('switch-workspace').onclick;
+$('switch-workspace').onclick = () => {
+  const previousWorkspace = workspace;
+  priorPeriodWorkspaceSwitch();
+  if (workspace !== previousWorkspace) periodInvalidate('工作区已切换，请重新生成报告。');
+};
+
 periodUpdateControls();
 
 let groupedCsvComparisonPreviousFile = null;

@@ -772,6 +772,8 @@
 .period-fields label{min-width:0;font-size:10px}
 .period-fields select{display:block;width:100%;margin-top:5px;font-size:11px}
 .period-run-row{display:flex;align-items:center;gap:12px;margin-top:12px}
+.period-run-row label{flex:1;min-width:0;font-size:11px}
+.period-run-row input{display:block;width:100%;margin-top:5px;padding:8px;border:1px solid var(--line);border-radius:6px;background:#fff;font:inherit;font-size:11px}
 .period-result{margin-top:20px;padding-top:16px;border-top:1px solid var(--line)}
 .period-result-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
 .period-result-heading h3{margin:0;font-size:13px;font-weight:600}
@@ -779,7 +781,7 @@
 .period-result-heading .button{padding:7px 10px;font-size:10px}
 .period-markdown-preview{max-height:560px;overflow:auto;margin:0;padding:14px;border:1px solid var(--line);border-radius:7px;background:#fbfdfc;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace}
 @media(max-width:900px){.period-fields{grid-template-columns:1fr}}
-@media(max-width:620px){.period-comparison-files{grid-template-columns:1fr}.period-comparison-file-meta{grid-template-columns:1fr;gap:3px}.period-fields fieldset{grid-template-columns:1fr}.period-run-row{align-items:stretch}.period-result-heading{align-items:flex-start;flex-direction:column}}
+@media(max-width:620px){.period-comparison-files{grid-template-columns:1fr}.period-comparison-file-meta{grid-template-columns:1fr;gap:3px}.period-fields fieldset{grid-template-columns:1fr}.period-run-row{align-items:stretch;flex-direction:column}.period-run-row label{width:100%}.period-result-heading{align-items:flex-start;flex-direction:column}}
 
 .grouped-csv-comparison-files{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:end;gap:12px}
 .grouped-csv-comparison-files label{min-width:0;font-size:11px}

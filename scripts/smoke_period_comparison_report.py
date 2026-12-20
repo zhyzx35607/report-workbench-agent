@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise period comparison through the running HTTP API."""
+"""Exercise period comparison through the CLI and running HTTP API."""
 from __future__ import annotations
 
 import csv
@@ -16,8 +16,11 @@ import httpx
 
 
 ROOT = Path(__file__).resolve().parents[1]
+WORKSPACE_ID = "c01a3ae6-27e3-4ce2-bd5f-5346390eb148"
 PREVIOUS_CSV = "分组,上期金额\n中文甲,100\n乙,200\n零基数,0\n缺失数值,9\n退出项,40\n"
 CURRENT_CSV = "类别,本期金额\n中文甲,130\n乙,150\n零基数,10\n缺失数值,\n新增项,35\n"
+CLI_PREVIOUS_CSV = PREVIOUS_CSV + "不变项,60\n"
+CLI_CURRENT_CSV = CURRENT_CSV + "不变项,60\n"
 
 
 def free_port() -> int:
@@ -94,6 +97,75 @@ def upload_files(previous_csv: bytes, current_csv: bytes) -> dict:
     }
 
 
+def run_csv_comparison(
+    previous_path: Path,
+    current_path: Path,
+    output_path: Path,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "report_workbench",
+            "compare-csv",
+            str(previous_path),
+            str(current_path),
+            "--previous-key-column",
+            "分组",
+            "--previous-value-column",
+            "上期金额",
+            "--current-key-column",
+            "类别",
+            "--current-value-column",
+            "本期金额",
+            "--output",
+            str(output_path),
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+
+
+def smoke_cli(temporary: Path) -> None:
+    previous_path = temporary / "cli-previous.csv"
+    current_path = temporary / "cli-current.csv"
+    output_path = temporary / "cli-comparison.md"
+    previous_path.write_text(CLI_PREVIOUS_CSV, encoding="utf-8", newline="")
+    current_path.write_text(CLI_CURRENT_CSV, encoding="utf-8", newline="")
+    previous_bytes = previous_path.read_bytes()
+    current_bytes = current_path.read_bytes()
+
+    generated = run_csv_comparison(previous_path, current_path, output_path)
+    assert generated.returncode == 0, generated.stderr or generated.stdout
+    assert output_path.is_file(), generated.stdout
+    markdown = output_path.read_text(encoding="utf-8")
+    assert "# 两个期间的数据对比" in markdown
+    assert "## 可比较指标" in markdown
+    assert "| 中文甲 | 100 | 130 | 30 | 30 | 30% | 可比较 |" in markdown
+    assert "| 乙 | 200 | 150 | -50 | 50 | -25% | 可比较 |" in markdown
+    assert "| 不变项 | 60 | 60 | 0 | 0 | 0% | 可比较 |" in markdown
+    assert "| 零基数 | 0 | 10 | 10 | 10 | 不可计算（上期值为零） | 可比较 |" in markdown
+    assert "## 数值缺失" in markdown
+    assert "| 缺失数值 | 9 | — | — | 不可计算（数值缺失） | 数值缺失 |" in markdown
+    assert "## 新增项（新增指标）" in markdown
+    assert "| 新增项 | 35 | 新增（无上期记录） |" in markdown
+    assert "## 退出项（缺失指标：本期无记录）" in markdown
+    assert "| 退出项 | 40 | 退出（无本期记录） |" in markdown
+
+    duplicate_path = temporary / "cli-duplicate.csv"
+    duplicate_path.write_text("分组,上期金额\n重复,10\n重复,11\n", encoding="utf-8", newline="")
+    duplicate_output_path = temporary / "duplicate-comparison.md"
+    rejected = run_csv_comparison(duplicate_path, current_path, duplicate_output_path)
+    assert rejected.returncode != 0, rejected.stdout
+    assert rejected.stderr.strip(), "duplicate-key failure did not explain the error"
+    assert not duplicate_output_path.exists(), "duplicate input produced a report"
+    assert previous_path.read_bytes() == previous_bytes
+    assert current_path.read_bytes() == current_bytes
+
+
 def main() -> None:
     port = free_port()
     base_url = f"http://127.0.0.1:{port}"
@@ -107,10 +179,15 @@ def main() -> None:
         current_path.write_text(CURRENT_CSV, encoding="utf-8", newline="")
         previous_bytes = previous_path.read_bytes()
         current_bytes = current_path.read_bytes()
+        smoke_cli(Path(temporary))
         server = start_server(data_dir, port)
         try:
             wait_for_server(server, base_url)
-            with httpx.Client(base_url=base_url, timeout=httpx.Timeout(30, connect=5)) as client:
+            with httpx.Client(
+                base_url=base_url,
+                headers={"X-Workspace-Id": WORKSPACE_ID},
+                timeout=httpx.Timeout(30, connect=5),
+            ) as client:
                 columns_response = client.post(
                     "/api/period-comparison/columns",
                     files=upload_files(previous_bytes, current_bytes),
@@ -210,8 +287,8 @@ def main() -> None:
             stop_server(server)
 
     print(
-        "期间 CSV 对比 HTTP 冒烟通过：中英文列映射、变化排序、增减项、"
-        "零基数与缺失数值处理，以及重复键拒绝均符合预期。"
+        "期间 CSV 对比 CLI 与 HTTP 冒烟通过：报告结果、重复键拒绝、"
+        "输入保留及中英文列映射均符合预期。"
     )
 
 
