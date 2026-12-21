@@ -580,6 +580,25 @@ python -m report_workbench export-report 报告.md --format offline-html
 python -m report_workbench export-report 报告.md --no-toc
 ```
 
+### 下载离线报告中的表格 CSV
+
+离线 HTML 会在每张报告表格旁提供“下载此表 CSV”。使用正式报告 CLI 导出后，直接用浏览器打开生成的单文件 HTML；下载不需要工作台服务或网络连接：
+
+```bash
+python -m report_workbench export-report examples/offline_table_csv/report.md \
+  --format offline-html --output /tmp/离线报告.html
+```
+
+如果要运行真实浏览器验收脚本，请在运行脚本的同一 Python 环境安装 Playwright 冒烟依赖，并准备匹配的 Chromium：
+
+```bash
+python -m pip install -e '.[slide-smoke]'
+python -m playwright install chromium
+python scripts/smoke_report_offline_table_csv.py
+```
+
+若脚本报 `No module named 'playwright'`，请在当前解释器环境安装 `.[slide-smoke]`；若报找不到 Chromium，再运行 `python -m playwright install chromium`。脚本会复用已缓存浏览器，不会自行下载，并在系统临时目录保留本次 HTML 与 CSV 样本供检查。
+
 ### 引用报告资料来源
 
 1. 打开已完成的报告，展开“编辑报告 Markdown”。在正文中选中要添加引用的文字，或将光标放到要插入引用的位置。
@@ -642,7 +661,7 @@ Windows PowerShell 可用 `$env:REPORT_MODEL_BASE_URL = '...'` 等语法设置�
 运行 Python 测试需要 Python 3.11 或更高版本；JavaScript 界面测试需要 Node.js 22。以下命令与 GitHub Actions 中的主要验证步骤一致：
 
 ```bash
-python -m pip install -e '.[test]'
+python -m pip install -e '.[test,slide-smoke]'
 python -m pytest -q
 python -m pytest -q report_workbench_agent/variance_brief/tests
 node --test tests/ui-races.test.cjs
@@ -671,7 +690,7 @@ python3.12 -m pytest -q
 python scripts/smoke_current_head_ci_recovery.py
 ```
 
-脚本使用隔离的样例数据执行报告生成；样例数据位于系统临时目录，不会写入仓库中的业务数据。
+这是当前版本的补充真实 CLI 冒烟，不替代 CI 的完整测试矩阵。脚本使用隔离的样例数据生成并核对 HTML、Markdown 和贡献 CSV；样例与产物只写入系统临时目录，结束后自动清理，不会改动仓库中的业务数据。
 
 ### 方差简报命令行实跑
 
