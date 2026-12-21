@@ -40,6 +40,40 @@ def test_changes_only_preserves_duplicate_section_occurrence():
     assert changed[0]["occurrence"] == 2
 
 
+def test_path_matching_keeps_repeated_titles_under_different_parents_distinct():
+    before = """# 报告
+## 部门甲
+甲部门正文。
+## 部门乙
+乙部门正文。
+### 目标
+乙部门原目标。
+"""
+    after = """# 报告
+## 部门甲
+甲部门正文。
+### 目标
+甲部门新增目标。
+## 部门乙
+乙部门正文。
+### 目标
+乙部门原目标。
+"""
+
+    sections = compare_sections(before, after, match_by_path=True)
+
+    targets = [section for section in sections if section["title"] == "目标"]
+    assert [(section["status"], section["after_markdown"].strip()) for section in targets] == [
+        ("added", "甲部门新增目标。"),
+        ("unchanged", "乙部门原目标。"),
+    ]
+    assert targets[0]["path"] == [
+        {"level": 1, "title": "报告", "occurrence": 1},
+        {"level": 2, "title": "部门甲", "occurrence": 1},
+        {"level": 3, "title": "目标", "occurrence": 1},
+    ]
+
+
 def test_fenced_examples_and_adjacent_tables_keep_their_section_boundaries():
     before = (
         "# 报告\n\n## 结论\n稳定\n````md\n## 示例\n![示例](/fake.png)\n```\n````\n\n"

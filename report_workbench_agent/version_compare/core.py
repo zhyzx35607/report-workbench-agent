@@ -11,7 +11,7 @@ TABLE_SEPARATOR = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$
 
 def split_sections(markdown: str) -> list[dict]:
     sections = []
-    current = {"title": "正文", "markdown": ""}
+    current = {"title": "正文", "level": 0, "markdown": ""}
     fence = None
     saw_heading = False
     for line in markdown.splitlines():
@@ -28,7 +28,11 @@ def split_sections(markdown: str) -> list[dict]:
         if match:
             if current["markdown"].strip() or saw_heading:
                 sections.append(current)
-            current = {"title": match.group(2).strip(), "markdown": ""}
+            current = {
+                "title": match.group(2).strip(),
+                "level": len(match.group(1)),
+                "markdown": "",
+            }
             saw_heading = True
         else:
             current["markdown"] += line + "\n"
@@ -36,9 +40,27 @@ def split_sections(markdown: str) -> list[dict]:
         sections.append(current)
     occurrences: dict[str, int] = {}
     ids: dict[str, int] = {}
+    sibling_occurrences: dict[tuple[tuple[tuple[int, str, int], ...], int, str], int] = {}
+    heading_stack: list[tuple[int, str, int]] = []
     for section in sections:
         occurrences[section["title"]] = occurrences.get(section["title"], 0) + 1
         section["key"] = (section["title"], occurrences[section["title"]])
+        level = section["level"]
+        if level == 0:
+            path = ((0, section["title"], 1),)
+        else:
+            while heading_stack and heading_stack[-1][0] >= level:
+                heading_stack.pop()
+            parent_path = tuple(heading_stack)
+            sibling_key = (parent_path, level, section["title"])
+            sibling_occurrences[sibling_key] = sibling_occurrences.get(sibling_key, 0) + 1
+            heading_stack.append((level, section["title"], sibling_occurrences[sibling_key]))
+            path = tuple(heading_stack)
+        section["path_key"] = path
+        section["path"] = [
+            {"level": path_level, "title": title, "occurrence": occurrence}
+            for path_level, title, occurrence in path
+        ]
         base = re.sub(r"[^\w\u3400-\u9fff-]+", "-", section["title"].casefold()).strip("-") or "section"
         ids[base] = ids.get(base, 0) + 1
         section["id"] = base if ids[base] == 1 else f'{base}-{ids[base]}'
@@ -179,13 +201,23 @@ def _change(block_type: str, before: dict | None, after: dict | None) -> dict:
     return result
 
 
-def compare_sections(left_markdown: str, right_markdown: str, changes_only: bool = False) -> list[dict]:
+def compare_sections(
+    left_markdown: str,
+    right_markdown: str,
+    changes_only: bool = False,
+    match_by_path: bool = False,
+) -> list[dict]:
     left = split_sections(left_markdown)
     right = split_sections(right_markdown)
-    left_by_key = {section['key']: section for section in left}
-    right_by_key = {section['key']: section for section in right}
-    ordered_keys = [section['key'] for section in left]
-    ordered_keys.extend(section['key'] for section in right if section['key'] not in left_by_key)
+    key_name = "path_key" if match_by_path else "key"
+    left_by_key = {section[key_name]: section for section in left}
+    right_by_key = {section[key_name]: section for section in right}
+    if match_by_path:
+        ordered_keys = [section[key_name] for section in right]
+        ordered_keys.extend(section[key_name] for section in left if section[key_name] not in right_by_key)
+    else:
+        ordered_keys = [section[key_name] for section in left]
+        ordered_keys.extend(section[key_name] for section in right if section[key_name] not in left_by_key)
     result = []
     used_ids = set()
 
@@ -231,7 +263,9 @@ def compare_sections(left_markdown: str, right_markdown: str, changes_only: bool
         changed_blocks = [change for change in changes if change['status'] != 'unchanged']
         status = 'added' if before_section is None else 'removed' if after_section is None else 'modified' if changed_blocks else 'unchanged'
         section = {
-            'id': section_id, 'title': title, 'occurrence': section_key[1], 'status': status,
+            'id': section_id, 'title': title,
+            'occurrence': source_section['path'][-1]['occurrence'] if match_by_path else source_section['key'][1],
+            'path': source_section['path'], 'status': status,
             'before_markdown': before_section['markdown'] if before_section else '',
             'after_markdown': after_section['markdown'] if after_section else '',
             'changes': changed_blocks if changes_only else changes,

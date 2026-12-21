@@ -33,3 +33,7 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: python scripts/smoke_html_report_export.py
+      - name: Smoke-test section-by-section report revision comparison
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python scripts/smoke_report_revision_comparison.py
