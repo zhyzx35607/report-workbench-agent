@@ -1,0 +1,72 @@
+diff --git a/report_workbench/__main__.py b/report_workbench/__main__.py
+index f7f5b07..f4fc9d4 100644
+--- a/report_workbench/__main__.py
++++ b/report_workbench/__main__.py
+@@ -122,7 +122,11 @@ def _parser() -> tuple[
+         "new_report", type=Path, metavar="新稿", help="新报告 Markdown 文件"
+     )
+     compare_parser.add_argument(
+-        "--output", "-o", type=Path, help="导出 Markdown 审阅稿；默认只显示在终端"
++        "--output",
++        "-o",
++        type=Path,
++        metavar="输出.md",
++        help="导出 Markdown 审阅稿；默认只显示在终端",
+     )
+ 
+     compare_csv_parser = subparsers.add_parser(
+diff --git a/scripts/smoke_report_revision_comparison.py b/scripts/smoke_report_revision_comparison.py
+index 466aeb9..2ef631d 100644
+--- a/scripts/smoke_report_revision_comparison.py
++++ b/scripts/smoke_report_revision_comparison.py
+@@ -92,7 +92,11 @@ def _run_cli(
+ def main() -> int:
+     script_name = "report-workbench.exe" if os.name == "nt" else "report-workbench"
+     environment_executable = Path(sysconfig.get_path("scripts")) / script_name
+-    executable = str(environment_executable) if environment_executable.is_file() else shutil.which("report-workbench")
++    executable = (
++        str(environment_executable)
++        if environment_executable.is_file()
++        else shutil.which("report-workbench")
++    )
+     assert executable, "未找到已安装的 report-workbench 命令，请先执行 python -m pip install -e ."
+     temporary_parent = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
+     temporary_parent.mkdir(parents=True, exist_ok=True)
+diff --git a/tests/test_report_comparison_cli.py b/tests/test_report_comparison_cli.py
+index 1b00765..6837026 100644
+--- a/tests/test_report_comparison_cli.py
++++ b/tests/test_report_comparison_cli.py
+@@ -52,6 +52,24 @@ def test_compare_report_cli_exports_exact_terminal_review(tmp_path, monkeypatch,
+     assert "已导出 Markdown 审阅稿" in captured.err
+ 
+ 
++def test_compare_report_cli_compares_real_reports_and_exports_markdown(tmp_path, capsys):
++    old_report = tmp_path / "旧报告.md"
++    new_report = tmp_path / "新报告.md"
++    output = tmp_path / "审阅稿.md"
++    old_report.write_text("# 报告\n\n## 概述\n旧句。\n", encoding="utf-8")
++    new_report.write_text("# 报告\n\n## 概述\n新句。\n", encoding="utf-8")
++
++    main(["compare-report", str(old_report), str(new_report), "--output", str(output)])
++
++    captured = capsys.readouterr()
++    exported_markdown = output.read_text(encoding="utf-8")
++    assert exported_markdown == captured.out
++    assert "# 报告修订审阅稿" in exported_markdown
++    assert "-旧句。" in exported_markdown
++    assert "+新句。" in exported_markdown
++    assert "已导出 Markdown 审阅稿" in captured.err
++
++
+ def test_compare_report_cli_refuses_to_overwrite_an_input(tmp_path, monkeypatch, capsys):
+     old_report = tmp_path / "旧报告.md"
+     new_report = tmp_path / "新报告.md"
+@@ -135,6 +153,8 @@ def test_compare_report_help_uses_chinese(capsys):
+     assert "新报告 Markdown 文件" in help_text
+     assert "--output" in help_text
+     assert "导出 Markdown 审阅稿" in help_text
++    assert "输出.md" in help_text
++    assert "OUTPUT" not in help_text
+ 
+ 
+ def test_compare_report_missing_paths_uses_chinese_error(capsys):
