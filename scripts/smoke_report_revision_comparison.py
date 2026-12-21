@@ -92,7 +92,11 @@ def _run_cli(
 def main() -> int:
     script_name = "report-workbench.exe" if os.name == "nt" else "report-workbench"
     environment_executable = Path(sysconfig.get_path("scripts")) / script_name
-    executable = str(environment_executable) if environment_executable.is_file() else shutil.which("report-workbench")
+    executable = (
+        str(environment_executable)
+        if environment_executable.is_file()
+        else shutil.which("report-workbench")
+    )
     assert executable, "未找到已安装的 report-workbench 命令，请先执行 python -m pip install -e ."
     temporary_parent = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
     temporary_parent.mkdir(parents=True, exist_ok=True)

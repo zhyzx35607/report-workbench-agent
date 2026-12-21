@@ -122,7 +122,11 @@ def _parser() -> tuple[
         "new_report", type=Path, metavar="新稿", help="新报告 Markdown 文件"
     )
     compare_parser.add_argument(
-        "--output", "-o", type=Path, help="导出 Markdown 审阅稿；默认只显示在终端"
+        "--output",
+        "-o",
+        type=Path,
+        metavar="输出.md",
+        help="导出 Markdown 审阅稿；默认只显示在终端",
     )
 
     compare_csv_parser = subparsers.add_parser(
