@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -25,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from report_workbench_agent.cli_i18n import ChineseArgumentParser
+from report_workbench_agent.offline_html._search import SEARCH_SCRIPT
 
 
 TITLE = '离线验证报告 </title><script>window.__offline_attack=1</script>'
@@ -175,7 +177,31 @@ def check_offline_page(page, image_bytes: bytes) -> None:
     expect(image).to_be_visible()
     assert image.evaluate("image => image.complete && image.naturalWidth === 120 && image.naturalHeight === 72")
     assert page.evaluate("typeof window.__offline_attack === 'undefined'")
-    assert page.locator("script, iframe, object, embed").count() == 0
+    scripts = page.locator("script")
+    expect(scripts).to_have_count(1)
+    script_attributes = scripts.evaluate(
+        "element => Object.fromEntries([...element.attributes].map(attribute => [attribute.name, attribute.value]))"
+    )
+    assert script_attributes == {"id": "report-search-script"}, script_attributes
+    assert scripts.text_content() == SEARCH_SCRIPT
+    script_hash = base64.b64encode(hashlib.sha256(SEARCH_SCRIPT.encode("utf-8")).digest()).decode("ascii")
+    csp_policies = page.locator("meta").evaluate_all(
+        """elements => elements
+            .filter(element => element.httpEquiv.toLowerCase() === "content-security-policy")
+            .map(element => element.content)"""
+    )
+    assert len(csp_policies) == 1, csp_policies
+    directives = [directive.strip() for directive in csp_policies[0].split(";") if directive.strip()]
+    parsed_csp = {}
+    for directive in directives:
+        name, *sources = directive.split()
+        name = name.lower()
+        assert name not in parsed_csp, f"CSP 指令重复：{name}"
+        parsed_csp[name] = sources
+    assert parsed_csp.get("script-src") == [f"'sha256-{script_hash}'"], parsed_csp
+    assert "'unsafe-inline'" not in parsed_csp["script-src"], parsed_csp
+    assert parsed_csp.get("script-src-attr") == ["'none'"], parsed_csp
+    assert page.locator("iframe, object, embed").count() == 0
     unsafe_attributes = page.locator("*").evaluate_all("""elements => elements.flatMap(element =>
         [...element.attributes].filter(attribute => /^on/i.test(attribute.name)
             || /^\\s*javascript:/i.test(attribute.value)).map(attribute => attribute.name))""")

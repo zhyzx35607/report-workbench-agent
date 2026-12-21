@@ -218,7 +218,7 @@ def _parser() -> tuple[
         "export-report",
         help="将 Markdown 报告导出为可本地阅读的 HTML 页面",
         description=(
-            "将 Markdown 报告导出为 HTML 页面；offline-html 为可双击阅读的单文件，"
+            "将 Markdown 报告导出为 HTML 页面；offline-html 为可双击阅读、支持正文搜索的单文件，"
             "不依赖外部字体、脚本或样式，远程图片不会打包。"
         ),
     )
@@ -227,7 +227,7 @@ def _parser() -> tuple[
         "--format",
         choices=("html", "offline-html"),
         default="html",
-        help="输出格式：普通 HTML 或单文件离线 HTML（默认：html）",
+        help="输出格式：普通 HTML 或内置正文搜索的单文件离线 HTML（默认：html）",
     )
     export_parser.add_argument("--output", "-o", type=Path, help="输出文件路径，默认与输入同目录同名")
     export_parser.add_argument(
@@ -235,7 +235,7 @@ def _parser() -> tuple[
         action="store_false",
         dest="include_toc",
         default=True,
-        help="不在 HTML 页面中包含目录（默认包含）",
+        help="不在 HTML 页面中包含目录（默认包含；不影响离线正文搜索）",
     )
 
     report_tables_parser = subparsers.add_parser(

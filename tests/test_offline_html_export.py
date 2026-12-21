@@ -1,5 +1,6 @@
 import base64
 from collections import defaultdict
+import hashlib
 from html.parser import HTMLParser
 import json
 from urllib.parse import unquote
@@ -10,6 +11,7 @@ import pytest
 
 from report_workbench.app import create_app, export_html
 from report_workbench_agent.offline_html import export_offline_html
+from report_workbench_agent.offline_html._search import SEARCH_SCRIPT
 from report_workbench_agent.print_layout import apply_print_layout
 
 
@@ -23,18 +25,48 @@ class _Document(HTMLParser):
         super().__init__()
         self.elements = defaultdict(list)
         self.text_parts = []
+        self.scripts = []
+        self.current_script = None
         self.feed(content)
         self.close()
 
     def handle_starttag(self, tag, attrs):
         self.elements[tag].append(dict(attrs))
+        if tag == "script":
+            self.scripts.append("")
+            self.current_script = len(self.scripts) - 1
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self.current_script = None
 
     def handle_data(self, data):
         self.text_parts.append(data)
+        if self.current_script is not None:
+            self.scripts[self.current_script] += data
 
     @property
     def text(self):
         return "".join(self.text_parts)
+
+
+def _assert_trusted_search_script(document):
+    assert document.elements["script"] == [{"id": "report-search-script"}]
+    assert document.scripts == [SEARCH_SCRIPT]
+    digest = base64.b64encode(hashlib.sha256(SEARCH_SCRIPT.encode("utf-8")).digest()).decode("ascii")
+    policies = [
+        meta["content"] for meta in document.elements["meta"]
+        if meta.get("http-equiv", "").lower() == "content-security-policy"
+    ]
+    assert len(policies) == 1
+    directives = [directive.strip() for directive in policies[0].split(";") if directive.strip()]
+    expected = {
+        "default-src 'none'", f"script-src 'sha256-{digest}'", "script-src-attr 'none'",
+        "style-src 'unsafe-inline'", "img-src data:", "base-uri 'none'",
+        "form-action 'none'", "object-src 'none'",
+    }
+    assert len(directives) == len(expected)
+    assert set(directives) == expected
 
 
 def test_offline_export_keeps_complete_report_and_chinese_print_styles():
@@ -81,7 +113,8 @@ def test_offline_export_keeps_complete_report_and_chinese_print_styles():
     assert "pre{white-space:pre-wrap}" in content
     assert "break-after:avoid;page-break-after:avoid" in content
     assert "position:fixed" not in content
-    assert not {"script", "link", "iframe", "object", "embed"}.intersection(document.elements)
+    assert not {"link", "iframe", "object", "embed"}.intersection(document.elements)
+    _assert_trusted_search_script(document)
 
 
 def test_offline_export_retains_unique_chinese_and_colliding_heading_anchors():
@@ -144,7 +177,8 @@ def test_offline_export_keeps_dangerous_markdown_and_raw_html_inert(dangerous_ur
     assert [unquote(link["href"]) for link in document.elements["a"]] == [
         "https://example.org/report?a=1&b=2", "#安全正文",
     ]
-    assert not {"script", "iframe", "object", "embed"}.intersection(document.elements)
+    assert not {"iframe", "object", "embed"}.intersection(document.elements)
+    _assert_trusted_search_script(document)
     assert all(
         attribute.lower() != "srcdoc" and not attribute.lower().startswith("on")
         for elements in document.elements.values()
@@ -245,7 +279,8 @@ def test_offline_export_downloads_safe_html_with_report_navigation(tmp_path):
         assert source["name"] in document.text
     assert title in document.text
     assert body in document.text
-    assert not {"script", "iframe", "img"}.intersection(document.elements)
+    assert not {"iframe", "img"}.intersection(document.elements)
+    _assert_trusted_search_script(document)
     assert after_export == before_export
 
 

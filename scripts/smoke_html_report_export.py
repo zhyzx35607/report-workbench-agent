@@ -11,12 +11,17 @@ import tempfile
 
 import httpx
 
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
 from smoke_grouped_csv_comparison import (
     _available_port,
     _start_server,
     _stop_server,
     _wait_for_server,
 )
+from report_workbench_agent.offline_html._search import SEARCH_SCRIPT
 
 
 GROUP = '<script>alert("x")</script> & 华东'
@@ -71,8 +76,11 @@ def _assert_document(document: str) -> None:
     assert re.search(r"<h1\b[^>]*>CSV 分组汇总报告</h1>", document), "HTML 正文缺少报告标题"
     assert "<style>" in document, "HTML 文档缺少内嵌样式"
     assert "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; 华东" in document
-    assert "<script" not in document.lower(), "CSV 分组文本被解释为可执行脚本"
-    assert not re.search(r"<(?:script|link|iframe|object|embed|img)\b", document, re.IGNORECASE)
+    scripts = re.findall(r"<script\b[^>]*>.*?</script\s*>", document, re.IGNORECASE | re.DOTALL)
+    assert scripts == [f'<script id="report-search-script">{SEARCH_SCRIPT}</script>'], (
+        "HTML 包含非受信脚本"
+    )
+    assert not re.search(r"<(?:link|iframe|object|embed|img)\b", document, re.IGNORECASE)
     assert not re.search(
         r"(?:src|href)\s*=\s*[\"']?https?://|url\(\s*[\"']?https?://",
         document,
