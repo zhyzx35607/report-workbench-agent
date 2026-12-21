@@ -196,6 +196,7 @@ def test_report_export_help_has_one_chinese_usage_prefix():
     assert result.stdout.startswith("用法：report-workbench export-report ")
     assert "用法：用法：" not in result.stdout
     assert "--format {html,offline-html}" in result.stdout
+    assert "远程图片不会打包" in result.stdout
 
 
 def test_report_workbench_template_cli_create_list_and_apply(tmp_path):

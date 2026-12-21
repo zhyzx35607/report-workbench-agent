@@ -80,20 +80,13 @@ python -m report_workbench
 2. 在“报告与证据”区域点击 **↓ HTML** 下载普通 HTML，或点击 **下载离线 HTML** 获取单文件版本。离线文件名为 `报告-<报告编号前 8 位>.offline.html`。
 3. 双击下载的 HTML 文件即可在本地浏览器中打开。离线版本在工作台停止、断网时仍可查看报告正文、表格、内嵌图表和通过报告编辑器插入的图片；目录和来源引用可以在文件内跳转，访问外部来源网页需要联网。
 
-已有 Markdown 报告也可以直接通过命令行导出，无需启动工作台，也不会调用模型：
+已有 Markdown 报告也可以直接通过命令行导出，无需启动工作台，也不会调用模型。仓库根目录且项目依赖已安装时，可用[脱敏离线报告示例](examples/offline_report/脱敏离线报告.md)导出单文件；输出目录不存在时会自动创建：
 
 ```bash
-python -m report_workbench export-report 报告.md
-python -m report_workbench export-report 报告.md --format offline-html
+python -m report_workbench export-report "examples/offline_report/脱敏离线报告.md" --format offline-html --output "./exports/脱敏离线报告.offline.html"
 ```
 
-第一条命令生成同目录的 `报告.html`，第二条生成单文件 `报告.offline.html`。也可用 `--output 导出目录/分享版.html` 指定位置；生成后双击文件即可在本地浏览器打开。页面保留报告标题、章节、段落、列表和表格；工作台中的 Markdown、HTML、离线 HTML 等现有导出方式不受影响。
-
-在仓库根目录且项目依赖已安装时，以下命令可直接用已有示例报告导出到指定位置；输出目录不存在时会自动创建。生成的单文件可断网打开、阅读和打印，外部来源网页仍需联网访问：
-
-```bash
-python -m report_workbench export-report "examples/docx-export/示例-青禾服务简报.md" --format offline-html --output "./exports/青禾服务简报.offline.html"
-```
+命令完成后，在文件管理器中打开仓库根目录下的 `exports` 文件夹，双击 `脱敏离线报告.offline.html`，即可用本地浏览器阅读或打印。离线文件内含所需样式，不依赖外部脚本、样式表、字体或其他网络资源；报告正文、目录、表格和缩进代码块都保存在该文件中。远程图片不会被下载或打包，导出时会以提示文字代替并标出原图地址；普通外部链接仍保留，点击访问链接时需要联网。
 
 ### 从 Markdown 报告导出表格 CSV
 
@@ -713,6 +706,12 @@ python -m playwright install chromium
 ```
 
 首次安装需要网络；已有匹配的 Playwright Chromium 时，可跳过第二条命令。冒烟脚本本身不会下载浏览器；支持浏览器路径参数的脚本也可使用已有的 Chromium 可执行文件。
+
+离线 HTML 专项验收会通过正式 CLI 导出示例报告，再以断网模式通过 `file://` 打开并点击目录；可在已安装上述 Playwright 依赖、且 Chromium 已存在于 Playwright 缓存的环境中运行。脚本会复用 `PLAYWRIGHT_BROWSERS_PATH` 指定的缓存目录（未设置时使用 `~/.cache/ms-playwright`），不会下载浏览器，并在 `examples/offline_report/` 保留导出页面、目录跳转截图和完整执行日志：
+
+```bash
+python scripts/smoke_report_offline_html.py
+```
 
 ### 版本历史与导出验证
 

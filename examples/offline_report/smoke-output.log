@@ -1,0 +1,10 @@
+执行：python scripts/smoke_report_offline_html.py
+验收材料目录：examples/offline_report
+$ python -m report_workbench export-report 'examples/offline_report/脱敏离线报告.md' --format offline-html --output examples/offline_report/offline-report.offline.html
+已导出 HTML 报告：examples/offline_report/offline-report.offline.html
+使用已缓存 Chromium（不下载浏览器）
+通过：真实 CLI 导出 offline-html，并由 Chromium 通过 file:// 打开。
+通过：中文、标题层级、重复标题目录目标、表格与代码缩进均正确。
+通过：远程图片未打包，断网阅读无外部资源请求或浏览器错误。
+保留 HTML：examples/offline_report/offline-report.offline.html
+保留目录跳转截图：examples/offline_report/toc-jump.png
