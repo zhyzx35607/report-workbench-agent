@@ -41,3 +41,7 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: python scripts/smoke_report_table_csv_export.py
+      - name: 验证报告待办提取与清单导出
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python scripts/smoke_report_action_items_export.py

@@ -55,6 +55,14 @@ class _ReportComparisonArgumentParser(ChineseArgumentParser):
             "the following arguments are required:"
         ):
             message = "请提供要导出的 Markdown 报告文件、至少一个 --section 章节和 --output 输出路径。"
+        elif self.prog.endswith("export-action-items") and message.startswith(
+            "the following arguments are required:"
+        ):
+            message = "请提供要提取待办的 Markdown 报告文件。"
+        elif self.prog.endswith("export-action-items") and message.startswith(
+            "argument "
+        ) and "expected one argument" in message:
+            message = "选项 --output/-o 需要提供清单输出路径。"
         elif self.prog.endswith(("report-sections", "export-sections")) and message.startswith(
             "unrecognized arguments:"
         ):
@@ -95,13 +103,14 @@ class _ReportComparisonArgumentParser(ChineseArgumentParser):
             "the following arguments are required:"
         ):
             message = "请至少提供两份输入报告，并通过 --output 指定汇编输出路径。"
-        if self.prog.endswith(("report-tables", "export-table-csv")):
+        if self.prog.endswith(("report-tables", "export-table-csv", "export-action-items")):
             self.print_usage(sys.stderr)
             self.exit(2, f"{self.prog}：错误：{message}\n")
         super().error(message)
 
 
 def _parser() -> tuple[
+    ChineseArgumentParser,
     ChineseArgumentParser,
     ChineseArgumentParser,
     ChineseArgumentParser,
@@ -190,6 +199,19 @@ def _parser() -> tuple[
     )
     export_sections_parser.add_argument(
         "--output", required=True, type=Path, metavar="输出.md", help="导出 Markdown 文件路径"
+    )
+
+    action_items_parser = subparsers.add_parser(
+        "export-action-items",
+        help="从 Markdown 报告提取待办并导出可勾选清单",
+        description=(
+            "提取带任务语气、负责人或截止日期的待办，保留章节和原文行号；"
+            "默认在终端显示 Markdown 可勾选清单。"
+        ),
+    )
+    action_items_parser.add_argument("report", type=Path, metavar="报告.md", help="来源 Markdown 报告文件")
+    action_items_parser.add_argument(
+        "--output", "-o", type=Path, metavar="待办.md", help="可勾选清单输出路径；默认只显示在终端"
     )
 
     export_parser = subparsers.add_parser(
@@ -291,6 +313,7 @@ def _parser() -> tuple[
         bundle_reports_parser,
         report_sections_parser,
         export_sections_parser,
+        action_items_parser,
     )
 
 
@@ -304,6 +327,7 @@ def main(argv: list[str] | None = None) -> None:
         bundle_reports_parser,
         report_sections_parser,
         export_sections_parser,
+        action_items_parser,
     ) = _parser()
     args = parser.parse_args(argv)
 
@@ -492,6 +516,37 @@ def main(argv: list[str] | None = None) -> None:
                 number, title = section.number, section.title
             print(f"- {number}. {title}")
         print(f"导出路径：{args.output}")
+        return
+
+    if args.command == "export-action-items":
+        try:
+            if not args.report.is_file():
+                action_items_parser.error(f"报告文件不存在或不是普通文件：{args.report}")
+            if args.output is not None:
+                if args.report.resolve() == args.output.resolve() or (
+                    args.output.exists() and args.report.samefile(args.output)
+                ):
+                    action_items_parser.error("清单输出文件不能覆盖输入 Markdown 报告。")
+            markdown = args.report.read_text(encoding="utf-8-sig")
+            from report_workbench_agent.action_items import (
+                extract_action_items,
+                render_action_items_markdown,
+            )
+
+            items = extract_action_items(markdown)
+            checklist = render_action_items_markdown(items, source=args.report.name)
+            if args.output is not None:
+                args.output.parent.mkdir(parents=True, exist_ok=True)
+                args.output.write_text(checklist, encoding="utf-8")
+        except UnicodeError:
+            action_items_parser.error("无法读取报告：请确认文件使用 UTF-8 或 UTF-8-SIG 编码。")
+        except (OSError, ValueError, RuntimeError) as exc:
+            action_items_parser.error(f"无法提取或导出报告待办：{exc}")
+
+        if args.output is None:
+            print(checklist, end="" if checklist.endswith("\n") else "\n")
+        else:
+            print(f"已识别 {len(items)} 项待办并导出 Markdown 清单：{args.output}")
         return
 
     if args.command == "export-report":

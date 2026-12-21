@@ -501,3 +501,164 @@ def test_export_sections_cli_reports_output_write_failure(tmp_path):
     assert "Traceback" not in result.stderr
     assert output.is_dir()
     assert not list(output.iterdir())
+
+
+@pytest.mark.parametrize(
+    ("encoding", "output_option"), [("utf-8", "--output"), ("utf-8-sig", "-o")]
+)
+def test_export_action_items_cli_exports_checklist_and_preserves_source(
+    tmp_path, encoding, output_option
+):
+    source = tmp_path / "经营报告.md"
+    output = tmp_path / "导出" / "待办清单.md"
+    original = (
+        "# 月报\n\n## 经营复盘\n\n"
+        "- [ ] 更新销售计划；负责人：陈敏；截止日期：2026-12-28\n"
+        "- [ ] 核实库存\n"
+    )
+    original_bytes = original.encode(encoding)
+    source.write_bytes(original_bytes)
+
+    viewed = _run_report_workbench("export-action-items", str(source))
+
+    assert viewed.returncode == 0, viewed.stderr
+    assert not viewed.stderr
+    assert viewed.stdout.startswith("# 待办清单\n")
+    assert not output.parent.exists()
+    assert source.read_bytes() == original_bytes
+
+    result = _run_report_workbench(
+        "export-action-items", str(source), output_option, str(output)
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert not result.stderr
+    assert "已识别 2 项待办并导出 Markdown 清单" in result.stdout
+    assert str(output) in result.stdout
+    checklist = output.read_text(encoding="utf-8")
+    assert viewed.stdout == checklist
+    assert "> 来源报告：`经营报告.md`" in checklist
+    assert "- [ ] 更新销售计划；负责人：陈敏；截止日期：2026-12-28" in checklist
+    assert "- [ ] 核实库存" in checklist
+    assert "负责人：陈敏" in checklist
+    assert "截止日期：2026-12-28" in checklist
+    assert "负责人：未注明" in checklist
+    assert "截止日期：未注明" in checklist
+    assert "原文位置：月报 / 经营复盘，第 5 行" in checklist
+    assert "原文位置：月报 / 经营复盘，第 6 行" in checklist
+    assert source.read_bytes() == original_bytes
+
+
+def test_export_action_items_cli_reports_no_items_consistently(tmp_path):
+    source = tmp_path / "报告.md"
+    original = "# 报告\n\n本季度收入增长。\n"
+    source.write_text(original, encoding="utf-8")
+    output = tmp_path / "无待办.md"
+
+    viewed = _run_report_workbench("export-action-items", str(source))
+    result = _run_report_workbench(
+        "export-action-items", str(source), "--output", str(output)
+    )
+
+    assert viewed.returncode == 0, viewed.stderr
+    assert result.returncode == 0, result.stderr
+    assert not viewed.stderr
+    assert not result.stderr
+    assert "已识别 0 项待办" in result.stdout
+    assert viewed.stdout == output.read_text(encoding="utf-8")
+    assert "未在报告中识别到待办项。" in viewed.stdout
+    assert source.read_text(encoding="utf-8") == original
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ((), "请提供要提取待办的 Markdown 报告文件"),
+        (("--output",), "需要提供清单输出路径"),
+        (("-o",), "需要提供清单输出路径"),
+    ],
+)
+def test_export_action_items_cli_argument_errors_are_chinese(arguments, message):
+    result = _run_report_workbench("export-action-items", *arguments)
+
+    assert result.returncode == 2
+    assert message in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not result.stdout
+
+
+@pytest.mark.parametrize(
+    ("source_kind", "message"),
+    [
+        ("missing", "报告文件不存在或不是普通文件"),
+        ("directory", "报告文件不存在或不是普通文件"),
+        ("invalid-utf8", "请确认文件使用 UTF-8 或 UTF-8-SIG 编码"),
+    ],
+)
+def test_export_action_items_cli_rejects_invalid_source_without_writing(
+    tmp_path, source_kind, message
+):
+    source = tmp_path / "报告.md"
+    output = tmp_path / "导出" / "待办.md"
+    if source_kind == "directory":
+        source.mkdir()
+    elif source_kind == "invalid-utf8":
+        source.write_bytes(b"\xff\xfe\x00invalid Markdown")
+
+    result = _run_report_workbench(
+        "export-action-items", str(source), "--output", str(output)
+    )
+
+    assert result.returncode == 2
+    assert message in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not result.stdout
+    assert not output.parent.exists()
+    if source_kind == "invalid-utf8":
+        assert source.read_bytes() == b"\xff\xfe\x00invalid Markdown"
+
+
+def test_export_action_items_cli_reports_output_directory_without_modifying_source(tmp_path):
+    source = tmp_path / "报告.md"
+    output = tmp_path / "待办.md"
+    original = "# 报告\n\n- [ ] 核实库存\n".encode("utf-8")
+    source.write_bytes(original)
+    output.mkdir()
+
+    result = _run_report_workbench(
+        "export-action-items", str(source), "--output", str(output)
+    )
+
+    assert result.returncode == 2
+    assert "无法提取或导出报告待办" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not result.stdout
+    assert source.read_bytes() == original
+    assert output.is_dir()
+    assert not list(output.iterdir())
+
+
+@pytest.mark.parametrize("output_kind", ["same-path", "symlink", "hardlink"])
+def test_export_action_items_cli_never_overwrites_source_or_its_links(tmp_path, output_kind):
+    source = tmp_path / "报告.md"
+    original = "# 报告\n\n- [ ] 核实库存\n".encode("utf-8")
+    source.write_bytes(original)
+    output = source if output_kind == "same-path" else tmp_path / "待办.md"
+    if output_kind == "symlink":
+        output.symlink_to(source)
+    elif output_kind == "hardlink":
+        output.hardlink_to(source)
+
+    result = _run_report_workbench(
+        "export-action-items", str(source), "--output", str(output)
+    )
+
+    assert result.returncode == 2
+    assert "不能覆盖输入 Markdown 报告" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not result.stdout
+    assert source.read_bytes() == original
+    assert output.read_bytes() == original
+    assert output.samefile(source)
+    if output_kind == "symlink":
+        assert output.is_symlink()
