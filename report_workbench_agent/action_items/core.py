@@ -109,14 +109,16 @@ def _paragraph_items(token: Token, section: str | None, *, unchecked: bool) -> l
             raw = _CHECKBOX.sub("", raw, count=1)
             plain = _CHECKBOX.sub("", plain, count=1)
         raw, plain = raw.strip(), plain.strip()
-        if _is_completed(plain):
+        is_unchecked_task = unchecked and offset == 0
+        if _is_completed(plain) and not is_unchecked_task:
             active = None
             continue
         if active and _FIELD_LABEL.match(plain):
             active[0].append(raw)
             active[1].append(plain)
         elif plain and (
-            unchecked and offset == 0
+            is_unchecked_task
+            or _OWNER_MENTION.match(plain)
             or _fields(plain)
             or _REQUEST.search(plain)
             or _TASK_MARKER.search(plain)

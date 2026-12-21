@@ -25,6 +25,8 @@ REPORT = """# 月度经营报告
 ```md
 - [ ] 代码示例中的待办需要确认
 ```
+@陈敏 下周五反馈预算差异
+- [ ] 复查本周行动项是否已完成
 """
 
 
@@ -90,7 +92,7 @@ def main() -> int:
         output = workdir / "待办清单.md"
         report.write_text(REPORT, encoding="utf-8")
 
-        checklist = export_and_preview(report, output, item_count=3)
+        checklist = export_and_preview(report, output, item_count=5)
         expected = (
             "来源报告：`月度经营报告.md`",
             "- [ ] 更新华东销售计划；负责人：陈敏；截止日期：2026-12-28\n"
@@ -105,14 +107,22 @@ def main() -> int:
             "  - 负责人：李雷\n"
             "  - 截止日期：本月底\n"
             "  - 原文位置：月度经营报告 / 后续安排，第 8 行",
+            "- [ ] @陈敏 下周五反馈预算差异\n"
+            "  - 负责人：陈敏\n"
+            "  - 截止日期：下周五\n"
+            "  - 原文位置：月度经营报告 / 后续安排，第 14 行",
+            "- [ ] 复查本周行动项是否已完成\n"
+            "  - 负责人：未注明\n"
+            "  - 截止日期：未注明\n"
+            "  - 原文位置：月度经营报告 / 后续安排，第 15 行",
         )
         missing = [value for value in expected if value not in checklist]
         if missing:
             raise AssertionError(f"导出清单缺少预期内容：{missing!r}\n{checklist}")
         excluded = ("已完成审阅", "已完成销售复盘", "代码示例中的待办需要确认")
-        if checklist.count("- [ ] ") != 3 or any(value in checklist for value in excluded):
+        if checklist.count("- [ ] ") != 5 or any(value in checklist for value in excluded):
             raise AssertionError(f"已完成任务或代码示例被误导出：{checklist}")
-        print("观测：3 项待办的任务、负责人、截止、缺失信息及第 5/6/8 行来源正确；已完成任务和代码示例未导出。")
+        print("观测：5 项待办的任务、负责人、截止、缺失信息及第 5/6/8/14/15 行来源正确；已完成任务和代码示例未导出。")
 
         empty_report = workdir / "无待办报告.md"
         empty_output = workdir / "无待办清单.md"

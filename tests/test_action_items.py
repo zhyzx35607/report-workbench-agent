@@ -112,6 +112,30 @@ def test_extract_action_items_recognizes_owner_mentions_and_explicit_dates():
     assert items[0].line == 1
 
 
+def test_extract_action_items_uses_leading_owner_mentions_and_keeps_unchecked_review_tasks():
+    markdown = """# 后续安排
+
+- @陈敏 下周五反馈预算差异
+
+普通正文提到 @陈敏，但没有行动要求。
+
+- [ ] 复查本周行动项是否已完成
+
+已完成销售复盘；负责人：王华；截止日期：2026-12-20
+"""
+
+    items = extract_action_items(markdown)
+
+    assert [(item.text, item.section, item.line) for item in items] == [
+        ("@陈敏 下周五反馈预算差异", "后续安排", 3),
+        ("复查本周行动项是否已完成", "后续安排", 7),
+    ]
+    assert [(item.owner, item.due_date) for item in items] == [
+        ("陈敏", "下周五"),
+        (None, None),
+    ]
+
+
 def test_extract_action_items_preserves_setext_sections_and_nested_source_lines():
     markdown = """月报
 ====
