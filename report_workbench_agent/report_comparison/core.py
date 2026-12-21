@@ -60,6 +60,30 @@ def _section_path(section: dict) -> str:
     return " / ".join(labels)
 
 
+def _line_range(label: str, start: int | None, end: int | None) -> str | None:
+    if start is None or end is None or end < start:
+        return None
+    span = f"第 {start} 行" if start == end else f"第 {start}–{end} 行"
+    return f"{label}{span}"
+
+
+def _section_location(section: dict) -> str:
+    locations = [
+        _line_range("旧稿", section.get("before_line_start"), section.get("before_line_end")),
+        _line_range("新稿", section.get("after_line_start"), section.get("after_line_end")),
+    ]
+    return "；".join(location for location in locations if location) or "未提供行号"
+
+
+def _change_location(change: dict) -> str:
+    locations = [
+        _line_range("旧稿", change.get("before_line_start"), change.get("before_line_end")),
+        _line_range("新稿", change.get("after_line_start"), change.get("after_line_end")),
+    ]
+    label = "段落原文位置" if change.get("type") == "text" else "内容原文位置"
+    return f"{label}：" + "；".join(location for location in locations if location)
+
+
 def _render_review(previous: Path, current: Path, sections: list[dict]) -> str:
     labels = (
         ("新增章节", "added"),
@@ -92,6 +116,14 @@ def _render_review(previous: Path, current: Path, sections: list[dict]) -> str:
         for section in group:
             lines.extend(["", _section_title(section)])
             lines.append(f"章节位置：{_section_path(section)}")
+            if status == "unchanged":
+                lines.append("正文未变化。")
+                lines.append(f"章节原文位置：{_section_location(section)}")
+                continue
+            lines.append(f"章节原文位置：{_section_location(section)}")
+            for change in section.get("changes") or []:
+                if change.get("status") != "unchanged":
+                    lines.append(_change_location(change))
             if status == "added":
                 body = str(section.get("after_markdown") or "")
                 lines.extend(_code_block(body) if body.strip() else ["（空章节，无正文）"])
@@ -116,8 +148,6 @@ def _render_review(previous: Path, current: Path, sections: list[dict]) -> str:
                 lines.extend(_code_block(after) if after.strip() else ["（空章节，无正文）"])
                 lines.extend(["", "#### 逐行差异"])
                 lines.extend(_code_block(diff, "diff") if diff else ["（正文无可显示的逐行差异）"])
-            else:
-                lines.append("正文未变化。")
 
     return "\n".join(lines).rstrip() + "\n"
 

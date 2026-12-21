@@ -37,6 +37,10 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: python scripts/smoke_report_revision_comparison.py
+      - name: Smoke-test report section comparison with source line numbers
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python scripts/smoke_report_section_compare.py
       - name: Smoke-test report table CSV export
         env:
           TMPDIR: ${{ runner.temp }}

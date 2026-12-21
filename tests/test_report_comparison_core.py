@@ -114,6 +114,18 @@ def test_review_paths_disambiguate_same_titles_under_different_headings(tmp_path
     assert review.count("正文未变化。") == 4
 
 
+def test_review_includes_section_and_changed_paragraph_line_numbers(tmp_path: Path):
+    previous = tmp_path / "旧稿.md"
+    current = tmp_path / "新稿.md"
+    previous.write_text("# 报告\n\n## 摘要\n\n旧结论。\n", encoding="utf-8")
+    current.write_text("# 报告\n\n## 摘要\n\n新结论。\n", encoding="utf-8")
+
+    review = compare_report_files(previous, current)
+
+    assert "章节原文位置：旧稿第 3–5 行；新稿第 3–5 行" in review
+    assert "段落原文位置：旧稿第 5 行；新稿第 5 行" in review
+
+
 @pytest.mark.parametrize(
     ("filename", "content", "message"),
     [
