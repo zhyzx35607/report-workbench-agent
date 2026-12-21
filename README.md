@@ -97,17 +97,29 @@ python -m report_workbench export-report "examples/docx-export/示例-青禾服�
 
 ### 从 Markdown 报告导出表格 CSV
 
-已有 Markdown 报告可通过命令行列出其中的表格，并将单张表或全部表格导出为 CSV。命令只在本机读取报告并写出 CSV，不启动工作台、不调用模型，也不会修改原报告。
-
-在仓库根目录且项目依赖已安装时，可用以下命令查看清单、导出第二张表和导出全部表格：
+安装项目后，在仓库根目录运行这组命令。命令只在本机读取报告并写出 CSV，不启动工作台、不调用模型，也不会修改原报告。输出写入 `TMPDIR` 下的新目录，默认使用 `/tmp`。 [脱敏中文多章节示例](examples/report_tables/脱敏中文多章节示例.md)
 
 ```bash
-python -m report_workbench report-tables "examples/table-workbook/示例销售报告.md"
-python -m report_workbench export-table-csv "examples/table-workbook/示例销售报告.md" --table 2 --output "导出/表格.csv"
-python -m report_workbench export-table-csv "examples/table-workbook/示例销售报告.md" --all --output-dir "导出/表格"
+report_table_sample="examples/report_tables/脱敏中文多章节示例.md"
+report_table_output="$(mktemp -d "${TMPDIR:-/tmp}/report-table-csv.XXXXXX")"
+report-workbench report-tables "$report_table_sample"
+report-workbench export-table-csv "$report_table_sample" --table 2 --output "$report_table_output/渠道复核.csv"
+report-workbench export-table-csv "$report_table_sample" --all --output-dir "$report_table_output/全部表格"
 ```
 
-第一条命令显示报告中可导出的表格及其编号；将列表中的编号传给 `--table`，即可只导出对应表格。使用 `--all` 和 `--output-dir` 会将每张表分别写成 CSV 文件。导出完成后，可用 Excel、LibreOffice Calc、Numbers 或文本编辑器打开 CSV；如果需要保留前导零或避免表格软件自动识别日期、长数字，建议从软件的“导入 CSV/文本”功能打开并按需指定列类型。
+也可把命令开头的 `report-workbench` 替换成 `python -m report_workbench`。表格按文档顺序从 1 开始编号，清单显示每张表的标题、章节路径、表头和数据行数。示例中的第 1 张和第 2 张表使用相同的表头，可凭章节路径区分。`--table 2` 将第 2 张表写入 `渠道复核.csv`。`--all` 在 `全部表格` 目录生成 `表格-01.csv`、`表格-02.csv` 和 `表格-03.csv`。
+
+CSV 采用带 BOM 的 UTF-8 编码，保留同名表头和空字段。含逗号或双引号的字段用双引号包裹，字段内的双引号写成两个。Markdown 中的 `A\|B` 导出为 `A|B`。`00123`、`12.50`、`-3.00` 等数字及符合数值格式的千分位、百分比和科学计数法均保留原写法。在 Excel 等表格软件中，可通过“导入 CSV/文本”指定列类型，例如将“记录编号”设为文本以保留前导零。
+
+导出时，表头和数据中的公式样式文本会加上前置单引号，例如 `=SUM(1,2)` 的 CSV 字段值为 `'=SUM(1,2)`。判断时会跳过前导空白并检查 `=`、`+`、`-` 或 `@` 前缀，前导空白中的制表符、回车和换行也会触发这一处理。
+
+可在仓库根目录运行冒烟验证，检查清单、单表 CSV 和错误路径，并逐字节核对源报告。脚本将导出文件和 `cli.log` 保存在系统临时目录下的 `report-table-csv-export-*` 子目录，并打印实际路径。可用 `--output-dir DIR` 指定父目录。
+
+```bash
+python scripts/smoke_report_table_csv_export.py
+```
+
+另可运行 `python scripts/smoke_report_table_csv.py` 验证错误提示和离线 HTML 导出。
 
 ### 按章节导出 Markdown 报告
 
@@ -121,12 +133,6 @@ python -m report_workbench export-sections 报告.md --section 1 --section 2.1 -
 章节编号按标题层级组成，例如 `2.1` 表示第二章下的第一个子章节。导出某个章节时会自动包含它的所有子章节；多个选择按源报告中的原有顺序写入，而不是按命令行参数的先后顺序重排。导出的章节标题和正文原样保留，代码围栏中的标题样式文本不会被误认为章节。命令只读取源报告并写入新文件，不会修改源稿。
 
 可在支持 Markdown 的编辑器中打开 `精简报告.md` 查看；例如在 Visual Studio Code 中打开文件后，使用“打开预览”（`Ctrl+Shift+V`，macOS 为 `Cmd+Shift+V`）查看排版效果。也可以在 GitHub 等支持 Markdown 预览的平台打开文件。
-
-在仓库根目录运行隔离样例的 CLI 冒烟验证，可检查表格清单、单表和全部表格 CSV 内容，并确认原始报告没有被修改：
-
-```bash
-python scripts/smoke_report_table_csv.py
-```
 
 可用合成报告和预装 Chromium 验证真实 CLI 导出后以本地文件离线打开，并核对重名章节的目录跳转、打印时隐藏目录导航，以及样例中的脚本字符串只作为文本展示、不执行。在仓库根目录、已激活的 Python 环境中运行：
 

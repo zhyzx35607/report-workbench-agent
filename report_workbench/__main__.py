@@ -81,10 +81,23 @@ class _ReportComparisonArgumentParser(ChineseArgumentParser):
             message = "请选择要导出的表格序号（--table）或导出全部表格（--all）。"
         elif self.prog.endswith("export-table-csv") and "invalid int value" in message:
             message = "表格序号必须是正整数。"
+        elif self.prog.endswith("export-table-csv") and message.startswith("argument ") and "expected one argument" in message:
+            option = message.split(":", 1)[0].removeprefix("argument ")
+            value = {
+                "--table": "表格序号",
+                "--output": "CSV 输出路径",
+                "--output-dir": "CSV 输出目录",
+            }.get(option, "参数值")
+            message = f"选项 {option} 需要提供{value}。"
+        elif self.prog.endswith("export-table-csv") and "not allowed with argument" in message:
+            message = "参数 --table 与 --all 不能同时使用，请选择导出单张表格或全部表格。"
         elif self.prog.endswith("bundle-reports") and message.startswith(
             "the following arguments are required:"
         ):
             message = "请至少提供两份输入报告，并通过 --output 指定汇编输出路径。"
+        if self.prog.endswith(("report-tables", "export-table-csv")):
+            self.print_usage(sys.stderr)
+            self.exit(2, f"{self.prog}：错误：{message}\n")
         super().error(message)
 
 
@@ -210,7 +223,11 @@ def _parser() -> tuple[
     export_table_csv_parser = subparsers.add_parser(
         "export-table-csv",
         help="将 Markdown 报告表格导出为 CSV",
-        description="导出指定表格或报告中的全部表格为 CSV 文件。",
+        description=(
+            "导出指定表格或报告中的全部表格，CSV 使用 UTF-8 BOM 编码。"
+            "公式样式文本和含前导制表符、回车或换行符的文本会前加单引号，"
+            "数字文本保留原始写法。"
+        ),
     )
     export_table_csv_parser.add_argument("report", type=Path, metavar="报告.md", help="报告 Markdown 文件")
     export_selection = export_table_csv_parser.add_mutually_exclusive_group(required=True)
@@ -518,7 +535,7 @@ def main(argv: list[str] | None = None) -> None:
             report_tables_parser.error(f"报告文件不存在或不是普通文件：{args.report}")
 
         try:
-            markdown = args.report.read_text(encoding="utf-8")
+            markdown = args.report.read_text(encoding="utf-8-sig")
             from report_workbench_agent.table_workbook import list_tables
 
             tables = list_tables(markdown)
@@ -550,19 +567,15 @@ def main(argv: list[str] | None = None) -> None:
             if args.output is None:
                 export_table_csv_parser.error("导出单张表格时必须提供 --output FILE。")
             if args.output_dir is not None:
-                export_table_csv_parser.error("导出单张表格时请使用 --output FILE，而不是 --output-dir。")
-            if args.report.resolve() == args.output.resolve():
-                export_table_csv_parser.error("CSV 输出文件不能覆盖输入 Markdown 报告。")
+                export_table_csv_parser.error("导出单张表格时请使用 --output FILE。")
         else:
             if args.output_dir is None:
                 export_table_csv_parser.error("导出全部表格时必须提供 --output-dir DIR。")
             if args.output is not None:
-                export_table_csv_parser.error("导出全部表格时请使用 --output-dir DIR，而不是 --output。")
-            if args.report.resolve() == args.output_dir.resolve():
-                export_table_csv_parser.error("CSV 输出目录不能覆盖输入 Markdown 报告。")
+                export_table_csv_parser.error("导出全部表格时请使用 --output-dir DIR。")
 
         try:
-            markdown = args.report.read_text(encoding="utf-8")
+            markdown = args.report.read_text(encoding="utf-8-sig")
             from report_workbench_agent.table_workbook import (
                 export_all_tables_csv,
                 export_table_csv,
@@ -578,18 +591,26 @@ def main(argv: list[str] | None = None) -> None:
                         f"表格序号无效：{args.table}；该报告共找到 {len(tables)} 张表格，"
                         f"请使用 1 到 {len(tables)} 之间的序号。"
                     )
+                output_paths = [args.output]
+            else:
+                output_paths = [args.output_dir] + [
+                    args.output_dir / f"表格-{number:02d}.csv"
+                    for number in range(1, len(tables) + 1)
+                ]
+            source_path = args.report.resolve()
+            if any(
+                output_path.resolve() == source_path
+                or (output_path.exists() and os.path.samefile(output_path, args.report))
+                for output_path in output_paths
+            ):
+                export_table_csv_parser.error("CSV 输出路径不能覆盖输入 Markdown 报告。")
+            if args.table is not None:
                 export_table_csv(markdown, args.table, args.output)
                 print(f"已导出第 {args.table} 张表为 CSV：{args.output}")
             else:
-                if any(
-                    args.report.resolve()
-                    == (args.output_dir / f"表格-{number:02d}.csv").resolve()
-                    for number in range(1, len(tables) + 1)
-                ):
-                    export_table_csv_parser.error("CSV 输出文件不能覆盖输入 Markdown 报告。")
                 export_all_tables_csv(markdown, args.output_dir)
                 print(f"已导出 {len(tables)} 张表为 CSV：{args.output_dir}")
-        except (OSError, UnicodeError, ValueError) as exc:
+        except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
             export_table_csv_parser.error(f"无法导出报告表格 CSV：{exc}")
         return
 
