@@ -70,10 +70,15 @@ class _ReportComparisonArgumentParser(ChineseArgumentParser):
         elif self.prog.endswith(("report-sections", "export-sections")) and message in {
             "argument --section: expected one argument",
             "argument --output: expected one argument",
+            "argument --format: expected one argument",
         }:
-            option = "--section" if "--section" in message else "--output"
-            value = "章节编号" if option == "--section" else "输出路径"
+            option = message.split(":", 1)[0].removeprefix("argument ")
+            value = {"--section": "章节编号", "--output": "输出路径", "--format": "导出格式"}[option]
             message = f"选项 {option} 需要提供{value}。"
+        elif self.prog.endswith("export-sections") and message.startswith(
+            "argument --format: invalid choice:"
+        ):
+            message = "导出格式无效，请选择 markdown 或 offline-html。"
         elif self.prog.endswith("report-tables") and message.startswith(
             "the following arguments are required:"
         ):
@@ -190,15 +195,32 @@ def _parser() -> tuple[
 
     export_sections_parser = subparsers.add_parser(
         "export-sections",
-        help="导出 Markdown 报告的所选章节",
-        description="按章节编号提取所选章节，并保存为 Markdown 文件。",
+        help="将所选报告章节导出为精简 Markdown 或离线 HTML",
+        description=(
+            "按章节编号提取内容，选择父章节时包含其子章节，按原文顺序去重，"
+            "并重新生成节选目录。支持精简 Markdown 和带正文搜索的单文件离线 HTML。"
+            "内容节选不会自动识别或删除所选章节内部的敏感信息，请在分享前检查。"
+        ),
     )
     export_sections_parser.add_argument("report", type=Path, metavar="报告.md", help="报告 Markdown 文件")
     export_sections_parser.add_argument(
         "--section", action="append", required=True, metavar="编号", help="要导出的章节编号（可重复指定）"
     )
     export_sections_parser.add_argument(
-        "--output", required=True, type=Path, metavar="输出.md", help="导出 Markdown 文件路径"
+        "--output", required=True, type=Path, metavar="输出文件", help="导出文件路径"
+    )
+    export_sections_parser.add_argument(
+        "--format",
+        choices=("markdown", "offline-html"),
+        default="markdown",
+        help="输出格式（默认：markdown）；offline-html 可离线阅读和搜索，远程图片不会打包",
+    )
+    export_sections_parser.add_argument(
+        "--no-toc",
+        action="store_false",
+        dest="include_toc",
+        default=True,
+        help="省略导出文件中的章节目录（默认按节选内容重新生成）",
     )
 
     action_items_parser = subparsers.add_parser(
@@ -471,7 +493,7 @@ def main(argv: list[str] | None = None) -> None:
             report_sections_parser.error(f"报告文件不存在或不是普通文件：{args.report}")
 
         try:
-            markdown = args.report.read_text(encoding="utf-8")
+            markdown = args.report.read_text(encoding="utf-8-sig")
             if not markdown.strip():
                 report_sections_parser.error("报告内容为空，请填写 Markdown 报告后再查看章节。")
             from report_workbench_agent.section_extract.core import list_report_sections
@@ -496,19 +518,43 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "export-sections":
         if not args.report.is_file():
             export_sections_parser.error(f"报告文件不存在或不是普通文件：{args.report}")
-        if args.report.resolve() == args.output.resolve():
-            export_sections_parser.error("导出文件不能覆盖输入 Markdown 报告。")
 
         try:
-            markdown = args.report.read_text(encoding="utf-8")
+            if args.report.resolve() == args.output.resolve() or (
+                args.output.exists() and os.path.samefile(args.output, args.report)
+            ):
+                export_sections_parser.error("导出文件不能覆盖输入 Markdown 报告。")
+            markdown = args.report.read_text(encoding="utf-8-sig")
             if not markdown.strip():
                 export_sections_parser.error("报告内容为空，请填写 Markdown 报告后再导出章节。")
-            from report_workbench_agent.section_extract.core import extract_selected_sections
+            from report_workbench_agent.section_extract import export_selected_sections
 
-            exported_markdown, selected_sections = extract_selected_sections(markdown, args.section)
+            document, selected_sections = export_selected_sections(
+                markdown,
+                args.section,
+                include_toc=args.include_toc and args.format == "markdown",
+            )
+            if args.format == "offline-html":
+                from markdown_it import MarkdownIt
+                from report_workbench.app import export_html
+                from report_workbench_agent.offline_html import export_offline_html
+
+                title = args.report.stem
+                tokens = MarkdownIt("commonmark").parse(document)
+                for index, token in enumerate(tokens[:-1]):
+                    if token.type == "heading_open" and token.tag == "h1":
+                        inline = tokens[index + 1]
+                        if inline.type == "inline" and inline.content.strip():
+                            title = inline.content.strip()
+                        break
+                document = export_offline_html(
+                    export_html(
+                        document, title, include_toc=args.include_toc, toc_max_level=6
+                    )
+                )
             args.output.parent.mkdir(parents=True, exist_ok=True)
-            args.output.write_text(exported_markdown, encoding="utf-8")
-        except (OSError, UnicodeError, ValueError) as exc:
+            args.output.write_text(document, encoding="utf-8")
+        except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
             export_sections_parser.error(f"无法导出所选章节：{exc}")
 
         print("已导出所选章节：")
@@ -519,6 +565,7 @@ def main(argv: list[str] | None = None) -> None:
                 number, title = section.number, section.title
             print(f"- {number}. {title}")
         print(f"导出路径：{args.output}")
+        print("提示：内容节选不会自动识别或删除所选章节内部的敏感信息，请在分享前检查。")
         return
 
     if args.command == "export-action-items":

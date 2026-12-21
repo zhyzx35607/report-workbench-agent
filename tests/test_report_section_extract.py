@@ -2,6 +2,7 @@ import pytest
 
 from report_workbench_agent.section_extract import (
     ReportSection,
+    export_selected_sections,
     extract_selected_sections,
     list_report_sections,
 )
@@ -69,3 +70,73 @@ def test_empty_selection_and_heading_free_markdown():
     assert list_report_sections("# Title\n\nBody") == []
     assert extract_selected_sections("# Title\n\nBody", []) == ("", [])
     assert list_report_sections("Plain text") == []
+
+
+def test_export_selected_sections_rebuilds_deep_toc_and_keeps_title_only():
+    exported, selected = export_selected_sections(REPORT, ["1"])
+
+    assert [section.number for section in selected] == ["1", "1.1", "1.1.1"]
+    assert exported.startswith("**目录**\n\n- [Overview](#overview)")
+    assert "  - [Highlights](#highlights)" in exported
+    assert "    - [Detail](#detail)" in exported
+    assert "# Annual Report" in exported
+    assert "Preface text" not in exported
+    assert "## Results" not in exported
+    assert "```python\nprint(\"original fence\")\n```" in exported
+    assert "|" not in exported or "```" in exported
+
+
+def test_export_selected_sections_preserves_reference_assets_without_unselected_body():
+    markdown = (
+        "# Report\n\n"
+        "[diagram]: assets/diagram.svg \"Diagram\"\n\n"
+        "## Keep\n![diagram][diagram]\n\n"
+        "| Name | Value |\n| --- | --- |\n| one | 1 |\n\n"
+        "## Drop\nThis body must stay out.\n"
+    )
+
+    exported, _ = export_selected_sections(markdown, ["1"], include_toc=False)
+
+    assert "# Report" in exported
+    assert "## Keep\n![diagram][diagram]" in exported
+    assert "| Name | Value |\n| --- | --- |\n| one | 1 |" in exported
+    assert '[diagram]: assets/diagram.svg "Diagram"' in exported
+    assert "This body must stay out" not in exported
+
+
+def test_export_selected_sections_separates_appended_reference_definition():
+    markdown = (
+        "# Report\n\n"
+        "[diagram]: assets/diagram.svg\n\n"
+        "## Keep\n"
+        "![diagram][diagram]"
+    )
+
+    exported, _ = export_selected_sections(markdown, ["1"], include_toc=False)
+
+    assert "![diagram][diagram]\n[diagram]: assets/diagram.svg\n" in exported
+    assert "![diagram][diagram][diagram]:" not in exported
+
+
+def test_export_selected_sections_keeps_setext_title_but_drops_preface():
+    markdown = "Report title\n============\n\nPreface\n\n## Keep\nBody\n"
+
+    exported, _ = export_selected_sections(markdown, ["1"], include_toc=False)
+
+    assert exported.startswith("Report title\n============\n\n## Keep\n")
+    assert "Preface" not in exported
+
+
+def test_export_selected_sections_distinguishes_duplicate_heading_anchors():
+    markdown = (
+        "# Report\n\n"
+        "## First\n### Detail\nfirst\n\n"
+        "## Second\n### Detail\nsecond\n"
+    )
+
+    exported, _ = export_selected_sections(markdown, ["1", "2"])
+
+    assert "- [Detail](#detail)" in exported
+    assert "- [Detail](#detail-2)" in exported
+    assert exported.count('<a id="detail"></a>') == 1
+    assert exported.count('<a id="detail-2"></a>') == 1

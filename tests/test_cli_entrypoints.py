@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -368,9 +369,10 @@ def test_export_table_csv_cli_help_uses_chinese_argument_parser():
     assert "--output-dir DIR" in result.stdout
 
 
-def test_report_sections_cli_lists_section_numbers_and_titles(tmp_path):
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
+def test_report_sections_cli_lists_section_numbers_and_titles(tmp_path, encoding):
     source = tmp_path / "经营报告.md"
-    source.write_text(_REPORT_WITH_SECTIONS, encoding="utf-8")
+    source.write_text(_REPORT_WITH_SECTIONS, encoding=encoding)
 
     result = _run_report_workbench("report-sections", str(source))
 
@@ -388,6 +390,11 @@ def test_selected_sections_cli_help_is_chinese(command):
     assert f"用法：report-workbench {command}" in result.stdout
     assert "位置参数" in result.stdout
     assert "选项" in result.stdout
+    if command == "export-sections":
+        assert "--format {markdown,offline-html}" in result.stdout
+        assert "--no-toc" in result.stdout
+        assert "选择父章节时包含其子章节" in result.stdout
+        assert "不会自动识别或删除所选章节内部的敏感信息" in result.stdout
 
 
 def test_export_sections_cli_exports_selected_sections_and_reports_path(tmp_path):
@@ -410,10 +417,149 @@ def test_export_sections_cli_exports_selected_sections_and_reports_path(tmp_path
     assert "1. 概况" in result.stdout
     assert "1.1. 收入" in result.stdout
     assert f"导出路径：{output}" in result.stdout
+    assert "不会自动识别或删除所选章节内部的敏感信息" in result.stdout
     exported = output.read_text(encoding="utf-8")
-    assert "## 概况" in exported
-    assert "### 收入" in exported
-    assert "## 风险" not in exported
+    assert "# 经营报告" in exported
+    assert "**目录**" in exported
+    assert "[概况](#概况)" in exported
+    assert "[收入](#收入)" in exported
+    assert exported.count("经营情况稳定。") == 1
+    assert exported.count("收入有所增长。") == 1
+    assert "风险" not in exported
+
+
+@pytest.mark.parametrize("output_format", ["markdown", "offline-html"])
+@pytest.mark.parametrize("include_toc", [True, False])
+def test_export_sections_cli_preserves_order_content_and_optional_deep_toc(
+    tmp_path, output_format, include_toc
+):
+    source = tmp_path / "经营报告.md"
+    output = tmp_path / "导出" / ("精简.md" if output_format == "markdown" else "精简.html")
+    markdown = """# 经营报告
+
+导言不可随节选导出。
+
+## 概况
+
+概况正文仅保留一次。
+
+- 完成经营复盘
+
+| 区域 | 收入 |
+| --- | ---: |
+| 华南 | 20 |
+
+```markdown
+## 代码中的伪标题
+```
+
+### 收入
+
+收入正文仅保留一次。
+
+#### 地区
+
+地区正文。
+
+##### 城市
+
+城市正文。
+
+###### 明细
+
+明细正文。
+
+## 风险
+
+未选中的风险正文。
+
+## 结语
+
+结语正文仅保留一次。
+"""
+    source.write_text(markdown, encoding="utf-8-sig")
+    original = source.read_bytes()
+    options = [] if include_toc else ["--no-toc"]
+
+    result = _run_report_workbench(
+        "export-sections", str(source),
+        "--section", "3", "--section", "1.1", "--section", "1", "--section", "1",
+        "--format", output_format, "--output", str(output), *options,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert not result.stderr
+    assert source.read_bytes() == original
+    exported = output.read_text(encoding="utf-8")
+    assert "导言不可随节选导出" not in exported
+    assert "未选中的风险正文" not in exported
+    assert "风险" not in exported
+    assert "[代码中的伪标题]" not in exported
+    for text in ("概况正文仅保留一次。", "收入正文仅保留一次。", "结语正文仅保留一次。"):
+        assert exported.count(text) == 1
+    assert exported.index("概况正文仅保留一次。") < exported.index("收入正文仅保留一次。")
+    assert exported.index("收入正文仅保留一次。") < exported.index("结语正文仅保留一次。")
+    assert "1.1.1.1.1. 明细" in result.stdout
+    assert result.stdout.index("1. 概况") < result.stdout.index("3. 结语")
+    assert "2. 风险" not in result.stdout
+    titles = ["概况", "收入", "地区", "城市", "明细", "结语"]
+    if output_format == "markdown":
+        assert "# 经营报告" in exported
+        assert "- 完成经营复盘" in exported
+        assert "| 华南 | 20 |" in exported
+        assert "```markdown\n## 代码中的伪标题\n```" in exported
+        assert ("**目录**" in exported) is include_toc
+        if include_toc:
+            for title in titles:
+                assert f"[{title}](#{title})" in exported
+    else:
+        assert exported.lower().startswith("<!doctype html>")
+        assert "<title>经营报告</title>" in exported
+        assert '<h1 id="经营报告">经营报告</h1>' in exported
+        assert "<table>" in exported and "<td>华南</td>" in exported
+        assert "<li>完成经营复盘</li>" in exported
+        assert '<code class="language-markdown">## 代码中的伪标题' in exported
+        assert 'id="report-search-input"' in exported
+        assert 'id="report-search-script"' in exported
+        toc = re.search(r'<nav class="report-toc".*?</nav>', exported, flags=re.DOTALL)
+        assert (toc is not None) is include_toc
+        if include_toc:
+            targets = re.findall(r'href="#([^"]+)"', toc.group())
+            assert targets == titles
+            heading_ids = re.findall(r'<h[1-6] id="([^"]+)"', exported)
+            assert set(targets).issubset(heading_ids)
+
+
+@pytest.mark.parametrize(
+    ("option", "message"),
+    [
+        ("--section", "章节编号"),
+        ("--output", "输出路径"),
+        ("--format", "导出格式"),
+    ],
+)
+def test_export_sections_cli_missing_option_values_use_chinese(tmp_path, option, message):
+    result = _run_report_workbench(
+        "export-sections", "报告.md", "--section", "1", "--output", str(tmp_path / "精简.md"), option
+    )
+
+    assert result.returncode == 2
+    assert f"选项 {option} 需要提供{message}" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not result.stdout
+
+
+def test_export_sections_cli_rejects_unknown_format_in_chinese(tmp_path):
+    result = _run_report_workbench(
+        "export-sections", "报告.md", "--section", "1", "--output", str(tmp_path / "精简.pdf"),
+        "--format", "pdf",
+    )
+
+    assert result.returncode == 2
+    assert "导出格式无效，请选择 markdown 或 offline-html" in result.stderr
+    assert "invalid choice" not in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not result.stdout
 
 
 @pytest.mark.parametrize(
@@ -472,13 +618,15 @@ def test_selected_sections_cli_rejects_empty_report(tmp_path, command, extra_arg
     assert "Traceback" not in result.stderr
 
 
-def test_export_sections_cli_reports_invalid_section_without_writing(tmp_path):
+@pytest.mark.parametrize("output_format", ["markdown", "offline-html"])
+def test_export_sections_cli_reports_invalid_section_without_writing(tmp_path, output_format):
     source = tmp_path / "经营报告.md"
     output = tmp_path / "invalid.md"
     source.write_text(_REPORT_WITH_SECTIONS, encoding="utf-8")
 
     result = _run_report_workbench(
-        "export-sections", str(source), "--section", "9", "--output", str(output)
+        "export-sections", str(source), "--section", "9", "--output", str(output),
+        "--format", output_format,
     )
 
     assert result.returncode == 2
@@ -487,14 +635,16 @@ def test_export_sections_cli_reports_invalid_section_without_writing(tmp_path):
     assert not output.exists()
 
 
-def test_export_sections_cli_reports_output_write_failure(tmp_path):
+@pytest.mark.parametrize("output_format", ["markdown", "offline-html"])
+def test_export_sections_cli_reports_output_write_failure(tmp_path, output_format):
     source = tmp_path / "经营报告.md"
     output = tmp_path / "输出.md"
     source.write_text(_REPORT_WITH_SECTIONS, encoding="utf-8")
     output.mkdir()
 
     result = _run_report_workbench(
-        "export-sections", str(source), "--section", "1", "--output", str(output)
+        "export-sections", str(source), "--section", "1", "--output", str(output),
+        "--format", output_format,
     )
 
     assert result.returncode == 2
@@ -502,6 +652,34 @@ def test_export_sections_cli_reports_output_write_failure(tmp_path):
     assert "Traceback" not in result.stderr
     assert output.is_dir()
     assert not list(output.iterdir())
+
+
+@pytest.mark.parametrize("output_format", ["markdown", "offline-html"])
+@pytest.mark.parametrize("output_kind", ["same-path", "symlink", "hardlink"])
+def test_export_sections_cli_never_overwrites_source_or_its_links(
+    tmp_path, output_format, output_kind
+):
+    source = tmp_path / "报告.md"
+    original = _REPORT_WITH_SECTIONS.encode("utf-8")
+    source.write_bytes(original)
+    output = source if output_kind == "same-path" else tmp_path / "精简.md"
+    if output_kind == "symlink":
+        output.symlink_to(source)
+    elif output_kind == "hardlink":
+        output.hardlink_to(source)
+
+    result = _run_report_workbench(
+        "export-sections", str(source), "--section", "1", "--output", str(output),
+        "--format", output_format,
+    )
+
+    assert result.returncode == 2
+    assert "不能覆盖输入 Markdown 报告" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not result.stdout
+    assert source.read_bytes() == original
+    assert output.read_bytes() == original
+    assert output.samefile(source)
 
 
 @pytest.mark.parametrize(
