@@ -216,8 +216,11 @@ def _parser() -> tuple[
 
     export_parser = subparsers.add_parser(
         "export-report",
-        help="将 Markdown 报告导出为独立 HTML 页面",
-        description="将 Markdown 报告导出为可在本地浏览器打开的独立 HTML 页面。",
+        help="将 Markdown 报告导出为可本地阅读的 HTML 页面",
+        description=(
+            "将 Markdown 报告导出为 HTML 页面；offline-html 为可双击阅读的单文件，"
+            "不依赖外部字体、脚本或样式，远程图片不会打包。"
+        ),
     )
     export_parser.add_argument("report", type=Path, help="报告 Markdown 文件")
     export_parser.add_argument(
