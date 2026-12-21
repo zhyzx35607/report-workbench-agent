@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
 from report_workbench.app import create_app
+from report_workbench_agent.offline_html._search import SEARCH_SCRIPT
 
 
 CSV_CONTENT = (
@@ -499,13 +500,14 @@ def test_grouped_csv_summary_html_export_is_standalone_and_escapes_content(tmp_p
     assert "&lt;img src=x onerror=&quot;alert(1)&quot;&gt;" in document
     assert "直营&amp;代理" in document
     assert "<img" not in document
-    assert "<script" not in document
+    scripts = re.findall(r"<script\b[^>]*>.*?</script\s*>", document, re.IGNORECASE | re.DOTALL)
+    assert scripts == [f'<script id="report-search-script">{SEARCH_SCRIPT}</script>']
     assert re.search(r"<th>区域&lt;组&gt;</th>\s*<th>渠道</th>", document)
     assert re.search(r"<td>2</td>\s*<td>30</td>\s*<td>15</td>", document)
     assert re.search(r"<td>1</td>\s*<td>10</td>\s*<td>10</td>", document)
     assert re.search(r"<td>1</td>\s*<td>20</td>\s*<td>20</td>", document)
     assert "<style>" in document
-    assert not re.search(r"<(?:script|link|iframe|object|embed|img)\b", document, re.IGNORECASE)
+    assert not re.search(r"<(?:link|iframe|object|embed|img)\b", document, re.IGNORECASE)
     assert not re.search(r"(?:src|href)\s*=\s*[\"']?https?://", document, re.IGNORECASE)
 
 
