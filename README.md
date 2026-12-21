@@ -132,6 +132,27 @@ python -m report_workbench export-report "examples/offline_report/report.md" --f
 python scripts/smoke_report_offline_search.py
 ```
 
+### 从离线 HTML 分别下载表格 CSV
+
+离线报告中的每张表都可以单独下载为 CSV。先安装项目和 Playwright 冒烟验证依赖，再用正式 CLI 导出[表格 CSV 示例报告](examples/offline_table_csv/report.md)：
+
+```bash
+python -m pip install -e '.[slide-smoke]'
+python -m report_workbench export-report "examples/offline_table_csv/report.md" --format offline-html --output "./exports/offline-table-report.offline.html"
+```
+
+在浏览器中打开生成的 `exports/offline-table-report.offline.html`，每张表下方都有“下载此表 CSV”按钮；点击按钮只会下载对应的那张表。示例共有两张表：第 1 张“区域复核”表头为 `区域`、`复核说明`、`状态`，第 2 张“渠道跟进”表头为 `渠道`、`跟进记录`、`负责人`。下载后用 CSV 读取器解析，关键单元格应为：
+
+- 第 1 张表“华东”行的复核说明是 `客户备注含中文逗号，先核凭证，再核金额。`；“华南”行保留英文逗号，值为 `原文包含英文逗号, 用于区分字段中的逗号。`。
+- 第 1 张表“西南”行的复核说明是 `首行：库存数量\n次行：入库凭证`；第 2 张表“电商”行的跟进记录是 `平台服务费：待核验\n优惠券：需补凭证`。这里的 `\n` 表示 CSV 解析后单元格值中的换行符；Markdown 表格使用 `&#10;` 表示单元格内换行。
+- 第 2 张表“直营网点”行的跟进记录是 `记录显示 "已核对"，仍需抽查。`，其中双引号应保留；负责人字段使用脱敏标识“复核组A”和“复核组B”。
+
+可在仓库根目录运行离线下载冒烟验证。它通过正式 CLI 导出，再在断网 Chromium 中分别下载两张表，并在搜索高亮前后核对 CSV 内容。验证需要 Playwright 和本机已缓存的 Chromium；脚本不会下载浏览器：
+
+```bash
+python scripts/smoke_report_offline_table_csv.py
+```
+
 ### 从 Markdown 报告导出表格 CSV
 
 安装项目后，在仓库根目录运行这组命令。命令只在本机读取报告并写出 CSV，不启动工作台、不调用模型，也不会修改原报告。输出写入 `TMPDIR` 下的新目录，默认使用 `/tmp`。 [脱敏中文多章节示例](examples/report_tables/脱敏中文多章节示例.md)
