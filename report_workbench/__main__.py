@@ -135,7 +135,7 @@ def _parser() -> tuple[
     compare_parser = subparsers.add_parser(
         "compare-report",
         help="比较两份 Markdown 报告",
-        description="比较旧稿和新稿的章节与正文，展示逐行差异并可导出 Markdown 审阅稿。",
+        description="比较旧稿和新稿的章节与正文，展示新增、删除、修改内容及原文行号，并可导出 Markdown 审阅稿。",
     )
     compare_parser.add_argument(
         "old_report", type=Path, metavar="旧稿", help="旧报告 Markdown 文件"

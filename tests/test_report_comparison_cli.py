@@ -155,6 +155,7 @@ def test_compare_report_help_uses_chinese(capsys):
     assert "导出 Markdown 审阅稿" in help_text
     assert "输出.md" in help_text
     assert "OUTPUT" not in help_text
+    assert "原文行号" in help_text
 
 
 def test_compare_report_missing_paths_uses_chinese_error(capsys):

@@ -40,6 +40,36 @@ def test_changes_only_preserves_duplicate_section_occurrence():
     assert changed[0]["occurrence"] == 2
 
 
+def test_compare_sections_tracks_source_lines_for_changed_paragraphs():
+    before = "# 报告\n\n## 结论\n\n旧结论。\n"
+    after = "# 报告\n\n## 结论\n\n新结论。\n"
+
+    changed = compare_sections(before, after, changes_only=True, match_by_path=True)
+
+    assert len(changed) == 1
+    assert changed[0]["before_line_start"] == 3
+    assert changed[0]["before_line_end"] == 5
+    assert changed[0]["after_line_start"] == 3
+    assert changed[0]["after_line_end"] == 5
+    assert changed[0]["changes"] == [
+        {
+            "type": "text",
+            "status": "modified",
+            "before": "旧结论。",
+            "after": "新结论。",
+            "before_line_start": 5,
+            "before_line_end": 5,
+            "after_line_start": 5,
+            "after_line_end": 5,
+            "segments": [
+                {"kind": "removed", "text": "旧"},
+                {"kind": "added", "text": "新"},
+                {"kind": "same", "text": "结论。"},
+            ],
+        }
+    ]
+
+
 def test_path_matching_keeps_repeated_titles_under_different_parents_distinct():
     before = """# 报告
 ## 部门甲

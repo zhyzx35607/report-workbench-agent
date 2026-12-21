@@ -11,10 +11,17 @@ TABLE_SEPARATOR = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$
 
 def split_sections(markdown: str) -> list[dict]:
     sections = []
-    current = {"title": "正文", "level": 0, "markdown": ""}
+    current = {
+        "title": "正文",
+        "level": 0,
+        "markdown": "",
+        "start_line": 1,
+        "body_start_line": 1,
+    }
     fence = None
     saw_heading = False
-    for line in markdown.splitlines():
+    source_lines = markdown.splitlines()
+    for line_number, line in enumerate(source_lines, start=1):
         fence_match = re.match(r"^\s{0,3}(`{3,}|~{3,})", line)
         if fence_match:
             marker = fence_match.group(1)
@@ -27,16 +34,21 @@ def split_sections(markdown: str) -> list[dict]:
         match = HEADING.match(line) if fence is None else None
         if match:
             if current["markdown"].strip() or saw_heading:
+                current["end_line"] = line_number - 1
                 sections.append(current)
             current = {
                 "title": match.group(2).strip(),
                 "level": len(match.group(1)),
                 "markdown": "",
+                "start_line": line_number,
+                "heading_line": line_number,
+                "body_start_line": line_number + 1,
             }
             saw_heading = True
         else:
             current["markdown"] += line + "\n"
     if current["markdown"].strip() or saw_heading or not sections:
+        current["end_line"] = len(source_lines) if source_lines else 0
         sections.append(current)
     occurrences: dict[str, int] = {}
     ids: dict[str, int] = {}
@@ -87,14 +99,20 @@ def _table_cells(line: str) -> list[str]:
     return cells
 
 
-def _flush_text(blocks: list[dict], lines: list[str]) -> None:
-    text = '\n'.join(lines).strip()
+def _flush_text(blocks: list[dict], lines: list[tuple[int, str]]) -> None:
+    text = '\n'.join(line for _, line in lines).strip()
     if text:
-        blocks.append({'type': 'text', 'value': text})
+        nonempty_lines = [line_number for line_number, line in lines if line.strip()]
+        blocks.append({
+            'type': 'text',
+            'value': text,
+            'line_start': nonempty_lines[0],
+            'line_end': nonempty_lines[-1],
+        })
     lines.clear()
 
 
-def split_blocks(markdown: str) -> list[dict]:
+def split_blocks(markdown: str, line_offset: int = 0) -> list[dict]:
     lines = markdown.splitlines()
     blocks = []
     text_lines = []
@@ -102,6 +120,7 @@ def split_blocks(markdown: str) -> list[dict]:
     fence = None
     while index < len(lines):
         line = lines[index]
+        line_number = line_offset + index + 1
         fence_match = re.match(r"^\s{0,3}(`{3,}|~{3,})", line)
         if fence_match:
             marker = fence_match.group(1)
@@ -109,7 +128,7 @@ def split_blocks(markdown: str) -> list[dict]:
                 fence = marker
             elif marker[0] == fence[0] and len(marker) >= len(fence):
                 fence = None
-            text_lines.append(line)
+            text_lines.append((line_number, line))
             index += 1
             continue
         if fence is None and '|' in line and index + 1 < len(lines) and TABLE_SEPARATOR.match(lines[index + 1]):
@@ -123,6 +142,8 @@ def split_blocks(markdown: str) -> list[dict]:
             blocks.append({
                 'type': 'table', 'value': '\n'.join(table_lines),
                 'rows': [rows[0], *rows[2:]],
+                'line_start': line_number,
+                'line_end': line_offset + index,
             })
             continue
         if fence is None:
@@ -130,15 +151,22 @@ def split_blocks(markdown: str) -> list[dict]:
             if matches:
                 last = 0
                 for match in matches:
-                    text_lines.extend(line[last:match.start()].splitlines())
+                    text_lines.extend(
+                        (line_number, part)
+                        for part in line[last:match.start()].splitlines()
+                    )
                     _flush_text(blocks, text_lines)
-                    blocks.append({'type': 'image', 'value': match.group(0), 'alt': match.group(1), 'url': match.group(2)})
+                    blocks.append({
+                        'type': 'image', 'value': match.group(0),
+                        'alt': match.group(1), 'url': match.group(2),
+                        'line_start': line_number, 'line_end': line_number,
+                    })
                     last = match.end()
                 if last < len(line):
-                    text_lines.append(line[last:])
+                    text_lines.append((line_number, line[last:]))
                 index += 1
                 continue
-        text_lines.append(line)
+        text_lines.append((line_number, line))
         index += 1
     _flush_text(blocks, text_lines)
     return blocks
@@ -186,6 +214,10 @@ def _change(block_type: str, before: dict | None, after: dict | None) -> dict:
         'status': status,
         'before': before['value'] if before else '',
         'after': after['value'] if after else '',
+        'before_line_start': before.get('line_start') if before else None,
+        'before_line_end': before.get('line_end') if before else None,
+        'after_line_start': after.get('line_start') if after else None,
+        'after_line_end': after.get('line_end') if after else None,
     }
     if block_type == 'text':
         result['segments'] = _text_segments(result['before'], result['after'])
@@ -232,8 +264,14 @@ def compare_sections(
             section_id = f"{source_section['id']}-{suffix}"
             suffix += 1
         used_ids.add(section_id)
-        before_blocks = split_blocks(before_section['markdown']) if before_section else []
-        after_blocks = split_blocks(after_section['markdown']) if after_section else []
+        before_blocks = (
+            split_blocks(before_section['markdown'], before_section['body_start_line'] - 1)
+            if before_section else []
+        )
+        after_blocks = (
+            split_blocks(after_section['markdown'], after_section['body_start_line'] - 1)
+            if after_section else []
+        )
         matcher = difflib.SequenceMatcher(
             a=[block['type'] for block in before_blocks],
             b=[block['type'] for block in after_blocks],
@@ -268,6 +306,10 @@ def compare_sections(
             'path': source_section['path'], 'status': status,
             'before_markdown': before_section['markdown'] if before_section else '',
             'after_markdown': after_section['markdown'] if after_section else '',
+            'before_line_start': before_section['start_line'] if before_section else None,
+            'before_line_end': before_section['end_line'] if before_section else None,
+            'after_line_start': after_section['start_line'] if after_section else None,
+            'after_line_end': after_section['end_line'] if after_section else None,
             'changes': changed_blocks if changes_only else changes,
         }
         if not changes_only or status != 'unchanged':
