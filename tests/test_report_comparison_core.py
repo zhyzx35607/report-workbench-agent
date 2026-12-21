@@ -78,10 +78,40 @@ def test_modified_duplicate_titles_include_each_occurrence_diff(tmp_path: Path):
     review = compare_report_files(previous, current)
 
     assert "## 修改章节（1）" in review
-    assert "### `重复标题`（第 2 个同名章节）" in review
+    assert "### `重复标题`（第 2 个同级章节）" in review
     assert "-第二处旧正文。" in review
     assert "+第二处新正文。" in review
+    assert "#### 修改前正文" in review
+    assert "#### 修改后正文" in review
+    assert "第二处旧正文。\n```" in review
+    assert "第二处新正文。\n```" in review
+    assert "#### 逐行差异" in review
+    assert "章节位置：`重复标题`（第 2 个同级章节）" in review
     assert "## 未变化章节（1）" in review
+
+
+def test_review_paths_disambiguate_same_titles_under_different_headings(tmp_path: Path):
+    previous = tmp_path / "旧稿.md"
+    current = tmp_path / "新稿.md"
+    previous.write_text(
+        "# 报告\n## 部门甲\n甲部门正文。\n## 部门乙\n乙部门正文。\n"
+        "### 目标\n乙部门原目标。\n",
+        encoding="utf-8",
+    )
+    current.write_text(
+        "# 报告\n## 部门甲\n甲部门正文。\n### 目标\n甲部门新增目标。\n"
+        "## 部门乙\n乙部门正文。\n### 目标\n乙部门原目标。\n",
+        encoding="utf-8",
+    )
+
+    review = compare_report_files(previous, current)
+
+    assert "## 新增章节（1）" in review
+    assert "## 未变化章节（4）" in review
+    assert "章节位置：`报告` / `部门甲` / `目标`" in review
+    assert "章节位置：`报告` / `部门乙` / `目标`" in review
+    assert "甲部门新增目标。" in review
+    assert review.count("正文未变化。") == 4
 
 
 @pytest.mark.parametrize(

@@ -344,30 +344,30 @@ python -m report_workbench --host 127.0.0.1 --port 8767
 
 ### 用命令行比较两份已导出的报告
 
-作者和审核者可以用此命令核对两份已保存的 Markdown 或 TXT 报告，不必来回翻阅，也不会调用模型或改写原报告。比较结果按章节列出新增、删除、修改和未变化项；修改章节会附逐行差异。指定 `--output` 可将同一份结果显示在终端并导出为可继续编辑的 Markdown 审阅稿。
+作者和审核者可以用此命令核对两份已保存的 Markdown 或 TXT 报告，不必来回翻阅。比较只在本机读取输入并写入审阅稿，不调用模型、不需要模型密钥，也不会上传或改写原报告。结果按章节列出新增、删除、修改和未变化项；修改章节会保留修改前后正文并附逐行差异。章节位置使用完整标题路径，同一路径下的重复标题按出现顺序区分；这里展示的是文本差异，不代表对内容含义作出判断。指定 `--output` 可将同一份结果显示在终端并导出为可继续编辑的 Markdown 审阅稿。
 
 仓库提供两份合成示例：[旧稿](examples/report-revision-compare/旧稿.md)和[新稿](examples/report-revision-compare/新稿.md)。在仓库根目录运行完整比较及导出命令：
 
 ```bash
-python -m report_workbench compare-report \
+report-workbench compare-report \
   "examples/report-revision-compare/旧稿.md" \
   "examples/report-revision-compare/新稿.md" \
   --output "./exports/北区运营报告-审阅稿.md"
 ```
 
-输出目录不存在时会自动创建。审阅稿会标明旧稿和新稿，并归纳新增的“新增区域”、删除的“已结束活动”、修改的正文和同名章节，以及未变化章节。两份报告相同时会明确提示未发现变化，并列出未变化章节。比较只读取文件；生成的 Markdown 与终端结果一致。
+输出目录不存在时会自动创建。审阅稿会标明旧稿和新稿，并归纳新增的“新增区域”（1 个）、删除的“已结束活动”（1 个）、修改章节（3 个）和未变化章节（2 个）；修改项同时保留前后正文及逐行差异。两份报告相同时会明确提示未发现变化，并列出未变化章节。生成的 Markdown 与终端结果一致。
 
 也可以比较自己的报告文件：
 
 ```bash
-python -m report_workbench compare-report ./reports/初稿.md ./reports/修订稿.md \
+report-workbench compare-report ./reports/初稿.md ./reports/修订稿.md \
   --output ./审阅稿/修订对比.md
 ```
 
-运行真实 CLI 冒烟验证：脚本通过正式报告导入入口在临时目录创建报告，实际执行比较和离线 HTML 导出命令，并核对两份原稿未被修改：
+可用以下冒烟脚本在临时目录生成多章节中文样例，通过已安装的正式命令行入口实跑新增、删除、修改、重复标题、层级定位、相同文件比较，并核对终端输出与导出稿一致且输入未改变：
 
 ```bash
-python scripts/smoke_report_revision_compare.py
+python scripts/smoke_report_revision_comparison.py
 ```
 
 ### 保存并复用报告模板

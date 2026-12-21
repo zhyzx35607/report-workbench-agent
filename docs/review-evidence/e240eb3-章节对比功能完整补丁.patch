@@ -1,0 +1,641 @@
+diff --git a/.github/workflows/test.yml b/.github/workflows/test.yml
+index 7cce775..bef89d3 100644
+--- a/.github/workflows/test.yml
++++ b/.github/workflows/test.yml
+@@ -33,3 +33,7 @@ jobs:
+         env:
+           TMPDIR: ${{ runner.temp }}
+         run: python scripts/smoke_html_report_export.py
++      - name: Smoke-test section-by-section report revision comparison
++        env:
++          TMPDIR: ${{ runner.temp }}
++        run: python scripts/smoke_report_revision_comparison.py
+diff --git a/README.md b/README.md
+index faa46f7..522fb3c 100644
+--- a/README.md
++++ b/README.md
+@@ -344,30 +344,30 @@ python -m report_workbench --host 127.0.0.1 --port 8767
+ 
+ ### 用命令行比较两份已导出的报告
+ 
+-作者和审核者可以用此命令核对两份已保存的 Markdown 或 TXT 报告，不必来回翻阅，也不会调用模型或改写原报告。比较结果按章节列出新增、删除、修改和未变化项；修改章节会附逐行差异。指定 `--output` 可将同一份结果显示在终端并导出为可继续编辑的 Markdown 审阅稿。
++作者和审核者可以用此命令核对两份已保存的 Markdown 或 TXT 报告，不必来回翻阅。比较只在本机读取输入并写入审阅稿，不调用模型、不需要模型密钥，也不会上传或改写原报告。结果按章节列出新增、删除、修改和未变化项；修改章节会保留修改前后正文并附逐行差异。章节位置使用完整标题路径，同一路径下的重复标题按出现顺序区分；这里展示的是文本差异，不代表对内容含义作出判断。指定 `--output` 可将同一份结果显示在终端并导出为可继续编辑的 Markdown 审阅稿。
+ 
+ 仓库提供两份合成示例：[旧稿](examples/report-revision-compare/旧稿.md)和[新稿](examples/report-revision-compare/新稿.md)。在仓库根目录运行完整比较及导出命令：
+ 
+ ```bash
+-python -m report_workbench compare-report \
++report-workbench compare-report \
+   "examples/report-revision-compare/旧稿.md" \
+   "examples/report-revision-compare/新稿.md" \
+   --output "./exports/北区运营报告-审阅稿.md"
+ ```
+ 
+-输出目录不存在时会自动创建。审阅稿会标明旧稿和新稿，并归纳新增的“新增区域”、删除的“已结束活动”、修改的正文和同名章节，以及未变化章节。两份报告相同时会明确提示未发现变化，并列出未变化章节。比较只读取文件；生成的 Markdown 与终端结果一致。
++输出目录不存在时会自动创建。审阅稿会标明旧稿和新稿，并归纳新增的“新增区域”（1 个）、删除的“已结束活动”（1 个）、修改章节（3 个）和未变化章节（2 个）；修改项同时保留前后正文及逐行差异。两份报告相同时会明确提示未发现变化，并列出未变化章节。生成的 Markdown 与终端结果一致。
+ 
+ 也可以比较自己的报告文件：
+ 
+ ```bash
+-python -m report_workbench compare-report ./reports/初稿.md ./reports/修订稿.md \
++report-workbench compare-report ./reports/初稿.md ./reports/修订稿.md \
+   --output ./审阅稿/修订对比.md
+ ```
+ 
+-运行真实 CLI 冒烟验证：脚本通过正式报告导入入口在临时目录创建报告，实际执行比较和离线 HTML 导出命令，并核对两份原稿未被修改：
++可用以下冒烟脚本在临时目录生成多章节中文样例，通过已安装的正式命令行入口实跑新增、删除、修改、重复标题、层级定位、相同文件比较，并核对终端输出与导出稿一致且输入未改变：
+ 
+ ```bash
+-python scripts/smoke_report_revision_compare.py
++python scripts/smoke_report_revision_comparison.py
+ ```
+ 
+ ### 保存并复用报告模板
+diff --git a/report_workbench/__main__.py b/report_workbench/__main__.py
+index 2944aec..f7f5b07 100644
+--- a/report_workbench/__main__.py
++++ b/report_workbench/__main__.py
+@@ -11,10 +11,10 @@ from report_workbench_agent.cli_i18n import ChineseArgumentParser
+ 
+ class _ReportComparisonArgumentParser(ChineseArgumentParser):
+     def error(self, message: str) -> None:
+-        if "compare-csv" in self.prog and message.startswith("the following arguments are required:"):
+-            message = "请提供上期 CSV、本期 CSV、两侧的键列和数值列，以及 --output 输出路径。"
+-        elif "compare-csv" in self.prog and message.startswith("unrecognized arguments:"):
++        if message.startswith("unrecognized arguments:"):
+             message = f"无法识别的参数：{message.partition(':')[2].strip()}"
++        elif "compare-csv" in self.prog and message.startswith("the following arguments are required:"):
++            message = "请提供上期 CSV、本期 CSV、两侧的键列和数值列，以及 --output 输出路径。"
+         elif "compare-csv" in self.prog and message.startswith("argument ") and "expected one argument" in message:
+             option = message.split(":", 1)[0].removeprefix("argument ")
+             option_labels = {
+@@ -28,6 +28,11 @@ class _ReportComparisonArgumentParser(ChineseArgumentParser):
+             message = f"选项 {option} 需要提供{option_labels.get(option, '参数值')}。"
+         elif "compare-report" in self.prog and message.startswith("the following arguments are required:"):
+             message = "请提供旧报告和新报告的文件路径。"
++        elif "compare-report" in self.prog and message.startswith("argument ") and "expected one argument" in message:
++            option = message.split(":", 1)[0].removeprefix("argument ")
++            if option == "--output/-o":
++                option = "--output"
++            message = f"选项 {option} 需要提供输出路径。"
+         elif "export-report" in self.prog and message.startswith("the following arguments are required:"):
+             message = "请提供要导出的 Markdown 报告文件。"
+         elif self.prog.endswith("template create") and message.startswith(
+@@ -93,7 +98,7 @@ def _parser() -> tuple[
+     ChineseArgumentParser,
+     ChineseArgumentParser,
+ ]:
+-    parser = ChineseArgumentParser(
++    parser = _ReportComparisonArgumentParser(
+         prog="report-workbench",
+         description="启动本地报告工作台，并在浏览器中编辑、查看和导出报告。",
+         epilog=(
+@@ -355,11 +360,19 @@ def main(argv: list[str] | None = None) -> None:
+         for report_path, label in ((args.old_report, "旧报告"), (args.new_report, "新报告")):
+             if not report_path.is_file():
+                 compare_parser.error(f"{label}文件不存在或不是普通文件：{report_path}")
+-        if args.output is not None and args.output.resolve() in {
+-            args.old_report.resolve(),
+-            args.new_report.resolve(),
+-        }:
+-            compare_parser.error("Markdown 审阅稿不能覆盖旧报告或新报告。")
++        if args.output is not None:
++            try:
++                resolved_inputs = {args.old_report.resolve(), args.new_report.resolve()}
++                overwrites_input = args.output.resolve() in resolved_inputs
++                if not overwrites_input and args.output.exists():
++                    overwrites_input = any(
++                        os.path.samefile(args.output, report_path)
++                        for report_path in (args.old_report, args.new_report)
++                    )
++            except (OSError, RuntimeError) as exc:
++                compare_parser.error(f"无法检查输出路径：{exc}")
++            if overwrites_input:
++                compare_parser.error("Markdown 审阅稿不能覆盖旧报告或新报告。")
+ 
+         try:
+             from report_workbench_agent.report_comparison import compare_report_files
+diff --git a/report_workbench_agent/report_comparison/core.py b/report_workbench_agent/report_comparison/core.py
+index f71e658..eb010e3 100644
+--- a/report_workbench_agent/report_comparison/core.py
++++ b/report_workbench_agent/report_comparison/core.py
+@@ -41,13 +41,25 @@ def _code_block(value: str, language: str = "text") -> list[str]:
+     return [f"{fence}{language}", *value.splitlines(), fence]
+ 
+ 
+-def _section_title(section: dict, title_counts: dict[str, int]) -> str:
++def _section_title(section: dict) -> str:
+     title = str(section.get("title") or "未命名章节")
+-    occurrence = int(section.get("occurrence") or 1)
+-    suffix = f"（第 {occurrence} 个同名章节）" if title_counts.get(title, 0) > 1 else ""
++    path = section.get("path") or []
++    occurrence = int(path[-1].get("occurrence") or 1) if path else int(section.get("occurrence") or 1)
++    suffix = f"（第 {occurrence} 个同级章节）" if occurrence > 1 else ""
+     return f"### {_inline_code(title)}{suffix}"
+ 
+ 
++def _section_path(section: dict) -> str:
++    items = section.get("path") or [{"title": section.get("title") or "未命名章节", "occurrence": 1}]
++    labels = []
++    for item in items:
++        title = str(item.get("title") or "未命名章节")
++        occurrence = int(item.get("occurrence") or 1)
++        suffix = f"（第 {occurrence} 个同级章节）" if occurrence > 1 else ""
++        labels.append(f"{_inline_code(title)}{suffix}")
++    return " / ".join(labels)
++
++
+ def _render_review(previous: Path, current: Path, sections: list[dict]) -> str:
+     labels = (
+         ("新增章节", "added"),
+@@ -59,11 +71,6 @@ def _render_review(previous: Path, current: Path, sections: list[dict]) -> str:
+         status: sum(section.get("status") == status for section in sections)
+         for _, status in labels
+     }
+-    title_counts: dict[str, int] = {}
+-    for section in sections:
+-        title = str(section.get("title") or "未命名章节")
+-        title_counts[title] = title_counts.get(title, 0) + 1
+-
+     lines = [
+         "# 报告修订审阅稿",
+         "",
+@@ -83,7 +90,8 @@ def _render_review(previous: Path, current: Path, sections: list[dict]) -> str:
+             lines.append("- 无。")
+             continue
+         for section in group:
+-            lines.extend(["", _section_title(section, title_counts)])
++            lines.extend(["", _section_title(section)])
++            lines.append(f"章节位置：{_section_path(section)}")
+             if status == "added":
+                 body = str(section.get("after_markdown") or "")
+                 lines.extend(_code_block(body) if body.strip() else ["（空章节，无正文）"])
+@@ -102,7 +110,12 @@ def _render_review(previous: Path, current: Path, sections: list[dict]) -> str:
+                         lineterm="",
+                     )
+                 )
+-                lines.extend(_code_block(diff, "diff"))
++                lines.extend(["", "#### 修改前正文"])
++                lines.extend(_code_block(before) if before.strip() else ["（空章节，无正文）"])
++                lines.extend(["", "#### 修改后正文"])
++                lines.extend(_code_block(after) if after.strip() else ["（空章节，无正文）"])
++                lines.extend(["", "#### 逐行差异"])
++                lines.extend(_code_block(diff, "diff") if diff else ["（正文无可显示的逐行差异）"])
+             else:
+                 lines.append("正文未变化。")
+ 
+@@ -115,5 +128,5 @@ def compare_report_files(previous: Path, current: Path) -> str:
+     current = Path(current)
+     previous_text = _read_report(previous)
+     current_text = _read_report(current)
+-    sections = compare_sections(previous_text, current_text)
++    sections = compare_sections(previous_text, current_text, match_by_path=True)
+     return _render_review(previous, current, sections)
+diff --git a/report_workbench_agent/version_compare/core.py b/report_workbench_agent/version_compare/core.py
+index 7fae58c..947aacb 100644
+--- a/report_workbench_agent/version_compare/core.py
++++ b/report_workbench_agent/version_compare/core.py
+@@ -11,7 +11,7 @@ TABLE_SEPARATOR = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$
+ 
+ def split_sections(markdown: str) -> list[dict]:
+     sections = []
+-    current = {"title": "正文", "markdown": ""}
++    current = {"title": "正文", "level": 0, "markdown": ""}
+     fence = None
+     saw_heading = False
+     for line in markdown.splitlines():
+@@ -28,7 +28,11 @@ def split_sections(markdown: str) -> list[dict]:
+         if match:
+             if current["markdown"].strip() or saw_heading:
+                 sections.append(current)
+-            current = {"title": match.group(2).strip(), "markdown": ""}
++            current = {
++                "title": match.group(2).strip(),
++                "level": len(match.group(1)),
++                "markdown": "",
++            }
+             saw_heading = True
+         else:
+             current["markdown"] += line + "\n"
+@@ -36,9 +40,27 @@ def split_sections(markdown: str) -> list[dict]:
+         sections.append(current)
+     occurrences: dict[str, int] = {}
+     ids: dict[str, int] = {}
++    sibling_occurrences: dict[tuple[tuple[tuple[int, str, int], ...], int, str], int] = {}
++    heading_stack: list[tuple[int, str, int]] = []
+     for section in sections:
+         occurrences[section["title"]] = occurrences.get(section["title"], 0) + 1
+         section["key"] = (section["title"], occurrences[section["title"]])
++        level = section["level"]
++        if level == 0:
++            path = ((0, section["title"], 1),)
++        else:
++            while heading_stack and heading_stack[-1][0] >= level:
++                heading_stack.pop()
++            parent_path = tuple(heading_stack)
++            sibling_key = (parent_path, level, section["title"])
++            sibling_occurrences[sibling_key] = sibling_occurrences.get(sibling_key, 0) + 1
++            heading_stack.append((level, section["title"], sibling_occurrences[sibling_key]))
++            path = tuple(heading_stack)
++        section["path_key"] = path
++        section["path"] = [
++            {"level": path_level, "title": title, "occurrence": occurrence}
++            for path_level, title, occurrence in path
++        ]
+         base = re.sub(r"[^\w\u3400-\u9fff-]+", "-", section["title"].casefold()).strip("-") or "section"
+         ids[base] = ids.get(base, 0) + 1
+         section["id"] = base if ids[base] == 1 else f'{base}-{ids[base]}'
+@@ -179,13 +201,23 @@ def _change(block_type: str, before: dict | None, after: dict | None) -> dict:
+     return result
+ 
+ 
+-def compare_sections(left_markdown: str, right_markdown: str, changes_only: bool = False) -> list[dict]:
++def compare_sections(
++    left_markdown: str,
++    right_markdown: str,
++    changes_only: bool = False,
++    match_by_path: bool = False,
++) -> list[dict]:
+     left = split_sections(left_markdown)
+     right = split_sections(right_markdown)
+-    left_by_key = {section['key']: section for section in left}
+-    right_by_key = {section['key']: section for section in right}
+-    ordered_keys = [section['key'] for section in left]
+-    ordered_keys.extend(section['key'] for section in right if section['key'] not in left_by_key)
++    key_name = "path_key" if match_by_path else "key"
++    left_by_key = {section[key_name]: section for section in left}
++    right_by_key = {section[key_name]: section for section in right}
++    if match_by_path:
++        ordered_keys = [section[key_name] for section in right]
++        ordered_keys.extend(section[key_name] for section in left if section[key_name] not in right_by_key)
++    else:
++        ordered_keys = [section[key_name] for section in left]
++        ordered_keys.extend(section[key_name] for section in right if section[key_name] not in left_by_key)
+     result = []
+     used_ids = set()
+ 
+@@ -231,7 +263,9 @@ def compare_sections(left_markdown: str, right_markdown: str, changes_only: bool
+         changed_blocks = [change for change in changes if change['status'] != 'unchanged']
+         status = 'added' if before_section is None else 'removed' if after_section is None else 'modified' if changed_blocks else 'unchanged'
+         section = {
+-            'id': section_id, 'title': title, 'occurrence': section_key[1], 'status': status,
++            'id': section_id, 'title': title,
++            'occurrence': source_section['path'][-1]['occurrence'] if match_by_path else source_section['key'][1],
++            'path': source_section['path'], 'status': status,
+             'before_markdown': before_section['markdown'] if before_section else '',
+             'after_markdown': after_section['markdown'] if after_section else '',
+             'changes': changed_blocks if changes_only else changes,
+diff --git a/scripts/smoke_report_revision_comparison.py b/scripts/smoke_report_revision_comparison.py
+new file mode 100644
+index 0000000..466aeb9
+--- /dev/null
++++ b/scripts/smoke_report_revision_comparison.py
+@@ -0,0 +1,187 @@
++#!/usr/bin/env python3
++"""通过已安装的正式命令行入口验证本地报告修订对比。"""
++from __future__ import annotations
++
++import os
++from pathlib import Path
++import shlex
++import shutil
++import subprocess
++import sysconfig
++import tempfile
++
++
++OLD_REPORT = """# 北区运营报告
++## 摘要
++北区本周完成 120 单，收入为 48,000 元。
++## 服务质量
++本周 120 笔配送中有 12 笔延迟。
++## 重点事项
++每周核对一次配送异常。
++## 重点事项
++旧稿中的第二条同名章节，仍需每周核对。
++## 已结束活动
++春季优惠活动已结束，共兑换 240 次。
++"""
++NEW_REPORT = """# 北区运营报告
++## 摘要
++北区本周完成 150 单，收入为 60,000 元。
++## 服务质量
++本周 150 笔配送中有 9 笔延迟。
++## 重点事项
++每周核对一次配送异常。
++## 重点事项
++新稿中的第二条同名章节，改为每周核对两次。
++## 新增区域
++南区新增 25 个客户，仍需人工复核。
++"""
++HIERARCHY_OLD = """# 报告
++## 部门甲
++甲部门正文。
++## 部门乙
++乙部门正文。
++### 目标
++乙部门原目标。
++"""
++HIERARCHY_NEW = """# 报告
++## 部门甲
++甲部门正文。
++### 目标
++甲部门新增目标。
++## 部门乙
++乙部门正文。
++### 目标
++乙部门原目标。
++"""
++
++
++def _run_cli(
++    executable: str,
++    temporary_directory: Path,
++    arguments: list[str | Path],
++    expected_output: Path,
++) -> str:
++    command = [executable, "compare-report", *map(str, arguments)]
++    environment = os.environ.copy()
++    environment.pop("PYTHONPATH", None)
++    result = subprocess.run(
++        command,
++        cwd=temporary_directory,
++        env=environment,
++        capture_output=True,
++        text=True,
++        encoding="utf-8",
++        errors="replace",
++        check=False,
++    )
++    print(f"实际命令：{shlex.join(command)}")
++    print(f"退出码：{result.returncode}")
++    if result.stdout:
++        print("标准输出：")
++        print(result.stdout, end="" if result.stdout.endswith("\n") else "\n")
++    if result.stderr:
++        print("标准错误：")
++        print(result.stderr, end="" if result.stderr.endswith("\n") else "\n")
++    assert result.returncode == 0, f"正式命令失败：{result.stderr.strip()}"
++    assert expected_output.is_file(), f"未生成预期审阅稿：{expected_output.name}"
++    review = expected_output.read_text(encoding="utf-8")
++    assert result.stdout == review, "终端结果与导出的 Markdown 审阅稿不一致"
++    return review
++
++
++def main() -> int:
++    script_name = "report-workbench.exe" if os.name == "nt" else "report-workbench"
++    environment_executable = Path(sysconfig.get_path("scripts")) / script_name
++    executable = str(environment_executable) if environment_executable.is_file() else shutil.which("report-workbench")
++    assert executable, "未找到已安装的 report-workbench 命令，请先执行 python -m pip install -e ."
++    temporary_parent = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
++    temporary_parent.mkdir(parents=True, exist_ok=True)
++
++    with tempfile.TemporaryDirectory(prefix="report-revision-comparison-", dir=temporary_parent) as temporary:
++        temp_dir = Path(temporary)
++        old_path = temp_dir / "旧稿.md"
++        new_path = temp_dir / "新稿.md"
++        hierarchy_old_path = temp_dir / "层级旧稿.md"
++        hierarchy_new_path = temp_dir / "层级新稿.md"
++        review_path = temp_dir / "修订清单.md"
++        identical_review_path = temp_dir / "相同稿清单.md"
++        hierarchy_review_path = temp_dir / "层级清单.md"
++
++        old_path.write_text(OLD_REPORT, encoding="utf-8")
++        new_path.write_text(NEW_REPORT, encoding="utf-8")
++        hierarchy_old_path.write_text(HIERARCHY_OLD, encoding="utf-8")
++        hierarchy_new_path.write_text(HIERARCHY_NEW, encoding="utf-8")
++        input_paths = (old_path, new_path, hierarchy_old_path, hierarchy_new_path)
++        original_inputs = {path: path.read_bytes() for path in input_paths}
++
++        review = _run_cli(
++            executable,
++            temp_dir,
++            [old_path, new_path, "--output", review_path],
++            review_path,
++        )
++        for expected in (
++            "新增章节：1",
++            "删除章节：1",
++            "修改章节：3",
++            "未变化章节：2",
++            "## 新增章节（1）",
++            "## 删除章节（1）",
++            "## 修改章节（3）",
++            "## 未变化章节（2）",
++            "章节位置：`北区运营报告` / `新增区域`",
++            "南区新增 25 个客户，仍需人工复核。",
++            "章节位置：`北区运营报告` / `已结束活动`",
++            "春季优惠活动已结束，共兑换 240 次。",
++            "章节位置：`北区运营报告` / `服务质量`",
++            "本周 120 笔配送中有 12 笔延迟。",
++            "本周 150 笔配送中有 9 笔延迟。",
++            "章节位置：`北区运营报告` / `重点事项`（第 2 个同级章节）",
++            "旧稿中的第二条同名章节，仍需每周核对。",
++            "新稿中的第二条同名章节，改为每周核对两次。",
++            "章节位置：`北区运营报告` / `重点事项`\n正文未变化。",
++            "北区本周完成 120 单，收入为 48,000 元。",
++            "北区本周完成 150 单，收入为 60,000 元。",
++        ):
++            assert expected in review, f"修订清单缺少预期内容：{expected}"
++
++        identical_review = _run_cli(
++            executable,
++            temp_dir,
++            [old_path, old_path, "--output", identical_review_path],
++            identical_review_path,
++        )
++        assert "两份报告的章节及正文内容相同，未发现变化。" in identical_review
++        assert "未变化章节（6）" in identical_review
++        assert "新增章节：0" in identical_review
++        assert "删除章节：0" in identical_review
++        assert "修改章节：0" in identical_review
++
++        hierarchy_review = _run_cli(
++            executable,
++            temp_dir,
++            [
++                hierarchy_old_path,
++                hierarchy_new_path,
++                "--output",
++                hierarchy_review_path,
++            ],
++            hierarchy_review_path,
++        )
++        assert "新增章节：1" in hierarchy_review
++        assert "未变化章节：4" in hierarchy_review
++        assert "章节位置：`报告` / `部门甲` / `目标`" in hierarchy_review
++        assert "章节位置：`报告` / `部门乙` / `目标`" in hierarchy_review
++        assert "甲部门新增目标。" in hierarchy_review
++        assert "正文未变化。" in hierarchy_review
++
++        for path, original in original_inputs.items():
++            assert path.read_bytes() == original, f"输入报告被修改：{path.name}"
++
++        print("结果摘要：通过；新增、删除、修改、未变化、重复标题、层级定位、同文件比较及输入不变均已验证。")
++
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tests/test_report_comparison_cli.py b/tests/test_report_comparison_cli.py
+index 616cbb8..1b00765 100644
+--- a/tests/test_report_comparison_cli.py
++++ b/tests/test_report_comparison_cli.py
+@@ -1,5 +1,6 @@
+ from __future__ import annotations
+ 
++import os
+ import sys
+ from pathlib import Path
+ from types import ModuleType, SimpleNamespace
+@@ -69,6 +70,29 @@ def test_compare_report_cli_refuses_to_overwrite_an_input(tmp_path, monkeypatch,
+     assert old_report.read_text(encoding="utf-8") == "旧稿"
+ 
+ 
++def test_compare_report_cli_refuses_to_overwrite_input_hard_link(tmp_path, monkeypatch, capsys):
++    old_report = tmp_path / "旧报告.md"
++    new_report = tmp_path / "新报告.md"
++    output = tmp_path / "旧报告别名.md"
++    old_report.write_text("旧稿", encoding="utf-8")
++    new_report.write_text("新稿", encoding="utf-8")
++    try:
++        os.link(old_report, output)
++    except OSError as exc:
++        pytest.skip(f"当前文件系统不支持硬链接：{exc}")
++
++    comparison_module = ModuleType("report_workbench_agent.report_comparison")
++    comparison_module.compare_report_files = lambda *_: pytest.fail("不得开始比较")
++    monkeypatch.setitem(sys.modules, comparison_module.__name__, comparison_module)
++
++    with pytest.raises(SystemExit) as error:
++        main(["compare-report", str(old_report), str(new_report), "--output", str(output)])
++
++    assert error.value.code == 2
++    assert "不能覆盖旧报告或新报告" in capsys.readouterr().err
++    assert old_report.read_text(encoding="utf-8") == "旧稿"
++
++
+ def test_compare_report_cli_reports_missing_input_in_chinese(tmp_path, monkeypatch, capsys):
+     old_report = tmp_path / "不存在.md"
+     new_report = tmp_path / "新报告.md"
+@@ -121,6 +145,26 @@ def test_compare_report_missing_paths_uses_chinese_error(capsys):
+     assert "请提供旧报告和新报告的文件路径" in capsys.readouterr().err
+ 
+ 
++@pytest.mark.parametrize(
++    ("arguments", "message"),
++    [
++        (["--unexpected"], "无法识别的参数：--unexpected"),
++        (["--output"], "选项 --output 需要提供输出路径。"),
++    ],
++)
++def test_compare_report_argument_errors_are_chinese(tmp_path, arguments, message, capsys):
++    old_report = tmp_path / "旧稿.md"
++    new_report = tmp_path / "新稿.md"
++    old_report.write_text("旧稿", encoding="utf-8")
++    new_report.write_text("新稿", encoding="utf-8")
++
++    with pytest.raises(SystemExit) as error:
++        main(["compare-report", str(old_report), str(new_report), *arguments])
++
++    assert error.value.code == 2
++    assert message in capsys.readouterr().err
++
++
+ def test_compare_csv_cli_generates_report_with_different_column_names(tmp_path, capsys):
+     previous_csv = tmp_path / "上期.csv"
+     current_csv = tmp_path / "本期.csv"
+diff --git a/tests/test_report_comparison_core.py b/tests/test_report_comparison_core.py
+index b5a16fb..19d1041 100644
+--- a/tests/test_report_comparison_core.py
++++ b/tests/test_report_comparison_core.py
+@@ -78,12 +78,42 @@ def test_modified_duplicate_titles_include_each_occurrence_diff(tmp_path: Path):
+     review = compare_report_files(previous, current)
+ 
+     assert "## 修改章节（1）" in review
+-    assert "### `重复标题`（第 2 个同名章节）" in review
++    assert "### `重复标题`（第 2 个同级章节）" in review
+     assert "-第二处旧正文。" in review
+     assert "+第二处新正文。" in review
++    assert "#### 修改前正文" in review
++    assert "#### 修改后正文" in review
++    assert "第二处旧正文。\n```" in review
++    assert "第二处新正文。\n```" in review
++    assert "#### 逐行差异" in review
++    assert "章节位置：`重复标题`（第 2 个同级章节）" in review
+     assert "## 未变化章节（1）" in review
+ 
+ 
++def test_review_paths_disambiguate_same_titles_under_different_headings(tmp_path: Path):
++    previous = tmp_path / "旧稿.md"
++    current = tmp_path / "新稿.md"
++    previous.write_text(
++        "# 报告\n## 部门甲\n甲部门正文。\n## 部门乙\n乙部门正文。\n"
++        "### 目标\n乙部门原目标。\n",
++        encoding="utf-8",
++    )
++    current.write_text(
++        "# 报告\n## 部门甲\n甲部门正文。\n### 目标\n甲部门新增目标。\n"
++        "## 部门乙\n乙部门正文。\n### 目标\n乙部门原目标。\n",
++        encoding="utf-8",
++    )
++
++    review = compare_report_files(previous, current)
++
++    assert "## 新增章节（1）" in review
++    assert "## 未变化章节（4）" in review
++    assert "章节位置：`报告` / `部门甲` / `目标`" in review
++    assert "章节位置：`报告` / `部门乙` / `目标`" in review
++    assert "甲部门新增目标。" in review
++    assert review.count("正文未变化。") == 4
++
++
+ @pytest.mark.parametrize(
+     ("filename", "content", "message"),
+     [
+diff --git a/tests/test_version_compare_core.py b/tests/test_version_compare_core.py
+index 048e7c1..d7d926b 100644
+--- a/tests/test_version_compare_core.py
++++ b/tests/test_version_compare_core.py
+@@ -40,6 +40,40 @@ def test_changes_only_preserves_duplicate_section_occurrence():
+     assert changed[0]["occurrence"] == 2
+ 
+ 
++def test_path_matching_keeps_repeated_titles_under_different_parents_distinct():
++    before = """# 报告
++## 部门甲
++甲部门正文。
++## 部门乙
++乙部门正文。
++### 目标
++乙部门原目标。
++"""
++    after = """# 报告
++## 部门甲
++甲部门正文。
++### 目标
++甲部门新增目标。
++## 部门乙
++乙部门正文。
++### 目标
++乙部门原目标。
++"""
++
++    sections = compare_sections(before, after, match_by_path=True)
++
++    targets = [section for section in sections if section["title"] == "目标"]
++    assert [(section["status"], section["after_markdown"].strip()) for section in targets] == [
++        ("added", "甲部门新增目标。"),
++        ("unchanged", "乙部门原目标。"),
++    ]
++    assert targets[0]["path"] == [
++        {"level": 1, "title": "报告", "occurrence": 1},
++        {"level": 2, "title": "部门甲", "occurrence": 1},
++        {"level": 3, "title": "目标", "occurrence": 1},
++    ]
++
++
+ def test_fenced_examples_and_adjacent_tables_keep_their_section_boundaries():
+     before = (
+         "# 报告\n\n## 结论\n稳定\n````md\n## 示例\n![示例](/fake.png)\n```\n````\n\n"

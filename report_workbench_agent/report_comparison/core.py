@@ -41,11 +41,23 @@ def _code_block(value: str, language: str = "text") -> list[str]:
     return [f"{fence}{language}", *value.splitlines(), fence]
 
 
-def _section_title(section: dict, title_counts: dict[str, int]) -> str:
+def _section_title(section: dict) -> str:
     title = str(section.get("title") or "未命名章节")
-    occurrence = int(section.get("occurrence") or 1)
-    suffix = f"（第 {occurrence} 个同名章节）" if title_counts.get(title, 0) > 1 else ""
+    path = section.get("path") or []
+    occurrence = int(path[-1].get("occurrence") or 1) if path else int(section.get("occurrence") or 1)
+    suffix = f"（第 {occurrence} 个同级章节）" if occurrence > 1 else ""
     return f"### {_inline_code(title)}{suffix}"
+
+
+def _section_path(section: dict) -> str:
+    items = section.get("path") or [{"title": section.get("title") or "未命名章节", "occurrence": 1}]
+    labels = []
+    for item in items:
+        title = str(item.get("title") or "未命名章节")
+        occurrence = int(item.get("occurrence") or 1)
+        suffix = f"（第 {occurrence} 个同级章节）" if occurrence > 1 else ""
+        labels.append(f"{_inline_code(title)}{suffix}")
+    return " / ".join(labels)
 
 
 def _render_review(previous: Path, current: Path, sections: list[dict]) -> str:
@@ -59,11 +71,6 @@ def _render_review(previous: Path, current: Path, sections: list[dict]) -> str:
         status: sum(section.get("status") == status for section in sections)
         for _, status in labels
     }
-    title_counts: dict[str, int] = {}
-    for section in sections:
-        title = str(section.get("title") or "未命名章节")
-        title_counts[title] = title_counts.get(title, 0) + 1
-
     lines = [
         "# 报告修订审阅稿",
         "",
@@ -83,7 +90,8 @@ def _render_review(previous: Path, current: Path, sections: list[dict]) -> str:
             lines.append("- 无。")
             continue
         for section in group:
-            lines.extend(["", _section_title(section, title_counts)])
+            lines.extend(["", _section_title(section)])
+            lines.append(f"章节位置：{_section_path(section)}")
             if status == "added":
                 body = str(section.get("after_markdown") or "")
                 lines.extend(_code_block(body) if body.strip() else ["（空章节，无正文）"])
@@ -102,7 +110,12 @@ def _render_review(previous: Path, current: Path, sections: list[dict]) -> str:
                         lineterm="",
                     )
                 )
-                lines.extend(_code_block(diff, "diff"))
+                lines.extend(["", "#### 修改前正文"])
+                lines.extend(_code_block(before) if before.strip() else ["（空章节，无正文）"])
+                lines.extend(["", "#### 修改后正文"])
+                lines.extend(_code_block(after) if after.strip() else ["（空章节，无正文）"])
+                lines.extend(["", "#### 逐行差异"])
+                lines.extend(_code_block(diff, "diff") if diff else ["（正文无可显示的逐行差异）"])
             else:
                 lines.append("正文未变化。")
 
@@ -115,5 +128,5 @@ def compare_report_files(previous: Path, current: Path) -> str:
     current = Path(current)
     previous_text = _read_report(previous)
     current_text = _read_report(current)
-    sections = compare_sections(previous_text, current_text)
+    sections = compare_sections(previous_text, current_text, match_by_path=True)
     return _render_review(previous, current, sections)

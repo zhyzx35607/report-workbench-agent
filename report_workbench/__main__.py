@@ -11,10 +11,10 @@ from report_workbench_agent.cli_i18n import ChineseArgumentParser
 
 class _ReportComparisonArgumentParser(ChineseArgumentParser):
     def error(self, message: str) -> None:
-        if "compare-csv" in self.prog and message.startswith("the following arguments are required:"):
-            message = "请提供上期 CSV、本期 CSV、两侧的键列和数值列，以及 --output 输出路径。"
-        elif "compare-csv" in self.prog and message.startswith("unrecognized arguments:"):
+        if message.startswith("unrecognized arguments:"):
             message = f"无法识别的参数：{message.partition(':')[2].strip()}"
+        elif "compare-csv" in self.prog and message.startswith("the following arguments are required:"):
+            message = "请提供上期 CSV、本期 CSV、两侧的键列和数值列，以及 --output 输出路径。"
         elif "compare-csv" in self.prog and message.startswith("argument ") and "expected one argument" in message:
             option = message.split(":", 1)[0].removeprefix("argument ")
             option_labels = {
@@ -28,6 +28,11 @@ class _ReportComparisonArgumentParser(ChineseArgumentParser):
             message = f"选项 {option} 需要提供{option_labels.get(option, '参数值')}。"
         elif "compare-report" in self.prog and message.startswith("the following arguments are required:"):
             message = "请提供旧报告和新报告的文件路径。"
+        elif "compare-report" in self.prog and message.startswith("argument ") and "expected one argument" in message:
+            option = message.split(":", 1)[0].removeprefix("argument ")
+            if option == "--output/-o":
+                option = "--output"
+            message = f"选项 {option} 需要提供输出路径。"
         elif "export-report" in self.prog and message.startswith("the following arguments are required:"):
             message = "请提供要导出的 Markdown 报告文件。"
         elif self.prog.endswith("template create") and message.startswith(
@@ -93,7 +98,7 @@ def _parser() -> tuple[
     ChineseArgumentParser,
     ChineseArgumentParser,
 ]:
-    parser = ChineseArgumentParser(
+    parser = _ReportComparisonArgumentParser(
         prog="report-workbench",
         description="启动本地报告工作台，并在浏览器中编辑、查看和导出报告。",
         epilog=(
@@ -117,7 +122,11 @@ def _parser() -> tuple[
         "new_report", type=Path, metavar="新稿", help="新报告 Markdown 文件"
     )
     compare_parser.add_argument(
-        "--output", "-o", type=Path, help="导出 Markdown 审阅稿；默认只显示在终端"
+        "--output",
+        "-o",
+        type=Path,
+        metavar="输出.md",
+        help="导出 Markdown 审阅稿；默认只显示在终端",
     )
 
     compare_csv_parser = subparsers.add_parser(
@@ -355,11 +364,19 @@ def main(argv: list[str] | None = None) -> None:
         for report_path, label in ((args.old_report, "旧报告"), (args.new_report, "新报告")):
             if not report_path.is_file():
                 compare_parser.error(f"{label}文件不存在或不是普通文件：{report_path}")
-        if args.output is not None and args.output.resolve() in {
-            args.old_report.resolve(),
-            args.new_report.resolve(),
-        }:
-            compare_parser.error("Markdown 审阅稿不能覆盖旧报告或新报告。")
+        if args.output is not None:
+            try:
+                resolved_inputs = {args.old_report.resolve(), args.new_report.resolve()}
+                overwrites_input = args.output.resolve() in resolved_inputs
+                if not overwrites_input and args.output.exists():
+                    overwrites_input = any(
+                        os.path.samefile(args.output, report_path)
+                        for report_path in (args.old_report, args.new_report)
+                    )
+            except (OSError, RuntimeError) as exc:
+                compare_parser.error(f"无法检查输出路径：{exc}")
+            if overwrites_input:
+                compare_parser.error("Markdown 审阅稿不能覆盖旧报告或新报告。")
 
         try:
             from report_workbench_agent.report_comparison import compare_report_files
