@@ -1,4 +1,4 @@
-"""Extract Markdown report tables and export selected tables as an XLSX workbook."""
+"""Extract Markdown report tables and export them as CSV or XLSX files."""
 
 from __future__ import annotations
 
@@ -23,6 +23,10 @@ _MARKED_CELL = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _NUMBER = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\Z")
+_CSV_NUMBER = re.compile(
+    r"[+-]?(?:(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]*)?|\.[0-9]+)"
+    r"(?:[eE][+-]?[0-9]+)?%?\Z"
+)
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}\Z")
 _CAPTION = re.compile(
     r"\s*(?:\*\*)?(?:表格?|Table)\s*(?:[0-9０-９一二三四五六七八九十]+)?"
@@ -145,17 +149,28 @@ def list_tables(markdown: str) -> list[dict]:
     ]
 
 
+def _csv_value(value: str) -> str:
+    """Keep numeric spelling and prefix spreadsheet formula text with a quote."""
+    content = value.lstrip()
+    leading_whitespace = value[:len(value) - len(content)]
+    if any(character in leading_whitespace for character in "\t\r\n"):
+        return "'" + value
+    if content.startswith(("=", "+", "-", "@")) and not _CSV_NUMBER.fullmatch(content.rstrip()):
+        return "'" + value
+    return value
+
+
 def _write_table_csv(table: dict, output_path: Path) -> Path:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("w", encoding="utf-8-sig", newline="") as output_file:
         writer = csv.writer(output_file)
-        writer.writerow(table["headers"])
-        writer.writerows(table["rows"])
+        writer.writerow([_csv_value(value) for value in table["headers"]])
+        writer.writerows([_csv_value(value) for value in row] for row in table["rows"])
     return output_path
 
 
 def export_table_csv(markdown: str, table_number: int, output_path: str | Path) -> Path:
-    """Export one 1-based Markdown table to a spreadsheet-friendly CSV file."""
+    """Export one 1-based table to UTF-8 BOM CSV with formula text escaped."""
     tables = _extract(markdown)
     if not tables:
         raise ValueError("报告中没有 Markdown 表格。")

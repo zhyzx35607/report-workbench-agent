@@ -1,3 +1,4 @@
+import csv
 from datetime import date, datetime
 from io import BytesIO
 
@@ -102,8 +103,6 @@ def test_csv_exports_preserve_markdown_table_values_and_write_utf8_bom(tmp_path)
     assert exported == single_path
     assert single_path.read_bytes().startswith(b"\xef\xbb\xbf")
 
-    import csv
-
     with single_path.open(encoding="utf-8-sig", newline="") as csv_file:
         assert list(csv.reader(csv_file)) == [
             ["地区", "说明", "空值", "路径"],
@@ -113,6 +112,38 @@ def test_csv_exports_preserve_markdown_table_values_and_write_utf8_bom(tmp_path)
     paths = export_all_tables_csv(markdown + "\n\n## 后续\n\n| 项目 | 数值 |\n| --- | --- |\n| 新客 | 3 |\n", tmp_path / "全部")
     assert [path.name for path in paths] == ["表格-01.csv", "表格-02.csv"]
     assert all(path.read_bytes().startswith(b"\xef\xbb\xbf") for path in paths)
+
+
+def test_csv_exports_escape_formulas_and_keep_signed_numbers(tmp_path):
+    markdown = """| =1+2 | 金额 | 备注 | 备注 |
+| --- | --- | --- | --- |
+| =1+2 | +1+2 | -1+2 | @SUM(1,2) |
+| &#32;&#9;=1+2 | &#13;华东 | &#10;华南 | &#32;@SUM(1,2) |
+| -001.20 | +002.50 | 1e3 | +1.20e-3 |
+| -1,234.50 | -12.50% | +12.50 | -2.5% |
+"""
+    numeric_rows = [
+        ["-001.20", "+002.50", "1e3", "+1.20e-3"],
+        ["-1,234.50", "-12.50%", "+12.50", "-2.5%"],
+    ]
+    table = list_tables(markdown)[0]
+    assert table["headers"] == ["=1+2", "金额", "备注", "备注"]
+    assert table["rows"] == [
+        ["=1+2", "+1+2", "-1+2", "@SUM(1,2)"],
+        [" \t=1+2", "\r华东", "\n华南", " @SUM(1,2)"],
+        *numeric_rows,
+    ]
+
+    single = export_table_csv(markdown, 1, tmp_path / "单表.csv")
+    all_tables = export_all_tables_csv(markdown, tmp_path / "全部")
+    for path in [single, *all_tables]:
+        with path.open(encoding="utf-8-sig", newline="") as csv_file:
+            assert list(csv.reader(csv_file)) == [
+                ["'=1+2", "金额", "备注", "备注"],
+                ["'=1+2", "'+1+2", "'-1+2", "'@SUM(1,2)"],
+                ["' \t=1+2", "'\r华东", "'\n华南", "' @SUM(1,2)"],
+                *numeric_rows,
+            ]
 
 
 def test_csv_export_rejects_missing_tables_and_table_numbers(tmp_path):
