@@ -12,7 +12,7 @@
 - **可核对、可编辑**：报告支持 Markdown 编辑、版本保存与比较，也可按章节查看正文实际引用的资料来源。
 - **多格式交付**：支持 Markdown、HTML、单文件离线 HTML、PDF、PowerPoint 和 Word；表格可另存为 Excel。
 - **离线分享**：可从已有 Markdown 报告通过命令行导出单文件 HTML，用浏览器打开、搜索正文、阅读和打印。
-- **按需导出章节**：可先查看 Markdown 报告的章节编号，再只导出需要的章节，便于制作精简版报告。
+- **按需导出章节**可按编号选取 Markdown 报告的章节，生成精简 Markdown 或单文件离线 HTML。 [操作示例](#按章节导出-markdown-报告)
 
 ## 产品流程
 
@@ -65,6 +65,38 @@ python -m report_workbench
 ```
 
 启动后同样访问 <http://127.0.0.1:8767>；结束服务按 `Ctrl+C`。
+
+### 按章节导出 Markdown 报告
+
+在已激活的 Python 3.11 或更高版本的环境中，从仓库根目录安装项目并列出示例报告的章节。 [试点复盘报告示例](examples/selected_chapters/report.md)
+
+```bash
+python -m pip install -e .
+python -m report_workbench report-sections "examples/selected_chapters/report.md"
+```
+
+选择编号 `1` 的“试点概况”和编号 `4` 的第二个“复盘记录”，分别导出为 Markdown 和离线 HTML。也可把示例路径换成自己的 Markdown 报告。
+
+```bash
+python -m report_workbench export-sections "examples/selected_chapters/report.md" --section 1 --section 4 --format markdown --output "artifacts/selected-chapters/节选.md"
+python -m report_workbench export-sections "examples/selected_chapters/report.md" --section 1 --section 4 --format offline-html --output "artifacts/selected-chapters/节选.offline.html"
+```
+
+章节编号以当前报告的标题层级和顺序为准，例如 `1.1` 表示第一章下的第一个小节。重复指定 `--section` 可选多章，选择父章节会包含其所有子章节。导出内容按源报告顺序排列，重叠部分只写入一次。两种格式默认根据节选内容生成目录，可加 `--no-toc` 省略。命令在本机只读源稿，并自动创建所需的输出目录。
+
+可用支持 Markdown 的编辑器预览 `节选.md`，也可双击 `节选.offline.html` 在浏览器中阅读。断网时仍可使用 HTML 文件的目录和正文搜索。
+
+**敏感内容**会随所选章节的正文一并导出，节选不会自动脱敏。分享前请手动脱敏并核对生成的文件。
+
+使用上面的基础安装即可从仓库根目录运行命令行冒烟验证。
+
+```bash
+python scripts/smoke_report_selected_chapters.py
+```
+
+脚本通过 `report-workbench` 验证章节列表、导出顺序、重叠去重和两种格式，并逐字节核对源稿。脚本在系统临时目录下创建 `report-selected-chapters-*` 子目录，保存 `selected-report.md`、`selected-report.offline.html` 和 `smoke-output.log`，并打印实际路径。可用 `--output-dir DIR` 指定父目录。
+
+在断网的 Chromium 中核对目录跳转和正文搜索，可运行选装的浏览器验证。 [浏览器依赖准备](#浏览器依赖准备)
 
 ### 三分钟体验
 
@@ -125,29 +157,6 @@ python scripts/smoke_report_table_csv_export.py
 ```
 
 另可运行 `python scripts/smoke_report_table_csv.py` 验证错误提示和离线 HTML 导出。
-
-### 按章节导出 Markdown 报告
-
-对于已有的 Markdown 报告，可先按文档顺序查看章节编号，再按编号导出精简报告。以下命令在仓库根目录、项目依赖已安装时运行；将 `报告.md` 换成自己的 Markdown 文件路径：
-
-```bash
-python -m report_workbench report-sections 报告.md
-python -m report_workbench export-sections 报告.md --section 1 --section 2.1 --output 精简报告.md
-```
-
-章节编号按标题层级组成，例如 `2.1` 表示第二章下的第一个子章节。导出某个章节时会自动包含它的所有子章节；多个选择按源报告中的原有顺序写入，而不是按命令行参数的先后顺序重排。导出的章节标题和正文原样保留，代码围栏中的标题样式文本不会被误认为章节。命令只读取源报告并写入新文件，不会修改源稿。
-
-可在支持 Markdown 的编辑器中打开 `精简报告.md` 查看；例如在 Visual Studio Code 中打开文件后，使用“打开预览”（`Ctrl+Shift+V`，macOS 为 `Cmd+Shift+V`）查看排版效果。也可以在 GitHub 等支持 Markdown 预览的平台打开文件。
-
-可用合成报告和预装 Chromium 验证真实 CLI 导出后以本地文件离线打开，并核对重名章节的目录跳转、打印时隐藏目录导航，以及样例中的脚本字符串只作为文本展示、不执行。在仓库根目录、已激活的 Python 环境中运行：
-
-```bash
-python -m pip install -e '.[test,slide-smoke]'
-export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
-python scripts/smoke_report_html_export.py
-```
-
-`PLAYWRIGHT_BROWSERS_PATH` 应指向已有的 Playwright Chromium 缓存；未设置时沿用上述默认缓存目录。脚本不会下载浏览器或调用模型，结果保留在 `TMPDIR`（默认系统临时目录）下的 `report-html-export-*` 目录，并输出实际路径：`中文离线报告.offline.html` 可打开或分享，`report-reading.png` 和 `report-print.png` 分别用于核对阅读与打印样式。
 
 ### 从报告提取待办并导出清单
 
@@ -726,11 +735,27 @@ python -m playwright install chromium
 
 首次安装需要网络；已有匹配的 Playwright Chromium 时，可跳过第二条命令。冒烟脚本本身不会下载浏览器；支持浏览器路径参数的脚本也可使用已有的 Chromium 可执行文件。
 
+从仓库根目录运行以下命令，可在断网的 Chromium 中验证节选 HTML 的目录跳转与正文搜索。
+
+```bash
+python scripts/smoke_selected_chapters_browser.py
+```
+
 离线 HTML 专项验收会通过正式 CLI 导出示例报告，再以断网模式通过 `file://` 打开并点击目录；可在已安装上述 Playwright 依赖、且 Chromium 已存在于 Playwright 缓存的环境中运行。脚本会复用 `PLAYWRIGHT_BROWSERS_PATH` 指定的缓存目录（未设置时使用 `~/.cache/ms-playwright`），不会下载浏览器，并在 `examples/offline_report/` 保留导出页面、目录跳转截图和完整执行日志：
 
 ```bash
 python scripts/smoke_report_offline_html.py
 ```
+
+还可用合成报告验证整份 Markdown 的 HTML 导出，包括断网阅读、重名章节的目录跳转、打印布局和脚本样例按文本显示。在仓库根目录、已激活的 Python 环境中运行以下命令。
+
+```bash
+python -m pip install -e '.[test,slide-smoke]'
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+python scripts/smoke_report_html_export.py
+```
+
+`PLAYWRIGHT_BROWSERS_PATH` 指向已有的 Playwright Chromium 缓存。脚本使用本地浏览器和合成资料，把结果保留在 `TMPDIR`（默认为系统临时目录）下的 `report-html-export-*` 目录，并打印实际路径。`中文离线报告.offline.html` 可打开阅读，`report-reading.png` 和 `report-print.png` 分别用于核对阅读与打印样式。
 
 ### 版本历史与导出验证
 

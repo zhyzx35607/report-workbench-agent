@@ -49,3 +49,7 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: python scripts/smoke_report_action_items_export.py
+      - name: 验证所选报告章节导出
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python scripts/smoke_report_selected_chapters.py

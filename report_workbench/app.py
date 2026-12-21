@@ -658,7 +658,7 @@ def export_html(
     markdown: str, title: str, evidence: list[dict] | None = None,
     chart_blocks: list[dict] | None = None, appendix_markdown: str = "",
     brand_kit: dict | None = None, include_toc: bool = False,
-    sources: list[dict] | None = None,
+    sources: list[dict] | None = None, toc_max_level: int = 3,
 ) -> str:
     markdown, source_ids = unpack_report_table_ids(markdown)
     markdown, footnotes = prepare_source_footnotes(markdown, sources or [])
@@ -673,7 +673,7 @@ def export_html(
     for block in chart_blocks or []:
         table_charts.get(block.get("source_table_id"), trailing).append(block)
     rendered = render_markdown(
-        markdown, include_toc=include_toc,
+        markdown, include_toc=include_toc, max_level=toc_max_level,
         after_tables=[chart_blocks_html(table_charts.get(source_id)) for source_id in source_ids],
     )
     for token, anchor in reference_anchors.items():

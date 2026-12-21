@@ -98,6 +98,93 @@ def _section_spans(markdown: str) -> tuple[list[str], list[_SectionSpan]]:
     return lines, spans
 
 
+def _leading_title_span(markdown: str, lines: list[str]) -> tuple[int, int] | None:
+    """Return the source range for a leading H1 used as the report title.
+
+    The range contains only the heading itself.  In particular, prose between
+    the title and the first selected section is intentionally left out when a
+    selection is exported.
+    """
+    tokens = MarkdownIt("commonmark", {"html": False}).parse(markdown)
+    for index, token in enumerate(tokens[:-1]):
+        if token.type != "heading_open" or not token.map:
+            continue
+        inline = tokens[index + 1]
+        if inline.type != "inline" or not _heading_title(inline):
+            continue
+        if int(token.tag[1:]) != 1:
+            return None
+        return token.map[0], token.map[1]
+    return None
+
+
+def _referenced_definition_lines(
+    markdown: str,
+    selected_markdown: str,
+) -> str:
+    """Return reference definitions needed by an extracted Markdown fragment.
+
+    CommonMark permits a link or image definition to live outside the section
+    using it.  Parse the selected fragment against the complete document's
+    definitions, then append only the definitions actually referenced.  This
+    keeps existing image and link handling while avoiding unrelated preface or
+    section content.
+    """
+    parser = MarkdownIt(
+        "commonmark",
+        {"html": False, "linkify": False, "store_labels": True},
+    ).enable("table")
+    source_environment: dict[str, object] = {}
+    parser.parse(markdown, source_environment)
+    references = source_environment.get("references")
+    if not isinstance(references, dict) or not references:
+        return ""
+
+    selected_environment: dict[str, object] = {
+        "references": references.copy(),
+    }
+    tokens = parser.parse(selected_markdown, selected_environment)
+    used: set[str] = set()
+    for token in tokens:
+        for child in token.children or []:
+            if child.type not in {"image", "link_open"}:
+                continue
+            label = child.meta.get("label")
+            if label:
+                used.add(str(label))
+    if not used:
+        return ""
+
+    lines = markdown.splitlines(keepends=True)
+    definitions: list[tuple[int, int, str]] = []
+    for label in used:
+        reference = references.get(label)
+        if not isinstance(reference, dict):
+            continue
+        source_map = reference.get("map")
+        if not isinstance(source_map, list) or len(source_map) != 2:
+            continue
+        start, end = source_map
+        if not isinstance(start, int) or not isinstance(end, int):
+            continue
+        value = "".join(lines[start:end])
+        if value:
+            definitions.append((start, end, value))
+
+    # Preserve source order and do not duplicate a definition already kept in
+    # the selected section itself.
+    definitions.sort(key=lambda item: item[0])
+    appended = "".join(
+        value for _, _, value in definitions if value not in selected_markdown
+    )
+    if not appended:
+        return ""
+    if selected_markdown.endswith(("\n", "\r")):
+        return appended
+    newline = "\r\n" if "\r\n" in markdown else "\n"
+    return newline + appended
+
+
 def list_report_sections(markdown: str) -> list[ReportSection]:
     """Return selectable Markdown headings in document order.
 
@@ -160,3 +247,84 @@ def extract_selected_sections(
         "".join(lines[start:end]) for start, end in merged_ranges
     )
     return exported, [span.section for span in selected_spans]
+
+
+def export_selected_sections(
+    markdown: str,
+    section_numbers: Iterable[str],
+    *,
+    include_toc: bool = True,
+) -> tuple[str, list[ReportSection]]:
+    """Export selected sections with an optional rebuilt Markdown TOC.
+
+    A leading report H1 is retained as a title while the prose before the
+    first selected section is omitted.  Selection itself keeps the original
+    source lines, and the TOC is regenerated from the resulting fragment so
+    duplicate headings receive collision-safe anchors.  ``include_toc=False``
+    returns the title and extracted Markdown ready for another renderer.
+    """
+    lines, spans = _section_spans(markdown)
+    if isinstance(section_numbers, str):
+        requested = [section_numbers]
+    else:
+        try:
+            requested = list(section_numbers)
+        except TypeError as error:
+            raise ValueError("章节编号必须是可迭代的编号集合") from error
+
+    spans_by_number = {span.section.number: span for span in spans}
+    requested_spans: list[_SectionSpan] = []
+    seen_requested: set[str] = set()
+    for number in requested:
+        if not isinstance(number, str) or number not in spans_by_number:
+            raise ValueError(f"无效章节编号: {number!r}")
+        if number not in seen_requested:
+            requested_spans.append(spans_by_number[number])
+            seen_requested.add(number)
+
+    selected_numbers = {
+        candidate.section.number
+        for span in requested_spans
+        for candidate in spans
+        if candidate.section.number == span.section.number
+        or candidate.section.number.startswith(span.section.number + ".")
+    }
+    selected_spans = [
+        span for span in spans if span.section.number in selected_numbers
+    ]
+    if not selected_spans:
+        return "", []
+
+    merged_ranges: list[tuple[int, int]] = []
+    for span in selected_spans:
+        if merged_ranges and span.start <= merged_ranges[-1][1]:
+            previous_start, previous_end = merged_ranges[-1]
+            merged_ranges[-1] = (previous_start, max(previous_end, span.end))
+        else:
+            merged_ranges.append((span.start, span.end))
+
+    extracted = "".join(
+        "".join(lines[start:end]) for start, end in merged_ranges
+    )
+    extracted += _referenced_definition_lines(markdown, extracted)
+
+    title_span = _leading_title_span(markdown, lines)
+    title = ""
+    if title_span is not None:
+        title = "".join(lines[title_span[0] : title_span[1]])
+        if title and not title.endswith(("\n", "\r")):
+            title += "\n"
+        if title:
+            newline = "\r\n" if "\r\n" in markdown else "\n"
+            title += newline
+
+    result = title + extracted
+    if not include_toc:
+        return result, [span.section for span in selected_spans]
+
+    # Import lazily to keep the section parser usable without importing the
+    # rendering package during module initialization.
+    from report_workbench_agent.table_of_contents.core import markdown_with_toc
+
+    result = markdown_with_toc(result, include_toc=True, max_level=6)
+    return result, [span.section for span in selected_spans]
