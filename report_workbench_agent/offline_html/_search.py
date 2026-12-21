@@ -22,10 +22,13 @@ SEARCH_CSS = """
 .report-search button:disabled{color:#647574;cursor:default;opacity:.65}
 .report-search input:focus-visible,.report-search button:focus-visible{outline:2px solid #176a61;outline-offset:2px}
 #report-search-status{font-size:.88rem}
+.report-table-csv-download{display:block;margin:8px 0 20px;padding:6px 10px;border:1px solid #79928f;border-radius:6px;background:#fff;color:#176a61;font:inherit;cursor:pointer}
+.report-table-csv-download:focus-visible{outline:2px solid #176a61;outline-offset:2px}
 mark.report-search-match{background:#fff1a8;color:inherit;padding:0;scroll-margin-top:8rem}
 mark.report-search-current{background:#ffbc66;outline:2px solid #a24800;outline-offset:1px}
 @media print{
  .report-search,.report-search-help{display:none!important}
+ .report-table-csv-download{display:none!important}
  mark.report-search-match,mark.report-search-current{background:transparent!important;color:inherit!important;outline:none!important}
 }
 """
@@ -46,6 +49,64 @@ SEARCH_SCRIPT = r"""
   let matches = [];
   let current = -1;
   let composing = false;
+
+  function cellText(cell) {
+    let text = "";
+    function append(node) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        text += node.nodeValue || "";
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) return;
+      if (node.tagName === "BR") {
+        text += "\n";
+        return;
+      }
+      for (const child of node.childNodes) append(child);
+    }
+    for (const child of cell.childNodes) append(child);
+    return text;
+  }
+
+  function safeFilePart(value) {
+    return value.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, "-").replace(/\s+/g, " ").trim();
+  }
+
+  function csvText(rows) {
+    return rows.map(row => row.map(value => `"${value.replace(/"/g, '""')}"`).join(",")).join("\r\n");
+  }
+
+  function downloadTable(rows, fileName) {
+    const blob = new Blob(["\uFEFF", csvText(rows)], {type: "text/csv;charset=utf-8"});
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = fileName;
+    link.hidden = true;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  }
+
+  let tableIndex = 0;
+  let sectionName = "";
+  for (const element of root.querySelectorAll("h1,h2,h3,h4,h5,h6,table")) {
+    if (element.tagName !== "TABLE") {
+      sectionName = element.textContent.replace(/\s+/g, " ").trim();
+      continue;
+    }
+    tableIndex += 1;
+    const rows = Array.from(element.rows, row => Array.from(row.cells, cellText));
+    const safeSection = safeFilePart(sectionName);
+    const fileName = `${safeSection ? `${safeSection}-` : ""}表格${tableIndex}.csv`;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "report-table-csv-download";
+    button.textContent = "下载此表 CSV";
+    button.addEventListener("click", () => downloadTable(rows, fileName));
+    element.after(button);
+  }
 
   function restore() {
     for (const replacement of replacements) {
