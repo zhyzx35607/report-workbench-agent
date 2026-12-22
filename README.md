@@ -150,8 +150,11 @@ python -m report_workbench export-report "examples/offline_table_csv/report.md" 
 可在仓库根目录运行离线下载冒烟验证。它通过正式 CLI 导出，再在断网 Chromium 中分别下载两张表，并在搜索高亮前后核对 CSV 内容。验证需要 Playwright 和本机已缓存的 Chromium；脚本不会下载浏览器：
 
 ```bash
+python -m playwright install chromium
 python scripts/smoke_report_offline_table_csv.py
 ```
+
+如果出现 `No module named 'playwright'`，请在运行脚本的同一 Python 环境安装项目及浏览器冒烟依赖：`python -m pip install -e '.[slide-smoke]'`。如果提示找不到 Chromium，再运行 `python -m playwright install chromium`。脚本会复用 Playwright 缓存中的浏览器，并把 HTML 与 CSV 样本保留在系统临时目录中。
 
 ### 从 Markdown 报告导出表格 CSV
 
@@ -579,25 +582,6 @@ python -m report_workbench export-report 报告.md --format offline-html
 ```bash
 python -m report_workbench export-report 报告.md --no-toc
 ```
-
-### 下载离线报告中的表格 CSV
-
-离线 HTML 会在每张报告表格旁提供“下载此表 CSV”。使用正式报告 CLI 导出后，直接用浏览器打开生成的单文件 HTML；下载不需要工作台服务或网络连接：
-
-```bash
-python -m report_workbench export-report examples/offline_table_csv/report.md \
-  --format offline-html --output /tmp/离线报告.html
-```
-
-如果要运行真实浏览器验收脚本，请在运行脚本的同一 Python 环境安装 Playwright 冒烟依赖，并准备匹配的 Chromium：
-
-```bash
-python -m pip install -e '.[slide-smoke]'
-python -m playwright install chromium
-python scripts/smoke_report_offline_table_csv.py
-```
-
-若脚本报 `No module named 'playwright'`，请在当前解释器环境安装 `.[slide-smoke]`；若报找不到 Chromium，再运行 `python -m playwright install chromium`。脚本会复用已缓存浏览器，不会自行下载，并在系统临时目录保留本次 HTML 与 CSV 样本供检查。
 
 ### 引用报告资料来源
 
