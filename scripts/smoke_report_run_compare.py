@@ -106,7 +106,15 @@ def run_browser_smoke(base_url: str, client: httpx.Client, workspace: str, outpu
     errors: list[str] = []
     report_ids: list[str] = []
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True, executable_path=str(cached[0]))
+        browser_tmp_context = tempfile.TemporaryDirectory(prefix="pw-", dir="/tmp")
+        browser_environment = os.environ.copy()
+        for variable in ("TMPDIR", "TMP", "TEMP"):
+            browser_environment[variable] = browser_tmp_context.name
+        browser = playwright.chromium.launch(
+            headless=True,
+            executable_path=str(cached[0]),
+            env=browser_environment,
+        )
         context = browser.new_context(accept_downloads=True, viewport={"width": 1440, "height": 1000})
         context.add_init_script(
             f"if (window === window.top && location.origin === {json.dumps(base_url)}) "
@@ -224,16 +232,22 @@ def run_browser_smoke(base_url: str, client: httpx.Client, workspace: str, outpu
 
             counts = {status: summaries[status][6] for status in summaries}
             print(f"正式界面生成并选择的报告：{left_id}（{REPORTS[0][0]}）→ {right_id}（{REPORTS[1][0]}）")
+            print(f"导出文件：{output}")
             print(
                 "导出 CSV 已核对报告标识、标题和字段摘要计数："
                 + "、".join(f"{status}={counts[status]}" for status in (
                     "added", "removed", "changed", "unchanged"
                 ))
             )
+            csv_output = io.StringIO(newline="")
+            csv.writer(csv_output, lineterminator="\n").writerows(rows)
+            print("完整字段变化摘要 CSV（含表头、summary 和全部 field 明细）：")
+            print(csv_output.getvalue().rstrip("\n"))
             print("实际下载文件：字段变化摘要 CSV；新增、减少、变化及未变化字段断言通过。")
         finally:
             context.close()
             browser.close()
+            browser_tmp_context.cleanup()
 
 
 def main() -> int:
