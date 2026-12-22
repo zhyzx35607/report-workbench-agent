@@ -360,6 +360,11 @@ class ReviewReplyUpdate(BaseModel):
     body: str = Field(min_length=1, max_length=10000)
 
 
+class ReportCompareRequest(BaseModel):
+    left: str = Field(min_length=1, max_length=80)
+    right: str = Field(min_length=1, max_length=80)
+
+
 class EditionCompareRequest(BaseModel):
     previous_id: str = Field(min_length=1, max_length=80)
     current_id: str = Field(min_length=1, max_length=80)
@@ -883,6 +888,16 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if job is None:
             raise HTTPException(404, "找不到该工作区的报告")
         return job
+
+    def report_comparison(left, right, workspace):
+        if left == right:
+            raise HTTPException(422, '请选择两份不同报告')
+        left_report, right_report = owned(left, workspace), owned(right, workspace)
+        if left_report['status'] != 'completed' or right_report['status'] != 'completed':
+            raise HTTPException(409, '只能比较已完成报告')
+        if not left_report['evidence'] or not right_report['evidence']:
+            raise HTTPException(409, '旧版报告缺少指标快照，请重新生成后比较')
+        return compare_reports(left_report, right_report)
 
     def built_in_report_templates():
         ids = {
@@ -2437,15 +2452,42 @@ tbody tr {{ break-inside: avoid; }}
 
     @app.get('/api/compare')
     def compare(left: str, right: str, x_workspace_id: str | None = Header(default=None)):
-        workspace = normalize_workspace(x_workspace_id)
-        if left == right:
-            raise HTTPException(422, '请选择两份不同报告')
-        a, b = owned(left, workspace), owned(right, workspace)
-        if a['status'] != 'completed' or b['status'] != 'completed':
-            raise HTTPException(409, '只能比较已完成报告')
-        if not a['evidence'] or not b['evidence']:
-            raise HTTPException(409, '旧版报告缺少指标快照，请重新生成后比较')
-        return compare_reports(a, b)
+        return report_comparison(left, right, normalize_workspace(x_workspace_id))
+
+    @app.post('/api/compare/export')
+    def export_comparison(body: ReportCompareRequest, x_workspace_id: str | None = Header(default=None)):
+        result = report_comparison(body.left, body.right, normalize_workspace(x_workspace_id))
+        stream = io.StringIO(newline='')
+        writer = csv.writer(stream)
+        fields = ('source', 'table', 'column', 'metric', 'left', 'right', 'delta')
+        numeric_cell = re.compile(r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\Z')
+
+        def safe_cell(value):
+            text = '' if value is None else str(value)
+            content = text.lstrip()
+            whitespace = text[:len(text) - len(content)]
+            if any(character in whitespace for character in '\t\r\n') or (
+                content.startswith(('=', '+', '-', '@')) and not numeric_cell.fullmatch(content.rstrip())
+            ):
+                return "'" + text
+            return text
+
+        def write_row(values):
+            writer.writerow([safe_cell(value) for value in values])
+
+        metadata = [result[side][key] for side in ('left', 'right') for key in ('id', 'title')]
+        write_row(('record_type', 'left_report_id', 'left_report_title', 'right_report_id',
+                   'right_report_title', 'status', 'count', *fields))
+        for status in ('added', 'removed', 'changed', 'unchanged'):
+            rows = result['field_summary'][status]
+            write_row(('summary', *metadata, status, len(rows), *('' for _ in fields)))
+        for status in ('added', 'removed', 'changed', 'unchanged'):
+            for row in result['field_summary'][status]:
+                write_row(('field', *metadata, status, '', *(row.get(field) for field in fields)))
+        filename = f'report-comparison-{quote(body.left[:8], safe="")}-{quote(body.right[:8], safe="")}.csv'
+        return Response(stream.getvalue(), media_type='text/csv; charset=utf-8',
+                        headers={'Content-Disposition': f'attachment; filename="{filename}"',
+                                 'X-Content-Type-Options': 'nosniff'})
 
     def edition_comparison(body: EditionCompareRequest, workspace: str, request: Request):
         if body.previous_id == body.current_id:

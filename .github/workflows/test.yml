@@ -58,3 +58,7 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: python scripts/smoke_report_selected_chapters.py
+      - name: 验证两份报告的字段变化与摘要导出
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python scripts/smoke_report_run_compare.py
