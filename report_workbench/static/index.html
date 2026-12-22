@@ -652,7 +652,14 @@
     </section>
     <div id="edition-compare-result" class="edition-comparison-result" hidden></div>
   </section>
-  <section class="card"><div class="section-title"><h2><span>03</span> 已完成报告对比</h2><button id="compare" class="button secondary">比较指标</button></div><div class="compare-selects"><label>基线报告<select id="compare-left"><option value="">选择已完成报告</option></select></label><label>对照报告<select id="compare-right"><option value="">选择已完成报告</option></select></label></div><label class="diff-toggle"><input id="diff-changed" type="checkbox"> 只看变化指标</label><div id="comparison" hidden></div><p class="hint">比较持久化统计与来源哈希，差值为右侧减左侧；不会从模型文章抽取数值。</p></section>
+  <section class="card metric-comparison">
+    <div class="section-title"><h2><span>03</span> 已完成报告对比</h2><div class="metric-comparison-actions"><button id="compare-export" class="button secondary" type="button" disabled>↓ 下载对比摘要 CSV</button><button id="compare" class="button secondary" type="button">比较指标</button></div></div>
+    <div class="compare-selects"><label>基线报告<select id="compare-left"><option value="">选择已完成报告</option></select></label><label>对照报告<select id="compare-right"><option value="">选择已完成报告</option></select></label></div>
+    <label class="diff-toggle"><input id="diff-changed" type="checkbox"> 只看新增、减少或变化的字段</label>
+    <p id="compare-status" role="status" aria-live="polite"></p>
+    <div id="comparison" hidden></div>
+    <p class="hint">比较持久化统计与来源哈希，差值为对照报告减基线报告；新增或减少字段不按零值计算，不会从模型文章抽取数值。</p>
+  </section>
   <footer>独立实现的个人报告工具 · 规则模式完全本地处理 · 模型模式只发送统计与有限摘录</footer>
 </main>
 </body>

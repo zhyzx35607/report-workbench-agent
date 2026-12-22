@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import html
-from decimal import Decimal
+from decimal import Decimal, localcontext
 
 
 def compare_reports(left: dict, right: dict) -> dict:
@@ -13,6 +13,126 @@ def compare_reports(left: dict, right: dict) -> dict:
             key = (item['source']['name'], item['source']['kind'])
             groups.setdefault(key, []).append(item)
         return groups
+
+    source_metrics = ('rows', 'characters', 'lines')
+    numeric_metrics = ('total', 'mean', 'median', 'minimum', 'maximum', 'nonempty', 'missing',
+                       'zeros', 'unique', 'count', 'variance', 'stddev', 'iqr', 'skewness',
+                       'excess_kurtosis', 'kurtosis', 'q1', 'q3')
+    field_summary = {status: [] for status in ('added', 'removed', 'changed', 'unchanged')}
+
+    def analysis_value(item):
+        analysis = item.get('analysis') if isinstance(item, dict) else None
+        return analysis if isinstance(analysis, dict) else {}
+
+    def table_entries(analysis):
+        if not isinstance(analysis, dict):
+            return []
+        tables = analysis.get('tables') or [analysis]
+        return [table for table in tables if isinstance(table, dict)] if isinstance(tables, list) else []
+
+    def table_index(analysis):
+        tables, duplicates = {}, set()
+        names = analysis.get('table_names') or []
+        for position, table in enumerate(table_entries(analysis)):
+            fallback = names[position] if isinstance(names, list) and position < len(names) else ''
+            name = str(table.get('table') or table.get('name') or fallback)
+            if name in tables:
+                duplicates.add(name)
+            else:
+                tables[name] = table
+        for name in duplicates:
+            tables.pop(name, None)
+        return tables, duplicates
+
+    def column_index(table):
+        columns, duplicates = {}, set()
+        raw_columns = table.get('columns', []) if isinstance(table, dict) else []
+        if not isinstance(raw_columns, (list, tuple)):
+            return columns, duplicates
+        for column in raw_columns:
+            if not isinstance(column, dict) or 'name' not in column:
+                continue
+            name = str(column['name'])
+            if name in columns:
+                duplicates.add(name)
+            else:
+                columns[name] = column
+        for name in duplicates:
+            columns.pop(name, None)
+        return columns, duplicates
+
+    def column_values(column):
+        if not isinstance(column, dict):
+            return {}
+        values = {metric: column[metric] for metric in ('type', *numeric_metrics)
+                  if metric in column and column[metric] is not None}
+        quantiles = column.get('quantiles')
+        if isinstance(quantiles, dict):
+            values.update({f'quantiles.{name}': value for name, value in sorted(quantiles.items())
+                           if value is not None})
+        return values
+
+    def numeric_delta(left_value, right_value):
+        left_number, right_number = Decimal(str(left_value)), Decimal(str(right_value))
+        if not left_number.is_finite() or not right_number.is_finite():
+            raise ValueError('Comparison values must be finite')
+        with localcontext() as context:
+            context.prec = max(28, max(left_number.adjusted(), right_number.adjusted())
+                               - min(left_number.as_tuple().exponent, right_number.as_tuple().exponent) + 2)
+            return left_number == right_number, str(right_number - left_number)
+
+    def add_field(source_name, table, column, metric, left_value, right_value,
+                  left_present, right_present):
+        if not left_present and not right_present:
+            return
+        if right_present and not left_present:
+            status, delta = 'added', None
+        elif left_present and not right_present:
+            status, delta = 'removed', None
+        elif metric == 'type':
+            status, delta = ('unchanged' if left_value == right_value else 'changed'), None
+        else:
+            try:
+                equal, delta = numeric_delta(left_value, right_value)
+                status = 'unchanged' if equal else 'changed'
+            except (ArithmeticError, TypeError, ValueError):
+                status = 'unchanged' if str(left_value) == str(right_value) else 'changed'
+                delta = None
+        field_summary[status].append({
+            'source': source_name,
+            'table': table,
+            'column': column,
+            'metric': metric,
+            'left': str(left_value) if left_present else None,
+            'right': str(right_value) if right_present else None,
+            'delta': delta,
+        })
+
+    def compare_fields(source_name, left_analysis, right_analysis):
+        for metric in ('characters', 'lines'):
+            add_field(source_name, '', '', metric, left_analysis.get(metric), right_analysis.get(metric),
+                      left_analysis.get(metric) is not None, right_analysis.get(metric) is not None)
+
+        left_tables, left_table_duplicates = table_index(left_analysis)
+        right_tables, right_table_duplicates = table_index(right_analysis)
+        for name in sorted(set(left_tables) | set(right_tables)):
+            if name in left_table_duplicates or name in right_table_duplicates:
+                continue
+            left_table, right_table = left_tables.get(name, {}), right_tables.get(name, {})
+            add_field(source_name, name, '', 'rows', left_table.get('rows'), right_table.get('rows'),
+                      left_table.get('rows') is not None, right_table.get('rows') is not None)
+            left_columns, left_column_duplicates = column_index(left_table)
+            right_columns, right_column_duplicates = column_index(right_table)
+            for column_name in sorted(set(left_columns) | set(right_columns)):
+                if column_name in left_column_duplicates or column_name in right_column_duplicates:
+                    continue
+                left_values = column_values(left_columns.get(column_name))
+                right_values = column_values(right_columns.get(column_name))
+                for metric in sorted(left_values.keys() | right_values.keys()):
+                    add_field(source_name, name, column_name, metric,
+                              left_values.get(metric), right_values.get(metric),
+                              metric in left_values, metric in right_values)
+
     a, b = index(left), index(right)
     sources, metrics = [], []
     for name, kind in sorted(a.keys() | b.keys()):
@@ -21,23 +141,33 @@ def compare_reports(left: dict, right: dict) -> dict:
         sources.append({'name': name, 'kind': kind, 'status': status,
                         'left_sha256': la[0]['source']['sha256'] if len(la) == 1 else None,
                         'right_sha256': rb[0]['source']['sha256'] if len(rb) == 1 else None})
+        if len(la) <= 1 and len(rb) <= 1:
+            compare_fields(name, analysis_value(la[0]) if la else {}, analysis_value(rb[0]) if rb else {})
         if len(la) != 1 or len(rb) != 1:
             continue
-        aa, bb = la[0]['analysis'], rb[0]['analysis']
+        aa, bb = analysis_value(la[0]), analysis_value(rb[0])
         def add(column, metric, av, bv):
+            if av is None or bv is None:
+                return
+            try:
+                _, delta = numeric_delta(av, bv)
+            except (ArithmeticError, TypeError, ValueError):
+                return
             metrics.append({'source': name, 'column': column, 'metric': metric,
-                            'left': str(av), 'right': str(bv), 'delta': str(Decimal(str(bv))-Decimal(str(av)))})
-        for metric in ('rows', 'characters', 'lines'):
+                            'left': str(av), 'right': str(bv), 'delta': delta})
+        for metric in source_metrics:
             if metric in aa and metric in bb:
                 add('', metric, aa[metric], bb[metric])
-        ac = {c['name']: c for c in aa.get('columns', []) if c['type'] == 'numeric'}
-        bc = {c['name']: c for c in bb.get('columns', []) if c['type'] == 'numeric'}
+        ac = {c['name']: c for c in aa.get('columns', [])
+              if isinstance(c, dict) and 'name' in c and c.get('type') == 'numeric'}
+        bc = {c['name']: c for c in bb.get('columns', [])
+              if isinstance(c, dict) and 'name' in c and c.get('type') == 'numeric'}
         for column in sorted(ac.keys() & bc.keys()):
             for metric in ('total', 'mean', 'median', 'minimum', 'maximum', 'nonempty', 'missing'):
                 if metric in ac[column] and metric in bc[column]:
                     add(column, metric, ac[column][metric], bc[column][metric])
     return {'left': {'id': left['id'], 'title': left['title']}, 'right': {'id': right['id'], 'title': right['title']},
-            'sources': sources, 'metrics': metrics,
+            'sources': sources, 'metrics': metrics, 'field_summary': field_summary,
             'note': '只比较持久化的确定性指标，差值为右侧减左侧。按唯一文件名与类型匹配；重复名称不配对。相同列名不保证单位、时间范围或样本可比；不比较模型文字。'}
 
 

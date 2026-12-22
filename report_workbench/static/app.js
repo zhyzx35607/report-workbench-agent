@@ -25,6 +25,7 @@ let executiveSummarySavedId = null, executiveSummaryDirty = false, executiveSumm
 let executiveSummarySourceSections = [];
 let selectionVersion = 0, historyVersion = 0;
 let activeBatchId = null, batchVersion = 0, batchHistoryVersion = 0, compareVersion = 0;
+let metricComparisonState = null, compareExportVersion = 0;
 let editionCompareVersion = 0, editionComparisonState = null, editionSectionMatches = {};
 let presentationReport = null, presentationRequestVersion = 0;
 let printLayoutRequestVersion = 0;
@@ -2397,6 +2398,7 @@ $("sample-notes").onclick = () => { try { addSource({name:"合成样例-开源�
 $("mode").onchange = () => {$("mode-note").textContent = ({model:"模型模式会将统计与有限摘录发往已配置的接口；连接失败会明确报错。",agent:"智能体自主选择检查资料或比较指标，最多 6 轮；动作可追溯，随时可取消。",rules:"规则模式生成真实统计和原文摘录，不推断全文含义。"})[$("mode").value];};
 
 async function refreshHistory() {
+  clearMetricComparison();
   const version = ++historyVersion, requestedWorkspace = workspace;
   const current = () => version === historyVersion && requestedWorkspace === workspace;
   let jobs;
@@ -4022,7 +4024,7 @@ function resetEditor() {
   clearReportTables();
   clearExecutiveSummary();
   selectionVersion++;
-  batchVersion++;activeBatchId=null;compareVersion++;$('batch-panel').hidden=true;$('comparison').hidden=true;
+  batchVersion++;activeBatchId=null;$('batch-panel').hidden=true;clearMetricComparison();
   reportVersionsReportId=null;reportVersions=[];reportVersionsRequest++;reportCompareRequest++;resetReportVersionHistory();
   reviewCommentRequest++;reviewCommentsReportId=null;reviewComments=[];reviewCommentsProgress={};$('review-comments').hidden=true;$('review-anchor-navigator').hidden=true;$('export-review-comments-wrap').hidden=true;$('review-comment-list').replaceChildren();$('review-comment-status').textContent='';
   resetReviewShare();
@@ -4303,19 +4305,128 @@ $('compare-active-edition').onclick=()=>{
   $('edition-compare').scrollIntoView({behavior:'smooth',block:'start'});
   if(previous.value&&previous.value!==current.value)runEditionComparison().catch(error=>notice(error.message));
 };
-$('compare').onclick=async()=>{
-  const owner=workspace, version=++compareVersion;
+function clearMetricComparison(status = '') {
+  compareVersion++;
+  compareExportVersion++;
+  metricComparisonState = null;
+  $('comparison').replaceChildren();
+  $('comparison').hidden = true;
+  $('compare-export').disabled = true;
+  $('compare').disabled = false;
+  $('compare-status').textContent = status;
+}
+function metricComparisonCurrent(state) {
+  return state && state.owner === workspace && state.version === compareVersion
+    && state.left === $('compare-left').value && state.right === $('compare-right').value;
+}
+function renderMetricComparison(result) {
+  const groups = [['added', '新增'], ['removed', '减少'], ['changed', '变化'], ['unchanged', '未变化']];
+  const metricLabels = {rows: '数据行数', characters: '字符数', lines: '文本行数', total: '合计', mean: '平均值', median: '中位数', minimum: '最小值', maximum: '最大值', nonempty: '非空值数', missing: '缺失值数', zeros: '零值数', unique: '不同值数', type: '字段类型', variance: '方差', stddev: '标准差', q1: '下四分位数', q3: '上四分位数'};
+  const typeLabels = {numeric: '数值', text: '文本'};
+  const kindLabels = {csv: 'CSV 表格', xlsx: 'Excel 工作簿', txt: '纯文本', md: 'Markdown 文档', pdf: 'PDF 文档', docx: 'Word 文档'};
+  const summary = textNode('div', '', 'metric-comparison-summary');
+  const table = textNode('table', '', 'comparison-table'), head = textNode('thead', ''), heading = textNode('tr', '');
+  for (const label of ['状态', '来源', '表格', '列', '指标', '左值', '右值', '差值']) {
+    const cell = textNode('th', label);
+    cell.scope = 'col';
+    heading.append(cell);
+  }
+  head.append(heading);
+  const body = textNode('tbody', '');
+  const counts = {};
+  for (const [status, label] of groups) {
+    const fields = Array.isArray(result.field_summary?.[status]) ? result.field_summary[status] : [];
+    counts[status] = fields.length;
+    const count = textNode('div', '', `metric-comparison-count metric-comparison-${status}`);
+    count.dataset.status = status;
+    count.append(textNode('span', label), textNode('strong', String(fields.length)));
+    summary.append(count);
+    for (const item of fields) {
+      const row = textNode('tr', '');
+      row.dataset.status = status;
+      row.dataset.changed = String(status !== 'unchanged');
+      const statusCell = textNode('td', '');
+      statusCell.append(textNode('span', label, `metric-comparison-badge metric-comparison-${status}`));
+      row.append(statusCell);
+      const fieldValue = value => value == null ? '—' : item.metric === 'type' ? typeLabels[value] || String(value) : String(value);
+      for (const value of [item.source, item.table || '—', item.column || '—', metricLabels[item.metric] || item.metric, fieldValue(item.left), fieldValue(item.right), item.delta]) {
+        row.append(textNode('td', value == null ? '—' : String(value)));
+      }
+      body.append(row);
+    }
+  }
+  table.append(head, body);
+  const tableWrap = textNode('div', '', 'metric-comparison-table-wrap');
+  tableWrap.append(table);
+  const sourceLabels = {same: '内容相同', changed: '内容变化', added: '对照报告新增', removed: '对照报告缺少', ambiguous: '同名歧义，不比较'};
+  const sourceDetails = textNode('details', '', 'metric-comparison-sources');
+  const matchedSources = Array.isArray(result.sources) ? result.sources : [];
+  sourceDetails.append(textNode('summary', `来源匹配与快照哈希（${matchedSources.length} 项）`));
+  for (const source of matchedSources) {
+    sourceDetails.append(textNode('p', `${source.name} · ${kindLabels[source.kind] || source.kind || '—'} · ${sourceLabels[source.status] || source.status} · ${source.left_sha256?.slice(0, 12) || '—'} → ${source.right_sha256?.slice(0, 12) || '—'}`));
+  }
+  const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
+  $('comparison').replaceChildren(
+    textNode('h3', `${result.left.title} → ${result.right.title}`),
+    textNode('p', result.note, 'metric-comparison-note'),
+    summary,
+    ...(total ? [tableWrap] : [textNode('p', '没有可比较的确定性字段，请查看来源匹配说明。', 'metric-comparison-empty')]),
+    sourceDetails,
+  );
+  $('comparison').hidden = false;
+  $('compare-status').textContent = `已比较 ${total} 项字段：新增 ${counts.added}、减少 ${counts.removed}、变化 ${counts.changed}、未变化 ${counts.unchanged}。`;
+  $('diff-changed').onchange();
+}
+for (const id of ['compare-left', 'compare-right']) $(id).onchange = () => clearMetricComparison('已更改所选报告，请重新比较。');
+$('compare').onclick = async () => {
+  clearMetricComparison();
+  const state = {owner: workspace, version: compareVersion, left: $('compare-left').value, right: $('compare-right').value};
   try {
-    const left=$('compare-left').value,right=$('compare-right').value;
-    if(!left||!right||left===right)throw new Error('请选择两份不同的已完成报告');
-    const result=await(await api(`/api/compare?left=${encodeURIComponent(left)}&right=${encodeURIComponent(right)}`)).json();
-    if(owner!==workspace||version!==compareVersion)return;
-    const sourceLabels={same:'内容相同',changed:'内容变化',added:'右侧新增',removed:'右侧缺少',ambiguous:'同名歧义，不比较'};
-    const table=textNode('table','','comparison-table'),head=textNode('tr','');
-    ['来源 / 列','指标','左侧','右侧','差值'].forEach(label=>head.append(textNode('th',label)));table.append(head);
-    for(const item of result.metrics){const row=textNode('tr','');row.dataset.changed=String(item.delta!=='0');[`${item.source} / ${item.column}`,item.metric,item.left,item.right,item.delta].forEach(value=>row.append(textNode('td',value)));table.append(row);}
-    $('comparison').replaceChildren(textNode('h3',`${result.left.title} → ${result.right.title}`),textNode('p',result.note),...result.sources.map(source=>textNode('p',`${source.name} · ${sourceLabels[source.status]} · ${source.left_sha256?.slice(0,12)||'—'} → ${source.right_sha256?.slice(0,12)||'—'}`)),table);$('comparison').hidden=false;$('diff-changed').onchange();
-  }catch(e){if(owner===workspace&&version===compareVersion)notice(e.message);}
+    if (!state.left || !state.right || state.left === state.right) throw new Error('请选择两份不同的已完成报告');
+    $('compare').disabled = true;
+    $('compare-status').textContent = '正在比较报告字段…';
+    const result = await (await api(`/api/compare?left=${encodeURIComponent(state.left)}&right=${encodeURIComponent(state.right)}`)).json();
+    if (!metricComparisonCurrent(state)) return;
+    renderMetricComparison(result);
+    metricComparisonState = state;
+    $('compare-export').disabled = false;
+  } catch (error) {
+    if (metricComparisonCurrent(state)) {
+      clearMetricComparison(error.message);
+      notice(error.message);
+    }
+  } finally {
+    if (metricComparisonCurrent(state)) $('compare').disabled = false;
+  }
+};
+$('compare-export').onclick = async () => {
+  const state = metricComparisonState;
+  if (!metricComparisonCurrent(state) || $('compare-export').disabled) return;
+  const exportVersion = ++compareExportVersion;
+  const current = () => state === metricComparisonState && metricComparisonCurrent(state) && exportVersion === compareExportVersion;
+  $('compare-export').disabled = true;
+  $('compare-status').textContent = '正在准备对比摘要 CSV…';
+  try {
+    const response = await api('/api/compare/export', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({left: state.left, right: state.right}),
+    });
+    const blob = await response.blob();
+    if (!current()) return;
+    const url = URL.createObjectURL(blob), link = document.createElement('a');
+    link.href = url;
+    link.download = `report-comparison-${state.left.slice(0, 8)}-${state.right.slice(0, 8)}.csv`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    $('compare-status').textContent = '对比摘要 CSV 已下载（包含全部字段，不受“只看变化”筛选影响）。';
+  } catch (error) {
+    if (current()) {
+      $('compare-status').textContent = error.message;
+      notice(error.message);
+    }
+  } finally {
+    if (current()) $('compare-export').disabled = false;
+  }
 };
 (async()=>{try{$("workspace-id").textContent=workspace.slice(0,8);const config=await(await api("/api/config")).json();if(config.model_available){for(const mode of ["agent","model"]){const option=$("mode").querySelector(`[value="${mode}"]`);option.disabled=false;option.textContent=modeNames[mode]+" · 已配置接口";}}await refreshHistory();await refreshBatches();}catch(e){notice(e.message);}})();
 
@@ -4392,7 +4503,7 @@ $('export-svg').onclick=async()=>{
 };
 $('diff-changed').onchange=()=>{
  const changed=$('diff-changed').checked;
- for(const row of $('comparison').querySelectorAll?.('tr[data-changed]')||[])row.hidden=changed&&!row.dataset.changed.includes('true');
+ for(const row of $('comparison').querySelectorAll?.('tr[data-changed]')||[])row.hidden=changed&&row.dataset.changed!=='true';
 };
 
 let clientPacksFile = null, clientPacksData = null, clientPacksResult = null;

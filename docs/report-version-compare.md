@@ -44,11 +44,28 @@
 
 恢复按钮格式为“恢复此段：{章节标题}”。插入位置选择控件为 `#report-version-restore-position`；若界面无法确定可靠位置，需由用户手动选择。
 
-## 两种比较入口
+## 三种比较入口
 
 报告详情内的“保存版本对比”用于比较同一份报告的两个已保存版本。界面读取 `GET /api/jobs/{job_id}/versions`，并通过 `GET /api/jobs/{job_id}/compare?left={version_id}&right={version_id}&changes_only={true|false}` 取得差异。“下载整份报告改动清单”调用 `GET /api/jobs/{job_id}/versions/export.html`；“下载 Markdown 改动摘要”调用 `GET /api/jobs/{job_id}/versions/export.md?left={version_id}&right={version_id}&changes_only={true|false}`。两个导出路由都接收所选较早、较新版本的 ID 和“只看变化”状态，Markdown 路由的 `changes_only` 默认值为 `true`。后端由 `report_workbench_agent.version_compare.core.compare_sections` 生成章节差异，报告详情页面负责并排呈现文字、章节、表格单元格和图片缩略图。点击“返回报告编辑器”可展开编辑区并定位到正文。
 
 工作台导航中的“比较报告版本”是另一入口，位于跨报告比较区域。它通过 `POST /api/edition-compare` 比较两份不同的已完成报告，可手动修正章节配对，并通过 `POST /api/edition-compare/export` 下载独立 HTML。此入口使用 `report_workbench_agent.edition_compare`，面向两份报告之间的比较，不读取同一报告的保存版本快照。
+
+独立的“已完成报告对比”卡片用于比较两次已完成报告运行的持久化统计与来源。在“基线报告”和“对照报告”中选择两份不同报告，点击“比较指标”，即可查看**新增、减少、变化、未变化**的字段汇总，以及来源、表格、列、指标、左值、右值和差值。新增表示仅右侧有该字段，减少表示仅左侧有该字段；缺失字段不会按零值计算。勾选“只看新增、减少或变化的字段”可隐藏未变化行，展开“来源匹配与快照哈希”可检查来源。点击“↓ 下载对比摘要 CSV”会导出两侧报告 ID、标题、四类汇总和全部字段明细，不受页面筛选影响。
+
+运行比较使用以下接口，沿用工作台的 `X-Workspace-Id` 请求头；两份报告都必须属于所选工作区且已完成，`left` 和 `right` 是报告 ID，而不是保存版本 ID：
+
+- `GET /api/compare?left={report_id}&right={report_id}`：读取比较结果。
+- `POST /api/compare/export`：以 JSON 请求体 `{"left": "左侧报告 ID", "right": "右侧报告 ID"}` 下载 CSV，请求内容类型为 `application/json`。
+
+比较按唯一的来源文件名与类型、表名及列名匹配；重名歧义不强行配对。两侧都有数值的字段，差值为右侧减左侧；相同列名不保证单位、时间范围或样本可比。结果不从模型正文抽取数字，不构成业务结论，也不会修改原报告。`X-Workspace-Id` 用于区分工作区，不是认证或授权边界。
+
+命令行的 `compare-report` 比较两份 Markdown/TXT 文件的文本，`compare-csv` 按关联键比较两期 CSV 数据；它们都不同于同一报告的保存版本快照比较，以及两次已完成运行的统计与来源比较。
+
+在仓库根目录、项目依赖已安装时，可运行下列合成体验命令。脚本自动创建临时样例并启动真实本地服务，验证运行比较与 CSV 导出，无需外部服务：
+
+```bash
+python scripts/smoke_report_run_compare.py
+```
 
 ## 真实编辑保存冒烟步骤
 
