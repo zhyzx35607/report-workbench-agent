@@ -150,8 +150,11 @@ python -m report_workbench export-report "examples/offline_table_csv/report.md" 
 可在仓库根目录运行离线下载冒烟验证。它通过正式 CLI 导出，再在断网 Chromium 中分别下载两张表，并在搜索高亮前后核对 CSV 内容。验证需要 Playwright 和本机已缓存的 Chromium；脚本不会下载浏览器：
 
 ```bash
+python -m playwright install chromium
 python scripts/smoke_report_offline_table_csv.py
 ```
+
+如果出现 `No module named 'playwright'`，请在运行脚本的同一 Python 环境安装项目及浏览器冒烟依赖：`python -m pip install -e '.[slide-smoke]'`。如果提示找不到 Chromium，再运行 `python -m playwright install chromium`。脚本会复用 Playwright 缓存中的浏览器，并把 HTML 与 CSV 样本保留在系统临时目录中。
 
 ### 从 Markdown 报告导出表格 CSV
 
@@ -642,7 +645,7 @@ Windows PowerShell 可用 `$env:REPORT_MODEL_BASE_URL = '...'` 等语法设置�
 运行 Python 测试需要 Python 3.11 或更高版本；JavaScript 界面测试需要 Node.js 22。以下命令与 GitHub Actions 中的主要验证步骤一致：
 
 ```bash
-python -m pip install -e '.[test]'
+python -m pip install -e '.[test,slide-smoke]'
 python -m pytest -q
 python -m pytest -q report_workbench_agent/variance_brief/tests
 node --test tests/ui-races.test.cjs
@@ -671,7 +674,7 @@ python3.12 -m pytest -q
 python scripts/smoke_current_head_ci_recovery.py
 ```
 
-脚本使用隔离的样例数据执行报告生成；样例数据位于系统临时目录，不会写入仓库中的业务数据。
+这是当前版本的补充真实 CLI 冒烟，不替代 CI 的完整测试矩阵。脚本使用隔离的样例数据生成并核对 HTML、Markdown 和贡献 CSV；样例与产物只写入系统临时目录，结束后自动清理，不会改动仓库中的业务数据。
 
 ### 方差简报命令行实跑
 
