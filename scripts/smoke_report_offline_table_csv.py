@@ -180,7 +180,9 @@ def verify_offline_downloads(html_path: Path, output_dir: Path) -> None:
     with sync_playwright() as playwright:
         executable = cached_chromium(playwright.chromium.executable_path)
         print(f"使用已缓存 Chromium：{executable}")
-        browser_tmp_context = tempfile.TemporaryDirectory(prefix="pw-", dir="/tmp")
+        temporary_parent = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
+        temporary_parent.mkdir(parents=True, exist_ok=True)
+        browser_tmp_context = tempfile.TemporaryDirectory(prefix="pw-", dir=temporary_parent)
         browser_environment = os.environ.copy()
         for variable in ("TMPDIR", "TMP", "TEMP"):
             browser_environment[variable] = browser_tmp_context.name

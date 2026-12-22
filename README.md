@@ -442,38 +442,26 @@ python -m report_workbench --host 127.0.0.1 --port 8767
 2. 在“保存版本对比”中选择较早和较新的版本，点击“比较整份报告”，按需勾选“只看变化”。
 3. 点击“下载 Markdown 改动摘要”保存摘要文件。完整操作和接口说明见[报告保存版本对比](docs/report-version-compare.md)。
 
-### 用命令行比较两份已导出的报告
+### 用命令行比较两份报告
 
-作者和审核者可以用此命令核对两份已保存的 Markdown 或 TXT 报告，不必来回翻阅。比较只在本机读取输入并写入审阅稿，不调用模型、不需要模型密钥，也不会上传或改写原报告。结果按章节列出新增、删除、修改和未变化项；修改章节会保留修改前后正文、两侧原文行号及逐行差异。章节位置使用完整标题路径，同一路径下的重复标题按出现顺序区分；这里展示的是文本差异，不代表对内容含义作出判断。指定 `--output` 可将同一份结果显示在终端并导出为可继续编辑的 Markdown 审阅稿。
+`compare-report` 比较 UTF-8 Markdown（`.md`、`.markdown`）或 TXT（`.txt`）文件，并生成 Markdown 审阅稿，汇总新增、删除、修改和未变化的章节。修改项还包含两稿的原文行号、修改前后正文及逐行差异。它只比较文本，不判断内容含义，也不会调用模型或改写原稿。
 
-仓库提供两份脱敏中文示例：[旧稿](examples/report_compare/旧稿.md)和[新稿](examples/report_compare/新稿.md)，覆盖新增、删除、修改和未变化章节。在仓库根目录安装项目后，直接运行完整比较及导出命令：
+在仓库根目录安装项目后，比较示例报告并导出审阅稿：
 
 ```bash
-python -m pip install -e '.[test]'
-report-workbench compare-report \
+python -m pip install -e .
+python -m report_workbench compare-report \
   "examples/report_compare/旧稿.md" \
   "examples/report_compare/新稿.md" \
-  --output "./exports/北区运营报告-审阅稿.md"
+  --output "./exports/报告修订审阅稿.md"
 ```
 
-输出目录不存在时会自动创建。审阅稿会列出新增的“本周改进”、删除的“风险跟进”、修改的“经营概况”和未变化的“服务情况”，并在章节及段落旁标出两版原文行号。两份报告相同时会明确提示未发现变化，并列出未变化章节。生成的 Markdown 与终端结果一致。
+命令会将结果打印到终端，并写入 `--output` 指定的文件；输出目录会自动创建，且不能覆盖任一输入报告。省略 `--output` 时只显示终端结果。也可将示例路径换成自己的报告。
 
-也可以比较自己的报告文件：
-
-```bash
-report-workbench compare-report ./reports/初稿.md ./reports/修订稿.md \
-  --output ./审阅稿/修订对比.md
-```
-
-可用以下冒烟脚本在临时目录生成多章节中文样例，通过已安装的正式命令行入口实跑新增、删除、修改、重复标题、层级定位、相同文件比较，并核对终端输出与导出稿一致且输入未改变：
+安装项目后，可运行以下冒烟脚本验证正式 CLI。第一个使用临时多章节样例覆盖新增、删除、修改、未变化、重复标题、层级定位和相同文件比较；第二个使用仓库示例检查章节统计、行号及相同报告提示。两者都会核对终端输出与导出稿一致，并确认输入未被修改：
 
 ```bash
 python scripts/smoke_report_revision_comparison.py
-```
-
-也可用仓库中的两份示例运行针对原文行号的真实 CLI 冒烟验证：
-
-```bash
 python scripts/smoke_report_section_compare.py
 ```
 
@@ -559,7 +547,7 @@ python scripts/smoke-edition-compare.py
 2. 点击输入资料列表中旧 CSV 旁的“×”将其移除，再选择新版 CSV（不会删除已完成的基线报告）。将标题改为“合成对照运行”，保持规则模式，再生成一次并等待完成；两次运行保持在同一工作区。
 3. 在“已完成报告对比”卡片将“基线报告”设为“合成基线运行”、“对照报告”设为“合成对照运行”，点击“比较指标”。可核对“旧指标”减少、“新指标”新增、“金额”合计从 300 变为 350（差值 50）及“固定值”相关指标未变化，再点击“↓ 下载对比摘要 CSV”保存结果。
 
-也可在仓库根目录运行以下命令自动验证完整流程。脚本需要安装项目的 `slide-smoke` 依赖，并复用 Playwright 缓存中的 Chromium（未安装时可运行 `python -m pip install -e '.[slide-smoke]'`，再运行 `python -m playwright install chromium`）。脚本创建临时合成样例，启动真实本地服务，验证运行比较与 CSV 导出，不需要外部服务：
+也可运行以下命令自动验证完整流程。脚本创建临时合成样例，启动真实本地应用，比较两次合成运行，并检查下载的 CSV 中新增、减少、变化、未变化四类汇总及字段明细。不需要外部服务；需安装项目的 `slide-smoke` 依赖并复用 Playwright 缓存中的 Chromium（未安装时可运行 `python -m pip install -e '.[slide-smoke]'`，再运行 `python -m playwright install chromium`）：
 
 ```bash
 python scripts/smoke_report_run_compare.py

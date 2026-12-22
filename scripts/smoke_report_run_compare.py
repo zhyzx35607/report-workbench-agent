@@ -106,7 +106,9 @@ def run_browser_smoke(base_url: str, client: httpx.Client, workspace: str, outpu
     errors: list[str] = []
     report_ids: list[str] = []
     with sync_playwright() as playwright:
-        browser_tmp_context = tempfile.TemporaryDirectory(prefix="pw-", dir="/tmp")
+        temporary_parent = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
+        temporary_parent.mkdir(parents=True, exist_ok=True)
+        browser_tmp_context = tempfile.TemporaryDirectory(prefix="pw-", dir=temporary_parent)
         browser_environment = os.environ.copy()
         for variable in ("TMPDIR", "TMP", "TEMP"):
             browser_environment[variable] = browser_tmp_context.name
@@ -123,6 +125,12 @@ def run_browser_smoke(base_url: str, client: httpx.Client, workspace: str, outpu
         page = context.new_page()
         page.set_default_timeout(30_000)
         page.on("pageerror", lambda error: errors.append(str(error)))
+        page.on(
+            "console",
+            lambda message: errors.append(f"console.error: {message.text}")
+            if message.type == "error"
+            else None,
+        )
         context.on(
             "response",
             lambda response: errors.append(f"HTTP {response.status} {response.url}")
@@ -163,7 +171,13 @@ def run_browser_smoke(base_url: str, client: httpx.Client, workspace: str, outpu
             page.locator("#compare-left").select_option(left_id)
             page.locator("#compare-right").select_option(right_id)
             page.locator("#compare").click()
-            expect(page.locator("#comparison")).to_be_visible()
+            try:
+                expect(page.locator("#comparison")).to_be_visible()
+            except AssertionError as error:
+                status = page.locator("#compare-status").inner_text()
+                raise AssertionError(
+                    f"正式界面未显示比较结果；界面状态：{status!r}；浏览器错误：{errors!r}"
+                ) from error
             for status in ("added", "removed", "changed", "unchanged"):
                 count = page.locator(
                     f'#comparison .metric-comparison-count[data-status="{status}"] strong'
