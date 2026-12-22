@@ -185,17 +185,41 @@ def run_browser_smoke(base_url: str, client: httpx.Client, workspace: str, outpu
             ]
             assert rows[0] == expected_header, f"导出 CSV 表头不符：{rows[0]!r}"
 
-            summaries = {row[5]: row for row in rows[1:] if row[0] == "summary"}
+            summary_rows = [row for row in rows[1:] if row[0] == "summary"]
+            summaries = {row[5]: row for row in summary_rows}
+            assert len(summary_rows) == 4 and len(summaries) == 4, (
+                f"CSV 汇总行应且仅应包含四类字段变化：{summary_rows!r}"
+            )
             for status in ("added", "removed", "changed", "unchanged"):
                 summary = summaries[status]
                 assert summary[1:5] == [left_id, REPORTS[0][0], right_id, REPORTS[1][0]]
                 assert int(summary[6]) > 0, f"CSV 摘要未记录{status}字段数量"
 
             field_rows = [row for row in rows[1:] if row[0] == "field"]
+            assert all(row[1:5] == [left_id, REPORTS[0][0], right_id, REPORTS[1][0]] for row in field_rows), (
+                "CSV 字段明细的报告标识或标题与所选报告不一致"
+            )
+            detail_keys = [(row[5], *row[7:11]) for row in field_rows]
+            assert len(detail_keys) == len(set(detail_keys)), "CSV 字段明细包含重复记录"
+            for status in ("added", "removed", "changed", "unchanged"):
+                detail_count = sum(row[5] == status for row in field_rows)
+                assert int(summaries[status][6]) == detail_count, (
+                    f"CSV {status} 摘要数量与字段明细数量不一致："
+                    f"{summaries[status][6]} != {detail_count}"
+                )
+
             assert any(row[5] == "added" and row[9] == "新增字段" for row in field_rows)
             assert any(row[5] == "removed" and row[9] == "旧字段" for row in field_rows)
             assert any(row[5] == "changed" and row[9] == "销量" for row in field_rows)
             assert any(row[5] == "unchanged" and row[9] == "稳定字段" for row in field_rows)
+            added_field = next(row for row in field_rows if row[5] == "added" and row[9] == "新增字段")
+            removed_field = next(row for row in field_rows if row[5] == "removed" and row[9] == "旧字段")
+            changed_field = next(row for row in field_rows if row[5] == "changed" and row[9] == "销量")
+            unchanged_field = next(row for row in field_rows if row[5] == "unchanged" and row[9] == "稳定字段")
+            assert added_field[11] == "" and added_field[12] != "", "新增字段左右值不符"
+            assert removed_field[11] != "" and removed_field[12] == "", "减少字段左右值不符"
+            assert changed_field[11] != changed_field[12] and changed_field[13] != "", "变化字段未导出左右值或差值"
+            assert unchanged_field[11] == unchanged_field[12], "未变化字段左右值不一致"
             assert not errors, f"浏览器发生页面错误或服务端 5xx：{errors!r}"
 
             counts = {status: summaries[status][6] for status in summaries}
